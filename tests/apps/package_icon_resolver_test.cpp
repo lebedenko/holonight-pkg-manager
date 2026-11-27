@@ -25,6 +25,10 @@
 #include <gmock/gmock.h>
 #include <gtest/gtest.h>
 
+struct PackageIconResolverTestAccess {
+  static QTimer& sliceTimer(PackageIconResolver& resolver) { return resolver.slice_timer_; }
+};
+
 namespace {
 
 using holonight_packages_domain::Package;
@@ -221,6 +225,80 @@ TEST(PackageIconResolver, CoalescesRefreshAndCanBeDestroyedDuringLoad) {
   EXPECT_EQ(resolver.icon("sample").source, publishedSource(good));
 }
 
+std::vector<Package> multiSlicePackages(QTemporaryDir& directory) {
+  const auto missing = desktopFile(directory.path(), "missing", "missing-slice-fixture-icon").toStdString();
+  constexpr int packageCount = 128;
+  std::vector<Package> packages;
+  packages.reserve(packageCount);
+  for (int index = 0; index < packageCount; ++index) {
+    packages.push_back({.name = "pending-" + std::to_string(index), .desktopEntryPaths = {missing}});
+  }
+  return packages;
+}
+
+TEST(PackageIconResolver, KeepsPublishedIconsAcrossSlicesAndDiscardsSupersededResolution) {
+  QTemporaryDir directory;
+  const auto oldImage = imageFile(directory.path(), "old", qRgb(255, 0, 0));
+  const auto staleImage = imageFile(directory.path(), "stale", qRgb(0, 255, 0));
+  const auto newImage = imageFile(directory.path(), "new", qRgb(0, 0, 255));
+  const auto packageWithIcon = [&](const QString& entry, const QString& image) {
+    return Package{.name = "sample", .desktopEntryPaths = {desktopFile(directory.path(), entry, image).toStdString()}};
+  };
+
+  PackageIconResolver resolver(nullptr, directory.path());
+  QSignalSpy changed(&resolver, &PackageIconResolver::iconsChanged);
+  resolver.setInstalledPackages({packageWithIcon("old", oldImage)});
+  ASSERT_TRUE(changed.wait(5000));
+  changed.clear();
+
+  auto stalePackages = multiSlicePackages(directory);
+  stalePackages.push_back(packageWithIcon("stale", staleImage));
+  auto newest = packageWithIcon("new", newImage);
+  // The fallback for this single package is beyond the first slice.
+  newest.desktopEntryPaths.insert(newest.desktopEntryPaths.end(), 32, stalePackages.front().desktopEntryPaths.front());
+  auto& timer = PackageIconResolverTestAccess::sliceTimer(resolver);
+  bool observedBetweenSlices = false;
+  const auto oldSource = publishedSource(oldImage);
+  QObject::connect(
+      &timer, &QTimer::timeout, &resolver,
+      [&] {
+        QMetaObject::invokeMethod(
+            &resolver,
+            [&] {
+              observedBetweenSlices = true;
+              EXPECT_TRUE(timer.isActive());
+              EXPECT_EQ(changed.count(), 0);
+              EXPECT_EQ(resolver.icon("sample").source, oldSource);
+              EXPECT_TRUE(resolver.icon("pending-0").source.isEmpty());
+              resolver.setInstalledPackages({});
+              resolver.setInstalledPackages({newest});
+            },
+            Qt::QueuedConnection);
+      },
+      Qt::SingleShotConnection);
+  resolver.setInstalledPackages(stalePackages);
+  EXPECT_EQ(resolver.icon("sample").source, oldSource);
+  ASSERT_TRUE(changed.wait(5000));
+  EXPECT_TRUE(observedBetweenSlices);
+  EXPECT_EQ(changed.count(), 1);
+  EXPECT_EQ(resolver.icon("sample").source, publishedSource(newImage));
+}
+
+TEST(PackageIconResolver, CanBeDestroyedWithAnotherSliceQueued) {
+  QTemporaryDir directory;
+  auto resolver = std::make_unique<PackageIconResolver>(nullptr, directory.path());
+  QSignalSpy changed(resolver.get(), &PackageIconResolver::iconsChanged);
+  auto& timer = PackageIconResolverTestAccess::sliceTimer(*resolver);
+  QSignalSpy sliced(&timer, &QTimer::timeout);
+  resolver->setInstalledPackages(multiSlicePackages(directory));
+  ASSERT_TRUE(sliced.wait(5000));
+  ASSERT_TRUE(timer.isActive());
+  resolver.reset();
+  QCoreApplication::processEvents();
+  EXPECT_EQ(sliced.count(), 1);
+  EXPECT_EQ(changed.count(), 0);
+}
+
 TEST(PackageIconResolver, CatalogExhaustsComponentsAndLocalCandidates) {
   QTemporaryDir directory;
   const auto good = imageFile(directory.path(), "good", qRgb(18, 52, 86));
@@ -341,7 +419,8 @@ TEST(PackageIconResolver, AvailableThemePrecedesCachedImageAndKeepsOriginalColor
   writeFile(
       directory.path() + "/fixture/index.theme",
       "[Icon Theme]\nName=Fixture\nDirectories=64x64/apps\n[64x64/apps]\nSize=64\nType=Fixed\nContext=Applications\n");
-  imageFile(directory.path() + "/fixture/64x64/apps", QStringLiteral("fixture-icon"), qRgb(18, 52, 86));
+  const auto themedDir = directory.path() + "/fixture/64x64/apps";
+  imageFile(themedDir, QStringLiteral("fixture-icon"), qRgb(18, 52, 86));
   QIcon::setThemeSearchPaths({directory.path()});
   QIcon::setThemeName(QStringLiteral("fixture"));
   const auto cached = imageFile(directory.path(), QStringLiteral("cached"), qRgb(255, 0, 0));
@@ -364,6 +443,11 @@ TEST(PackageIconResolver, AvailableThemePrecedesCachedImageAndKeepsOriginalColor
   const auto decoded = QImage::fromData(data);
   ASSERT_FALSE(decoded.isNull());
   EXPECT_EQ(decoded.pixelColor(12, 12), QColor(18, 52, 86));
+
+  imageFile(themedDir, QStringLiteral("fixture-icon"), qRgb(0, 0, 255));
+  resolver.setInstalledPackages({});
+  ASSERT_TRUE(changed.wait(5000));
+  EXPECT_EQ(publishedImage(resolver.icon("sample").source).pixelColor(12, 12), QColor(0, 0, 255));
 }
 
 TEST(PackageIconResolver, BrokenCatalogAndRemoteIconsRetainFallback) {

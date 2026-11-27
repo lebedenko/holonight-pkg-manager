@@ -2,10 +2,12 @@
 
 #include <QBuffer>
 #include <QDir>
+#include <QElapsedTimer>
 #include <QFile>
 #include <QFileInfo>
 #include <QIcon>
 #include <QImageReader>
+#include <QPixmapCache>
 #include <QSettings>
 #include <QtConcurrentRun>
 
@@ -14,6 +16,7 @@
 #include <AppStreamQt/pool.h>
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <exception>
 #include <holonight_images/image.h>
 #include <holonight_images/svg.h>
@@ -74,23 +77,6 @@ PackageIcon desktopIcon(const QString& path) {
   const QString value = entry.value(QStringLiteral("Icon")).toString();
   return QDir::isAbsolutePath(value) ? PackageIcon{.name = {}, .source = readableImage(value)}
                                      : PackageIcon{.name = value, .source = {}};
-}
-
-QHash<QString, PackageIcon> resolveCandidates(const Candidates& candidates) {
-  QHash<QString, PackageIcon> result;
-  for (auto it = candidates.cbegin(); it != candidates.cend(); ++it) {
-    for (auto icon : it.value()) {
-      if (!icon.name.isEmpty()) {
-        // Theme machinery and pixmaps belong to the GUI thread.
-        icon.source = imageSource(QIcon::fromTheme(icon.name).pixmap(64, 64).toImage());
-      }
-      if (!icon.source.isEmpty()) {
-        result.insert(it.key(), icon);
-        break;
-      }
-    }
-  }
-  return result;
 }
 
 Candidates installedIcons(const std::vector<holonight_packages_domain::Package>& packages) {
@@ -168,6 +154,8 @@ Candidates catalogIcons(const QString& catalogDirectory) {
 PackageIconResolver::PackageIconResolver(QObject* parent, QString catalogDirectory)
     : QObject(parent), catalog_directory_(std::move(catalogDirectory)) {
   QImageReader::setAllocationLimit(64);
+  slice_timer_.setSingleShot(true);
+  connect(&slice_timer_, &QTimer::timeout, this, &PackageIconResolver::resolveSlice);
   connect(&watcher_, &QFutureWatcher<LoadedIcons>::finished, this, [this] {
     loading_ = false;
     LoadedIcons loaded = watcher_.future().takeResult();
@@ -176,8 +164,10 @@ PackageIconResolver::PackageIconResolver(QObject* parent, QString catalogDirecto
       reload();
       return;
     }
-    icons_ = {.installed = resolveCandidates(loaded.installed), .catalog = resolveCandidates(loaded.catalog)};
-    emit iconsChanged();
+    resolution_.emplace();
+    resolution_->loaded = std::move(loaded);
+    resolution_->package = resolution_->loaded.installed.cbegin();
+    slice_timer_.start();
   });
   reload();
 }
@@ -202,6 +192,8 @@ void PackageIconResolver::reload() {
     pending_ = true;
     return;
   }
+  slice_timer_.stop();
+  resolution_.reset();
   loading_ = true;
   watcher_.setFuture(QtConcurrent::run([packages = packages_, directory = catalog_directory_] {
     try {
@@ -210,6 +202,62 @@ void PackageIconResolver::reload() {
       return LoadedIcons{};
     }
   }));
+}
+
+QUrl PackageIconResolver::Resolution::themedSource(const QString& name) {
+  const auto cached = themed.constFind(name);
+  if (cached != themed.cend()) {
+    return cached.value();
+  }
+  if (themed.isEmpty()) {
+    // Replaced icons can retain the same path, timestamp, and file size.
+    QIcon::setThemeSearchPaths(QIcon::themeSearchPaths());
+    QPixmapCache::clear();
+  }
+  // Theme machinery and pixmaps belong to the GUI thread.
+  return themed.insert(name, imageSource(QIcon::fromTheme(name).pixmap(64, 64).toImage())).value();
+}
+
+void PackageIconResolver::resolveSlice() {
+  constexpr auto timeBudget = std::chrono::milliseconds(4);
+  constexpr int attemptBudget = 32;
+  QElapsedTimer elapsed;
+  elapsed.start();
+  auto& state = *resolution_;
+  for (int attempt = 0; attempt < attemptBudget && elapsed.durationElapsed() < timeBudget;) {
+    const auto& candidates = state.catalog ? state.loaded.catalog : state.loaded.installed;
+    if (state.package == candidates.cend()) {
+      if (state.catalog) {
+        std::swap(icons_, state.resolved);
+        resolution_.reset();
+        emit iconsChanged();
+        return;
+      }
+      state.catalog = true;
+      state.package = state.loaded.catalog.cbegin();
+      continue;
+    }
+
+    const auto& choices = state.package.value();
+    if (state.candidate < choices.size()) {
+      auto icon = choices.at(state.candidate++);
+      if (!icon.name.isEmpty()) {
+        icon.source = state.themedSource(icon.name);
+      }
+      if (!icon.source.isEmpty()) {
+        auto& resolved = state.catalog ? state.resolved.catalog : state.resolved.installed;
+        resolved.insert(state.package.key(), std::move(icon));
+        state.candidate = choices.size();
+      }
+    }
+
+    if (state.candidate == choices.size()) {
+      ++state.package;
+      state.candidate = 0;
+    }
+    ++attempt;
+  }
+  slice_timer_.start();
 }
 
 PackageIconResolver::LoadedIcons PackageIconResolver::load(

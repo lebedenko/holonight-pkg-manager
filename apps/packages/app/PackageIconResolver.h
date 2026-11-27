@@ -6,8 +6,10 @@
 #include <QHash>
 #include <QObject>
 #include <QString>
+#include <QTimer>
 #include <QUrl>
 
+#include <optional>
 #include <string_view>
 #include <vector>
 
@@ -39,18 +41,36 @@ class PackageIconResolver : public QObject {
   void iconsChanged();
 
  private:
+  friend struct PackageIconResolverTestAccess;
+
+  using Candidates = QHash<QString, QList<PackageIcon>>;
+
   struct Icons {
     QHash<QString, PackageIcon> installed;
     QHash<QString, PackageIcon> catalog;
   };
   struct LoadedIcons {
-    QHash<QString, QList<PackageIcon>> installed;
-    QHash<QString, QList<PackageIcon>> catalog;
+    Candidates installed;
+    Candidates catalog;
   };
+  struct Resolution {
+    QUrl themedSource(const QString& name);
+
+    LoadedIcons loaded;
+    Icons resolved;
+    QHash<QString, QUrl> themed;
+    Candidates::const_iterator package;
+    qsizetype candidate = 0;
+    bool catalog = false;
+  };
+
   void reload();
+  void resolveSlice();
   static LoadedIcons load(const std::vector<holonight_packages_domain::Package>& packages,
                           const QString& catalogDirectory);
   QFutureWatcher<LoadedIcons> watcher_;
+  QTimer slice_timer_;
+  std::optional<Resolution> resolution_;
   QString catalog_directory_;
   std::vector<holonight_packages_domain::Package> packages_;
   Icons icons_;
