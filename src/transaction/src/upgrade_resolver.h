@@ -37,4 +37,11 @@ class UpgradeResolver {
   LogSink journal_;
 };
 
+// Frees the data list that a failed alpm_trans_prepare returned for `error`.
+void freePrepareData(alpm_errno_t error, alpm_list_t* data);
+
+// libalpm's text for a failed alpm_trans_prepare, with each broken or missing dependency and each conflict. For the
+// journal only, never a D-Bus reply (REQ-F-052).
+[[nodiscard]] std::string prepareFailureText(alpm_errno_t error, const alpm_list_t* data);
+
 }  // namespace holonight_packages_transaction

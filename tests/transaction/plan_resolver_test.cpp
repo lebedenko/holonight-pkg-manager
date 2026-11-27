@@ -362,6 +362,35 @@ TEST_F(ResolverTest, ADependencyThatNeedsANewerInstalledVersionIsAPartialUpgrade
   EXPECT_THAT(plan.error().names, ElementsAre("lib"));
 }
 
+// The VM case of 2026-11-27: the new app needs libcrypto 2, and the installed tool still needs libcrypto 1, so
+// libalpm's prepare fails. The install would still upgrade an installed package, which is a partial upgrade, not a
+// missing package.
+TEST_F(ResolverTest, ADependencyUpgradeThatBreaksAnInstalledPackageIsAPartialUpgrade) {
+  core_.add(pkg("app", "1.0-1", {"libcrypto>=2"})).add(pkg("libcrypto", "2.0-1"));
+  finish();
+  world_.installPackage(pkg("libcrypto", "1.0-1"));
+  world_.installPackage(pkg("tool", "1.0-1", {"libcrypto<2"}));
+  const auto plan = install({"app"});
+  ASSERT_FALSE(plan.has_value());
+  EXPECT_EQ(plan.error().code, TransactionErrorCode::PartialUpgradeRequired);
+  EXPECT_THAT(plan.error().names, ElementsAre("libcrypto"));
+}
+
+TEST_F(ResolverTest, AProtectedDependencyUpgradeThatBreaksAnInstalledPackageIsRefused) {
+  core_.add(pkg("app", "1.0-1", {"libcrypto>=2"})).add(pkg("libcrypto", "2.0-1"));
+  finish();
+  world_.installPackage(pkg("libcrypto", "1.0-1"));
+  world_.installPackage(pkg("tool", "1.0-1", {"libcrypto<2"}));
+  std::ifstream input(world_.confPath());
+  std::string text((std::istreambuf_iterator<char>(input)), std::istreambuf_iterator<char>());
+  text.replace(text.find("[options]\n") + 10, 0, "HoldPkg = libcrypto\n");
+  world_.writeConfText(text);
+  const auto plan = install({"app"});
+  ASSERT_FALSE(plan.has_value());
+  EXPECT_EQ(plan.error().code, TransactionErrorCode::ProtectedPackage);
+  EXPECT_THAT(plan.error().names, ElementsAre("libcrypto"));
+}
+
 TEST_F(ResolverTest, ADependencySatisfiedByAnInstalledProviderIsNotAnUpgrade) {
   PackageSpec vi_package = pkg("vi-impl");
   vi_package.provides = {"editor"};

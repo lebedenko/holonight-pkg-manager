@@ -69,23 +69,6 @@ TransactionFailure unsatisfied(alpm_list_t* data) {
   return refuse(TransactionErrorCode::PackageNotFound, sortedUnique(std::move(missing)));
 }
 
-void freePrepareData(alpm_errno_t error, alpm_list_t* data) {
-  if (data == nullptr) {
-    return;
-  }
-  if (error == ALPM_ERR_UNSATISFIED_DEPS) {
-    for (alpm_list_t* item = data; item != nullptr; item = item->next) {
-      alpm_depmissing_free(static_cast<alpm_depmissing_t*>(item->data));
-    }
-    alpm_list_free(data);
-  } else if (error == ALPM_ERR_CONFLICTING_DEPS) {
-    for (alpm_list_t* item = data; item != nullptr; item = item->next) {
-      alpm_conflict_free(static_cast<alpm_conflict_t*>(item->data));
-    }
-    alpm_list_free(data);
-  }
-}
-
 std::vector<NeedsDecisionChoice> conflictChoices(alpm_list_t* data) {
   std::vector<NeedsDecisionChoice> choices;
   for (const alpm_list_t* item = data; item != nullptr; item = item->next) {
@@ -192,8 +175,9 @@ std::vector<HeldBackEntry> heldBack(alpm_handle_t* handle, alpm_db_t* local) {
   return held;
 }
 
-// The keyring step: archlinux-keyring and the packages of the plan it depends on, transitively (REQ-F-023).
-std::vector<std::string> keyringStep(const std::vector<alpm_pkg_t*>& added) {
+// Resolve against the package versions that will remain after the keyring step.
+std::vector<std::string> keyringStep(const std::vector<alpm_pkg_t*>& added, alpm_db_t* local,
+                                     const UpgradeDetail& detail) {
   const auto keyring = std::ranges::find_if(added, [](alpm_pkg_t* package) {
     return std::string(alpm_pkg_get_name(package)) == UpgradeResolver::kKeyringPackage;
   });
@@ -205,17 +189,46 @@ std::vector<std::string> keyringStep(const std::vector<alpm_pkg_t*>& added) {
     candidates = alpm_list_add(candidates, package);
   }
   std::set<std::string> step{UpgradeResolver::kKeyringPackage};
-  std::vector<alpm_pkg_t*> pending{*keyring};
-  while (!pending.empty()) {
-    alpm_pkg_t* current = pending.back();
-    pending.pop_back();
-    for (const alpm_list_t* dep = alpm_pkg_get_depends(current); dep != nullptr; dep = dep->next) {
-      const std::string text = dependencyText(static_cast<const alpm_depend_t*>(dep->data));
-      alpm_pkg_t* satisfier = alpm_find_satisfier(candidates, text.c_str());
-      if (satisfier != nullptr && step.insert(alpm_pkg_get_name(satisfier)).second) {
-        pending.push_back(satisfier);
+  std::vector<alpm_pkg_t*> selected{*keyring};
+  while (true) {
+    auto displaced = step;
+    for (const auto& replacement : detail.replacements) {
+      if (step.contains(replacement.new_name)) {
+        displaced.insert(replacement.old_name);
       }
     }
+    alpm_list_t* effective = nullptr;
+    for (const alpm_list_t* item = alpm_db_get_pkgcache(local); item != nullptr; item = item->next) {
+      auto* package = static_cast<alpm_pkg_t*>(item->data);
+      if (!displaced.contains(alpm_pkg_get_name(package))) {
+        effective = alpm_list_add(effective, package);
+      }
+    }
+    for (alpm_pkg_t* package : selected) {
+      effective = alpm_list_add(effective, package);
+    }
+
+    alpm_pkg_t* next = nullptr;
+    for (alpm_pkg_t* current : selected) {
+      for (const alpm_list_t* dep = alpm_pkg_get_depends(current); dep != nullptr; dep = dep->next) {
+        const std::string text = dependencyText(static_cast<const alpm_depend_t*>(dep->data));
+        if (alpm_find_satisfier(effective, text.c_str()) == nullptr) {
+          next = alpm_find_satisfier(candidates, text.c_str());
+          if (next != nullptr) {
+            break;
+          }
+        }
+      }
+      if (next != nullptr) {
+        break;
+      }
+    }
+    alpm_list_free(effective);
+    if (next == nullptr) {
+      break;
+    }
+    step.insert(alpm_pkg_get_name(next));
+    selected.push_back(next);
   }
   alpm_list_free(candidates);
   return {step.begin(), step.end()};
@@ -271,6 +284,9 @@ std::expected<UpgradeDetail, TransactionFailure> UpgradeResolver::resolveInOpenT
     } else if (error == ALPM_ERR_CONFLICTING_DEPS) {
       failure = decision(conflictChoices(data));
     }
+    if (journal_) {
+      journal_(LogLevel::Warning, "the upgrade transaction could not be prepared: " + prepareFailureText(error, data));
+    }
     freePrepareData(error, data);
     return std::unexpected(std::move(failure));
   }
@@ -312,7 +328,7 @@ std::expected<UpgradeDetail, TransactionFailure> UpgradeResolver::classify(
     return std::unexpected(decision(std::move(choices)));
   }
   detail.held_back = heldBack(handle, local);
-  detail.keyring_packages = keyringStep(added);
+  detail.keyring_packages = keyringStep(added, local, detail);
 
   std::ranges::sort(detail.upgrades, {}, &UpgradeEntry::name);
   std::ranges::sort(detail.replacements, {}, &ReplacementEntry::new_name);
@@ -322,6 +338,46 @@ std::expected<UpgradeDetail, TransactionFailure> UpgradeResolver::classify(
     return std::unexpected(refuse(TransactionErrorCode::NothingToDo));
   }
   return detail;
+}
+
+void freePrepareData(alpm_errno_t error, alpm_list_t* data) {
+  if (data == nullptr) {
+    return;
+  }
+  if (error == ALPM_ERR_UNSATISFIED_DEPS) {
+    for (alpm_list_t* item = data; item != nullptr; item = item->next) {
+      alpm_depmissing_free(static_cast<alpm_depmissing_t*>(item->data));
+    }
+    alpm_list_free(data);
+  } else if (error == ALPM_ERR_CONFLICTING_DEPS) {
+    for (alpm_list_t* item = data; item != nullptr; item = item->next) {
+      alpm_conflict_free(static_cast<alpm_conflict_t*>(item->data));
+    }
+    alpm_list_free(data);
+  }
+}
+
+std::string prepareFailureText(alpm_errno_t error, const alpm_list_t* data) {
+  std::string text = alpm_strerror(error);
+  for (const alpm_list_t* item = data; item != nullptr; item = item->next) {
+    if (error == ALPM_ERR_UNSATISFIED_DEPS) {
+      const auto* entry = static_cast<const alpm_depmissing_t*>(item->data);
+      const std::string dependency = entry->depend != nullptr ? dependencyText(entry->depend) : std::string();
+      const char* target = entry->target != nullptr ? entry->target : "";
+      if (entry->causingpkg != nullptr) {
+        text.append("; installing ").append(entry->causingpkg).append(" breaks '");
+        text.append(dependency).append("' required by ").append(target);
+      } else {
+        text.append("; '").append(dependency).append("' required by ").append(target).append(" cannot be satisfied");
+      }
+    } else if (error == ALPM_ERR_CONFLICTING_DEPS) {
+      const auto* conflict = static_cast<const alpm_conflict_t*>(item->data);
+      text.append("; ").append(conflict->package1 != nullptr ? alpm_pkg_get_name(conflict->package1) : "");
+      text.append(" conflicts with ")
+          .append(conflict->package2 != nullptr ? alpm_pkg_get_name(conflict->package2) : "");
+    }
+  }
+  return text;
 }
 
 }  // namespace holonight_packages_transaction

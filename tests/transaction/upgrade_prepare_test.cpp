@@ -358,6 +358,43 @@ TEST_F(UpgradePrepareTest, TheKeyringPackageAndItsNewDependenciesFormTheKeyringS
   EXPECT_EQ(plan.plan.upgrade->stepCount(), 2);
 }
 
+// The VM failure of 2026-11-27: archlinux-keyring depends on pacman, the new pacman needs a new libcrypto, and an
+// installed app still needs the old one. The installed pacman satisfies the keyring, so the step is the keyring alone.
+TEST_F(UpgradePrepareTest, ADependencyThatTheInstalledSystemSatisfiesStaysOutOfTheKeyringStep) {
+  SKIP_UNLESS_FRESH_GPGME();
+  installed(core_, pkg("archlinux-keyring", "1.0-1", {"pacman"}));
+  installed(core_, pkg("pacman", "1.0-1", {"libcrypto<2"}));
+  installed(core_, pkg("libcrypto"));
+  installed(core_, pkg("app", "1.0-1", {"libcrypto<2"}));
+  publishLive();
+  core_.add(pkg("archlinux-keyring", "2.0-1", {"pacman"}));
+  core_.add(pkg("pacman", "2.0-1", {"libcrypto>=2"}));
+  core_.add(pkg("libcrypto", "2.0-1"));
+  core_.add(pkg("app", "2.0-1", {"libcrypto>=2"}));
+  publishServer();
+  conf();
+  const auto plan = prepared();
+  ASSERT_TRUE(plan.plan.upgrade.has_value());
+  EXPECT_THAT(plan.plan.upgrade->keyring_packages, ElementsAre("archlinux-keyring"));
+  EXPECT_EQ(plan.plan.upgrade->stepCount(), 2);
+}
+
+TEST_F(UpgradePrepareTest, AKeyringThatNeedsANewerInstalledDependencyTakesItIntoTheKeyringStep) {
+  SKIP_UNLESS_FRESH_GPGME();
+  installed(core_, pkg("archlinux-keyring"));
+  installed(core_, pkg("gnupg"));
+  installed(core_, pkg("app"));
+  publishLive();
+  core_.add(pkg("archlinux-keyring", "2.0-1", {"gnupg>=2"}));
+  core_.add(pkg("gnupg", "2.0-1"));
+  core_.add(pkg("app", "2.0-1"));
+  publishServer();
+  conf();
+  const auto plan = prepared();
+  ASSERT_TRUE(plan.plan.upgrade.has_value());
+  EXPECT_THAT(plan.plan.upgrade->keyring_packages, ElementsAre("archlinux-keyring", "gnupg"));
+}
+
 TEST_F(UpgradePrepareTest, AnAppOnlyUpgradeHasNoKeyringStep) {
   SKIP_UNLESS_FRESH_GPGME();
   twoUpgrades();

@@ -1,7 +1,8 @@
 # SDD Tasks — system-upgrade
 
 Implementation and review fixes finalized on 2026-11-12. Both `task check` and `task check:integration` passed.
-The five manual VM checks below remain release gates by user decision (2026-11-12); they are not claimed as passed.
+The five manual VM runs passed on 2026-11-27, including the hardened-unit `DownloadUser` run documented in
+`apps/helper/README.md`. The manual key-import prompt check remains a release gate.
 
 ## Spikes
 
@@ -341,22 +342,25 @@ The five manual VM checks below remain release gates by user decision (2026-11-1
 
 ## Manual release gates
 
-- [ ] T-081: Manual check 1 in a disposable Arch VM: a real `-Syu` from a month-old Archive snapshot that includes a keyring update
+- [x] T-081: Manual check 1 in a disposable Arch VM: a real `-Syu` from a month-old Archive snapshot that includes a keyring update
   - REQs: REQ-F-055, REQ-F-065, REQ-C-009
   - Check: `apps/helper/README.md` has a dated entry for item 1 stating that the keyring step ran first and the upgrade reported `Succeeded`.
 
-- [ ] T-082: Manual check 2 in the VM: a cancel during a throttled fetch
+- [x] T-082: Manual check 2 in the VM: a cancel during a throttled fetch
   - REQs: REQ-F-049, REQ-NF-002, REQ-C-009
   - Check: `apps/helper/README.md` has a dated entry for item 2 stating that the result was `Cancelled`, that `/var/lib/pacman/db.lck` was absent, and that the scratch root was gone.
 
-- [ ] T-083: Manual check 3 in the VM: an external `pacman -Sy` between the preview and the confirmation
+- [x] T-083: Manual check 3 in the VM: an external `pacman -Sy` between the preview and the confirmation
   - REQs: REQ-F-051, REQ-C-009
   - Check: `apps/helper/README.md` has a dated entry for item 3 stating that `Execute` returned `SyncDatabaseChanged` and that a new preparation then returned a plan.
 
-- [ ] T-084: Manual check 4 in the VM: an install refused with `PartialUpgradeRequired`, then "Update system…", then the upgrade, then the same install
+- [x] T-084: Manual check 4 in the VM: an install refused with `PartialUpgradeRequired`, then "Update system…", then the upgrade, then the same install
   - REQs: REQ-F-089, REQ-F-063, REQ-C-009
   - Check: `apps/helper/README.md` has a dated entry for item 4 stating that the install succeeded on the second attempt after the upgrade reported `Succeeded`.
 
-- [ ] T-085: Manual check on the hardened unit: a `DownloadUser` sandbox run with `PrepareUpgrade` and `Execute` as root under the installed unit (S-1 f)
+- [x] T-085: Manual check on the hardened unit: a `DownloadUser` sandbox run with `PrepareUpgrade` and `Execute` as root under the installed unit (S-1 f)
   - REQs: REQ-F-008, REQ-C-008, REQ-C-009
   - Check: `apps/helper/README.md` has a dated entry stating that the sandboxed download completed under the installed unit with the scratch root mode `0711` and the result of the `Execute`.
+
+- [ ] Manual key-import prompt check under the hardened unit (REQ-F-029). The automated
+  `UpgradeExecuteTest.APackageSignedByAKeyOutsideTheKeyringIsKeyImportRequiredNamingIt` fixture passed.

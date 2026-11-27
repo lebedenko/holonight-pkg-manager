@@ -1,6 +1,8 @@
 # System upgrade from the Updates page — SPEC (HoloNight Packages)
 
-Status: Implementation finalized, 2026-11-12. Automated acceptance passed; the five manual VM checks in TASKS.md remain release gates. Requirements are written in EARS. This SPEC extends `docs/sdd/package-helper-transactions/SPEC.md` (the helper, "helper SPEC") and `docs/sdd/gui-package-transactions/SPEC.md` (the GUI, "GUI SPEC"). It delivers OQ-07 of the GUI SPEC. Where this SPEC changes a helper or GUI requirement, the change is named in "Amendments to other specs" and applies to the upgrade action only unless it says otherwise.
+**Status**
+
+Implementation finalized, 2026-11-12. Automated acceptance passed. The five manual VM runs in TASKS.md passed on 2026-11-27, including the hardened-unit `DownloadUser` run. The manual key-import prompt check is pending. Requirements are written in EARS. This SPEC extends `docs/sdd/package-helper-transactions/SPEC.md` (the helper, "helper SPEC") and `docs/sdd/gui-package-transactions/SPEC.md` (the GUI, "GUI SPEC"). It delivers OQ-07 of the GUI SPEC. Where this SPEC changes a helper or GUI requirement, the change is named in "Amendments to other specs" and applies to the upgrade action only unless it says otherwise.
 
 Template labels: **[U]** Ubiquitous, **[E]** Event-driven, **[S]** State-driven, **[O]** Optional feature, **[X]** Unwanted behaviour. Requirement IDs: `REQ-F` functional, `REQ-NF` non-functional, `REQ-C` constraints.
 

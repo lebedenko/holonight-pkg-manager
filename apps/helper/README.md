@@ -133,17 +133,49 @@ These steps need a real polkit agent, a real system bus and real root. Run on 20
 ## Manual verification of the system upgrade (disposable Arch VM)
 
 These steps need real mirrors, a real polkit agent and real root (`docs/sdd/system-upgrade/SPEC.md`, "Verification").
-Each is recorded here with its date and result when it is run. These five checks remain release gates by user
+Each is recorded here with its date and result when it is run. These checks remain release gates by user
 decision on 2026-11-12; automated fixture coverage does not mark them passed.
 
-- [ ] A real `-Syu` from a month-old Arch Linux Archive snapshot that includes a keyring update. The keyring step runs
-  first and the upgrade succeeds (system-upgrade REQ-F-055, SPIKES S-2).
-- [ ] A cancel during a throttled fetch. The result is `Cancelled`, `/var/lib/pacman/db.lck` is absent, and the scratch
-  root under `/var/lib/holonight-package-helper` is gone (REQ-F-049).
-- [ ] A `pacman -Sy` run in a terminal between the preview and the confirmation. The result is `SyncDatabaseChanged`,
-  and a new preparation succeeds (REQ-F-051).
-- [ ] An install refused with `PartialUpgradeRequired`, then "Update system…", then the upgrade, then the same install,
-  which succeeds (REQ-F-089).
-- [ ] Under the installed, hardened unit with `DownloadUser = alpm`, a `PrepareUpgrade` and an `Execute` succeed; the
-  scratch root and the state directory are mode 0711 and owned by root (REQ-F-008, REQ-C-008, SPIKES S-1 f). A key
-  import question during the fetch is answered no (REQ-F-029).
+Run on 2026-11-27 in the Arch VM `hn-transactions-sdd` (QEMU/KVM): helper `0.1.0 (0d209f7)` built in the VM with the
+release configuration and pinned providers, installed unit, system downgraded to the 2026-10-27 Archive snapshot with
+`archlinux-keyring` pinned to 20260902-1 (no keyring has been released since 20260909-1), upgrade target the live
+mirrors of 2026-11-27, a temporary polkit rule for the three actions, and a Gio test client on the system bus.
+
+- [x] (failed on 2026-11-27, fixed and passed again the same day) A real `-Syu` from a month-old Arch Linux Archive
+  snapshot that includes a keyring update. The keyring step runs first and the upgrade succeeds (system-upgrade
+  REQ-F-055, SPIKES S-2). First run (helper `0d209f7`): the keyring step had 33 packages, because `keyringStep()`
+  (`src/transaction/src/upgrade_resolver.cpp`) followed every dependency that a plan package satisfies even when the
+  installed package already satisfied it (`archlinux-keyring` → `pacman` → `curl`, `openssl` 4.1.0, `systemd`, …),
+  unlike DESIGN 5.5. After `Promoting`, `alpm_trans_prepare` of that step failed with "could not satisfy
+  dependencies" (openssl 4.1.0 breaks `libssl.so=3-64` of sudo, openssh, freerdp, …), and `Execute` answered
+  `UpgradePartiallyApplied` (`keyring`) with nothing committed; the journal held no libalpm text (REQ-F-052).
+  The fix used for the second run skipped dependencies already satisfied by staying installed packages and logged the broken dependencies when
+  libalpm could not prepare the step. Second run (helper `0d209f7+dirty.8ff94f8775b3b1d8`, VM reverted to the
+  same state, empty package cache): the keyring step was `archlinux-keyring` alone; `Execute` returned `Succeeded`
+  after 4.5 minutes with `KeyringStep` 1/2 then `MainStep` 2/2; `pacman.log` shows two `[HOLONIGHT] Running
+  'upgrade'` tags, the first commit upgrading only `archlinux-keyring` (20260902-1 → 20260909-1), and 388 upgrades in
+  all; `pacman -Qu` was then empty.
+- [x] (passed 2026-11-27) A cancel during a throttled fetch. The result is `Cancelled`, `/var/lib/pacman/db.lck` is
+  absent, and the scratch root under `/var/lib/holonight-package-helper` is gone (REQ-F-049). Packages came through a
+  local pass-through mirror at 100 kB/s; `Cancel` 30 s into the `linux` download returned `Cancelled`, the helper
+  process ended, the state directory was empty and the live sync databases were unchanged (checksums).
+- [x] (passed 2026-11-27) A `pacman -Sy` run in a terminal between the preview and the confirmation. The result is
+  `SyncDatabaseChanged`, and a new preparation succeeds (REQ-F-051). `Execute` answered `Failed`/`SyncDatabaseChanged`
+  after the fetch, and the next `PrepareUpgrade` returned a plan.
+- [x] (passed 2026-11-27, after a fix the same day) An install refused with `PartialUpgradeRequired`, then "Update
+  system…", then the upgrade, then the same install, which succeeds (REQ-F-089). With synced live databases, installing
+  `mbuffer` (needs `libcrypto.so=4-64`) first answered `PackageNotFound` naming `libcrypto.so` and `libssl.so`: the
+  openssl 4 upgrade breaks installed packages, so libalpm's prepare fails, and `mapPrepareFailure` turned every
+  unsatisfied dependency of an install into `PackageNotFound` (helper REQ-F-025). The fix classified the broken
+  dependency as `PartialUpgradeRequired` and named the installed package that would be upgraded. With helper
+  `0d209f7+dirty.3ea61769e3355713`, the GUI (Plasma session, real polkit agent, no polkit rule) showed the refusal
+  for `mbuffer`, named `openssl`, and offered "Update system…". The keyring step and main step both succeeded,
+  followed by a successful second install of `mbuffer`.
+- [x] (passed 2026-11-27) Under the installed, hardened unit with `DownloadUser = alpm`, a `PrepareUpgrade` and an
+  `Execute` succeed; the scratch root and the state directory are mode 0711 and owned by root (REQ-F-008, REQ-C-008,
+  SPIKES S-1 f). During check 1's second run, with an empty package cache, a child of the root helper ran as `alpm`
+  while the packages downloaded, the state directory and the scratch root were `drwx--x--x root:root` in all 129
+  samples, and the scratch root was gone afterwards.
+- [ ] Manual key-import prompt check under the hardened unit (REQ-F-029). The VM run used packages signed by known
+  keys. Automated coverage passed in
+  `UpgradeExecuteTest.APackageSignedByAKeyOutsideTheKeyringIsKeyImportRequiredNamingIt`.

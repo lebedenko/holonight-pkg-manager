@@ -193,7 +193,7 @@ class Resolution {
         return std::unexpected(refuse(mapAlpmError(alpm_errno(handle_), FailureContext::Resolve)));
       }
     }
-    if (auto prepared = prepare()) {
+    if (auto prepared = prepare(protectedNames)) {
       session_->releaseTransaction();
       return std::unexpected(std::move(*prepared));
     }
@@ -253,13 +253,13 @@ class Resolution {
   }
 
   // alpm_trans_prepare, mapped to the stage-two refusals of REQ-F-030.
-  std::optional<TransactionFailure> prepare() {
+  std::optional<TransactionFailure> prepare(const std::set<std::string>& protectedNames) {
     alpm_list_t* data = nullptr;
     const int result = alpm_trans_prepare(handle_, &data);
     const alpm_errno_t error = alpm_errno(handle_);
     std::optional<TransactionFailure> failure;
     if (result != 0) {
-      failure = mapPrepareFailure(error, data);
+      failure = mapPrepareFailure(error, data, protectedNames);
       freePrepareData(error, data);
     }
     if (!failure) {
@@ -301,21 +301,66 @@ class Resolution {
     return decision;
   }
 
-  TransactionFailure mapPrepareFailure(alpm_errno_t error, alpm_list_t* data) {
+  // An install whose prepare failed with unsatisfied dependencies. A dependency that nothing satisfies is
+  // PackageNotFound naming it, checked first (REQ-F-030). An entry caused by an installed package means the install
+  // would upgrade that package and break what still needs its old version, such as a library soname bump: that is
+  // PartialUpgradeRequired naming the installed package (REQ-F-025).
+  TransactionFailure mapInstallUnsatisfied(alpm_list_t* data, const std::set<std::string>& protectedNames) {
+    alpm_db_t* local = alpm_get_localdb(handle_);
+    std::vector<std::string> missing;
+    std::vector<std::string> partial;
+    std::vector<std::string> other;
+    for (const alpm_list_t* item = data; item != nullptr; item = item->next) {
+      const auto* entry = static_cast<const alpm_depmissing_t*>(item->data);
+      const std::string dependency =
+          entry->depend != nullptr && entry->depend->name != nullptr ? entry->depend->name : "";
+      if (entry->causingpkg == nullptr) {
+        missing.push_back(dependency);
+      } else if (alpm_db_get_pkg(local, entry->causingpkg) != nullptr) {
+        partial.emplace_back(entry->causingpkg);
+      } else {
+        other.push_back(dependency);
+      }
+    }
+    if (!missing.empty()) {
+      return refuse(TransactionErrorCode::PackageNotFound, sortedUnique(std::move(missing)));
+    }
+    if (partial.empty()) {
+      return refuse(TransactionErrorCode::PackageNotFound, sortedUnique(std::move(other)));
+    }
+    if (!session_->questions().decisions().empty()) {
+      TransactionFailure decision = refuse(TransactionErrorCode::NeedsDecision);
+      decision.choices = session_->questions().decisions();
+      return decision;
+    }
+    std::vector<std::string> protectedChanges;
+    for (const alpm_list_t* item = alpm_trans_get_add(handle_); item != nullptr; item = item->next) {
+      auto* package = static_cast<alpm_pkg_t*>(item->data);
+      const std::string name = alpm_pkg_get_name(package);
+      alpm_pkg_t* installed = alpm_db_get_pkg(local, name.c_str());
+      if (protectedNames.contains(name) && installed != nullptr &&
+          packageVersionOrder(alpm_pkg_get_version(installed), alpm_pkg_get_version(package)) != 0) {
+        protectedChanges.push_back(name);
+      }
+    }
+    if (!protectedChanges.empty()) {
+      return refuse(TransactionErrorCode::ProtectedPackage, sortedUnique(std::move(protectedChanges)));
+    }
+    return refuse(TransactionErrorCode::PartialUpgradeRequired, sortedUnique(std::move(partial)));
+  }
+
+  TransactionFailure mapPrepareFailure(alpm_errno_t error, alpm_list_t* data,
+                                       const std::set<std::string>& protectedNames) {
+    if (error == ALPM_ERR_UNSATISFIED_DEPS && request_->action == PlanAction::Install) {
+      return mapInstallUnsatisfied(data, protectedNames);
+    }
     if (error == ALPM_ERR_UNSATISFIED_DEPS) {
       std::vector<std::string> names;
       for (const alpm_list_t* item = data; item != nullptr; item = item->next) {
         const auto* missing = static_cast<const alpm_depmissing_t*>(item->data);
-        if (request_->action == PlanAction::Install) {
-          names.emplace_back(missing->depend != nullptr && missing->depend->name != nullptr ? missing->depend->name
-                                                                                            : "");
-        } else {
-          names.emplace_back(missing->target != nullptr ? missing->target : "");
-        }
+        names.emplace_back(missing->target != nullptr ? missing->target : "");
       }
-      return refuse(request_->action == PlanAction::Install ? TransactionErrorCode::PackageNotFound
-                                                            : TransactionErrorCode::BreaksDependents,
-                    sortedUnique(std::move(names)));
+      return refuse(TransactionErrorCode::BreaksDependents, sortedUnique(std::move(names)));
     }
     if (!session_->questions().decisions().empty()) {
       TransactionFailure decision = refuse(TransactionErrorCode::NeedsDecision);
@@ -422,7 +467,7 @@ class Resolution {
         return std::unexpected(refuse(mapAlpmError(alpm_errno(handle_), FailureContext::Resolve)));
       }
     }
-    if (auto prepared = prepare()) {
+    if (auto prepared = prepare(*protectedNames)) {
       session_->releaseTransaction();
       return std::unexpected(std::move(*prepared));
     }

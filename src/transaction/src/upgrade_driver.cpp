@@ -9,6 +9,7 @@
 #include <algorithm>
 #include <cstdlib>
 #include <filesystem>
+#include <map>
 #include <set>
 #include <sys/statvfs.h>
 
@@ -83,6 +84,34 @@ UpgradeDetail withoutKeyring(const UpgradeDetail& detail) {
 bool sameChanges(const UpgradeDetail& left, const UpgradeDetail& right) {
   return left.upgrades == right.upgrades && left.replacements == right.replacements &&
          left.new_dependencies == right.new_dependencies && left.held_back == right.held_back;
+}
+
+using StepPackages = std::map<std::string, std::pair<std::string, std::string>>;
+
+StepPackages preparedPackages(const alpm_list_t* packages) {
+  StepPackages result;
+  for (const alpm_list_t* item = packages; item != nullptr; item = item->next) {
+    auto* package = static_cast<alpm_pkg_t*>(item->data);
+    alpm_db_t* db = alpm_pkg_get_db(package);
+    result.emplace(alpm_pkg_get_name(package),
+                   std::pair{alpm_pkg_get_version(package), db != nullptr ? alpm_db_get_name(db) : ""});
+  }
+  return result;
+}
+
+void journalStepDifference(const LogSink& journal, std::string_view operation, const StepPackages& expected,
+                           const StepPackages& actual) {
+  const auto report = [&](std::string_view kind, const StepPackages& left, const StepPackages& right) {
+    for (const auto& [name, identity] : left) {
+      const auto match = right.find(name);
+      if (match == right.end() || match->second != identity) {
+        journal(LogLevel::Error, "keyring step " + std::string(kind) + " " + std::string(operation) + ": " +
+                                     identity.second + "/" + name + " " + identity.first);
+      }
+    }
+  };
+  report("missing", expected, actual);
+  report("unexpected", actual, expected);
 }
 
 std::optional<fs::path> cachedFile(alpm_handle_t* handle, const char* file_name) {
@@ -438,23 +467,86 @@ std::optional<ExecutionResult> UpgradeDriver::keyringStep(AlpmSession& live) {
   alpm_handle_t* handle = live.handle();
   live.questions().clear();
   live.questions().setUpgradeMode(true);
-  // The live handle reads the sync databases for the first time here, after promotion (SPIKES S-3, item 7).
-  for (const std::string& name : detail.keyring_packages) {
-    alpm_pkg_t* package = nullptr;
-    for (const alpm_list_t* db = alpm_get_syncdbs(handle); db != nullptr && package == nullptr; db = db->next) {
-      package = alpm_db_get_pkg(static_cast<alpm_db_t*>(db->data), name.c_str());
+  const std::set<std::string> names(detail.keyring_packages.begin(), detail.keyring_packages.end());
+  StepPackages additions;
+  StepPackages removals;
+  for (const auto& entry : detail.upgrades) {
+    if (names.contains(entry.name)) {
+      additions.try_emplace(entry.name, entry.new_version, entry.repository);
     }
-    if (package == nullptr || alpm_add_pkg(handle, package) != 0) {
-      live.releaseTransaction();
-      return partial("keyring");
+  }
+  for (const auto& entry : detail.replacements) {
+    if (names.contains(entry.new_name)) {
+      additions.try_emplace(entry.new_name, entry.new_version, entry.repository);
+      removals.try_emplace(entry.old_name, entry.old_version, "local");
+    }
+  }
+  for (const auto& entry : detail.new_dependencies) {
+    if (names.contains(entry.name)) {
+      additions.try_emplace(entry.name, entry.version, entry.repository);
+    }
+  }
+
+  const auto reject = [&](const std::string& message) {
+    if (journal_) {
+      journal_(LogLevel::Error, message);
+    }
+    live.releaseTransaction();
+    return partial("keyring");
+  };
+  // The live handle reads the sync databases for the first time here, after promotion.
+  for (const std::string& name : names) {
+    const auto approved = additions.find(name);
+    if (approved == additions.end()) {
+      return reject("the keyring step has no approved addition for " + name);
+    }
+    const auto& [version, repository] = approved->second;
+    alpm_pkg_t* package = nullptr;
+    for (const alpm_list_t* item = alpm_get_syncdbs(handle); item != nullptr; item = item->next) {
+      auto* db = static_cast<alpm_db_t*>(item->data);
+      if (repository == alpm_db_get_name(db)) {
+        package = alpm_db_get_pkg(db, name.c_str());
+        break;
+      }
+    }
+    if (package == nullptr || version != alpm_pkg_get_version(package)) {
+      return reject("the keyring step cannot find approved package " + repository + "/" + name + " " + version);
+    }
+    if (alpm_add_pkg(handle, package) != 0) {
+      return reject("the keyring step cannot add " + name + ": " + alpm_strerror(alpm_errno(handle)));
+    }
+  }
+  alpm_db_t* local = alpm_get_localdb(handle);
+  for (const auto& [name, identity] : removals) {
+    alpm_pkg_t* package = alpm_db_get_pkg(local, name.c_str());
+    if (package == nullptr || identity.first != alpm_pkg_get_version(package)) {
+      return reject("the keyring step cannot find approved replacement removal " + name + " " + identity.first);
+    }
+    if (alpm_remove_pkg(handle, package) != 0) {
+      return reject("the keyring step cannot remove " + name + ": " + alpm_strerror(alpm_errno(handle)));
     }
   }
   alpm_list_t* data = nullptr;
   if (alpm_trans_prepare(handle, &data) != 0) {
+    const alpm_errno_t error = alpm_errno(handle);
+    if (journal_) {
+      journal_(LogLevel::Error, "the keyring step could not be prepared: " + prepareFailureText(error, data));
+    }
+    freePrepareData(error, data);
     live.releaseTransaction();
     return partial("keyring");
   }
-  ExecutionResult result = commitStep(live, "keyring", detail.keyring_packages.size(), 0, false);
+  const auto preparedAdditions = preparedPackages(alpm_trans_get_add(handle));
+  const auto preparedRemovals = preparedPackages(alpm_trans_get_remove(handle));
+  if (additions != preparedAdditions || removals != preparedRemovals) {
+    if (journal_) {
+      journalStepDifference(journal_, "addition", additions, preparedAdditions);
+      journalStepDifference(journal_, "removal", removals, preparedRemovals);
+    }
+    live.releaseTransaction();
+    return partial("keyring");
+  }
+  ExecutionResult result = commitStep(live, "keyring", additions.size(), removals.size(), false);
   live.releaseTransaction();
   if (result.outcome != holonight_packages_domain::ExecutionOutcome::Succeeded) {
     return result;

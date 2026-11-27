@@ -136,6 +136,108 @@ TEST_F(UpgradeExecuteTest, KeyringWithDependenciesCompletesWithNoMainChanges) {
             (std::map<std::string, std::string>{{"archlinux-keyring", "2.0-1"}, {"keyring-dependency", "1.0-1"}}));
 }
 
+// The keyring step must not carry a library bump that an installed package outside the step still depends on;
+// before the fix, preparing that step failed after promotion with UpgradePartiallyApplied (keyring).
+TEST_F(UpgradeExecuteTest, AKeyringWhoseDependencyChainBumpsALibraryCompletesTheUpgrade) {
+  SKIP_UNLESS_FRESH_GPGME();
+  installed(core_, pkg("archlinux-keyring", "1.0-1", {"pacman"}));
+  installed(core_, pkg("pacman", "1.0-1", {"libcrypto<2"}));
+  installed(core_, pkg("libcrypto"));
+  installed(core_, pkg("app", "1.0-1", {"libcrypto<2"}));
+  publishLive();
+  core_.add(pkg("archlinux-keyring", "2.0-1", {"pacman"}));
+  core_.add(pkg("pacman", "2.0-1", {"libcrypto>=2"}));
+  core_.add(pkg("libcrypto", "2.0-1"));
+  core_.add(pkg("app", "2.0-1", {"libcrypto>=2"}));
+  publishServer();
+  conf();
+  const auto result = execute(prepared());
+  ASSERT_EQ(result.outcome, ExecutionOutcome::Succeeded) << codeName(result.failure.code);
+  EXPECT_EQ(world_.installedVersions(),
+            (std::map<std::string, std::string>{
+                {"app", "2.0-1"}, {"archlinux-keyring", "2.0-1"}, {"libcrypto", "2.0-1"}, {"pacman", "2.0-1"}}));
+}
+
+TEST_F(UpgradeExecuteTest, KeyringStepRechecksCapabilitiesDroppedByASelectedUpgrade) {
+  SKIP_UNLESS_FRESH_GPGME();
+  installed(core_, pkg("archlinux-keyring"));
+  auto gnupg = pkg("gnupg");
+  gnupg.provides = {"legacy-capability"};
+  installed(core_, gnupg);
+  installed(core_, pkg("app"));
+  publishLive();
+  core_.add(pkg("archlinux-keyring", "2.0-1", {"legacy-capability", "gnupg>=2"}));
+  core_.add(pkg("gnupg", "2.0-1"));
+  auto provider = pkg("replacement-provider");
+  provider.provides = {"legacy-capability"};
+  core_.add(provider);
+  core_.add(pkg("app", "2.0-1"));
+  publishServer();
+  conf();
+  const auto plan = prepared();
+  ASSERT_TRUE(plan.plan.upgrade.has_value());
+  EXPECT_THAT(plan.plan.upgrade->keyring_packages, ElementsAre("archlinux-keyring", "gnupg", "replacement-provider"));
+  onStage = [&](std::string_view stage) {
+    if (stage == "main-step") {
+      EXPECT_EQ(world_.installedVersions(), (std::map<std::string, std::string>{{"app", "1.0-1"},
+                                                                                {"archlinux-keyring", "2.0-1"},
+                                                                                {"gnupg", "2.0-1"},
+                                                                                {"replacement-provider", "1.0-1"}}));
+    }
+  };
+  callerUid = 1000;
+  const auto result = execute(plan);
+  ASSERT_EQ(result.outcome, ExecutionOutcome::Succeeded) << codeName(result.failure.code);
+  EXPECT_EQ(stageCount("main-step"), 1);
+  EXPECT_EQ(world_.installedVersions().at("app"), "2.0-1");
+  expectUpgradeTags(2);
+}
+
+TEST_F(UpgradeExecuteTest, KeyringPrepareRejectsAnUnapprovedDependencyBeforeCommit) {
+  SKIP_UNLESS_FRESH_GPGME();
+  keyringAndApp();
+  const auto plan = prepared();
+  ASSERT_TRUE(plan.plan.upgrade.has_value());
+  ASSERT_THAT(plan.plan.upgrade->keyring_packages, ElementsAre("archlinux-keyring"));
+  const auto before = world_.installedVersions();
+  onStage = [&](std::string_view stage) {
+    if (stage == "keyring-step") {
+      core_.add(pkg("archlinux-keyring", "2.0-1", {"unexpected-dependency"}));
+      core_.add(pkg("unexpected-dependency"));
+      publishLive();
+    }
+  };
+  const auto result = execute(plan);
+  EXPECT_EQ(result.outcome, ExecutionOutcome::Failed);
+  EXPECT_EQ(result.failure.code, TransactionErrorCode::UpgradePartiallyApplied);
+  EXPECT_THAT(result.failure.names, ElementsAre("keyring"));
+  EXPECT_THAT(result.changed, IsEmpty());
+  EXPECT_EQ(world_.installedVersions(), before);
+  EXPECT_FALSE(fs::exists(world_.lockPath()));
+  EXPECT_THAT(journal_, Contains(HasSubstr("keyring step unexpected addition: core/unexpected-dependency")));
+}
+
+TEST_F(UpgradeExecuteTest, KeyringStepAppliesItsApprovedReplacement) {
+  SKIP_UNLESS_FRESH_GPGME();
+  installed(core_, pkg("archlinux-keyring"));
+  installed(core_, pkg("old-provider"));
+  publishLive();
+  core_.add(pkg("archlinux-keyring", "2.0-1", {"new-provider"}));
+  auto replacement = pkg("new-provider");
+  replacement.replaces = {"old-provider"};
+  core_.add(replacement);
+  publishServer();
+  conf();
+  const auto plan = prepared();
+  ASSERT_TRUE(plan.plan.upgrade.has_value());
+  ASSERT_THAT(plan.plan.upgrade->keyring_packages, ElementsAre("archlinux-keyring", "new-provider"));
+  ASSERT_EQ(plan.plan.upgrade->replacements.size(), 1U);
+  const auto result = execute(plan);
+  ASSERT_EQ(result.outcome, ExecutionOutcome::Succeeded) << codeName(result.failure.code);
+  EXPECT_EQ(world_.installedVersions(),
+            (std::map<std::string, std::string>{{"archlinux-keyring", "2.0-1"}, {"new-provider", "1.0-1"}}));
+}
+
 TEST_F(UpgradeExecuteTest, NothingToDoCannotCompleteANonemptyApprovedRemainder) {
   SKIP_UNLESS_FRESH_GPGME();
   installed(core_, pkg("archlinux-keyring"));
