@@ -176,6 +176,14 @@ mirrors of 2026-11-27, a temporary polkit rule for the three actions, and a Gio 
   SPIKES S-1 f). During check 1's second run, with an empty package cache, a child of the root helper ran as `alpm`
   while the packages downloaded, the state directory and the scratch root were `drwx--x--x root:root` in all 129
   samples, and the scratch root was gone afterwards.
-- [ ] Manual key-import prompt check under the hardened unit (REQ-F-029). The VM run used packages signed by known
-  keys. Automated coverage passed in
-  `UpgradeExecuteTest.APackageSignedByAKeyOutsideTheKeyringIsKeyImportRequiredNamingIt`.
+- [x] (passed 2026-12-01) Key-import refusal under the installed, hardened unit (REQ-F-029). Helper
+  `0.1.0 (37d60d7)` built in the VM from the commit and installed, VM reverted to `upgrade-gates-ready-2026-11-27`.
+  A fixture repository `[hn-keytest]` (`Server = file:///srv/hn-keytest`, unsigned database, global
+  `SigLevel = Required DatabaseOptional`) was the only enabled repository; `hn-keytest 1.0-1` was installed and
+  `2.0-1` was signed by a newly generated ed25519 key absent from `/etc/pacman.d/gnupg`. `PrepareUpgrade` returned a
+  plan with one upgrade and no keyring step; `Execute` reported `Downloading 1/1`, then `Verifying`, and answered
+  `Failed`/`KeyImportRequired` naming `hn-keytest`. The journal, from `holonight-package-helper.service` as UID 0, shows
+  `libalpm question answered by policy: import-key` (twice) and `required key missing from keyring`. SHA-256
+  manifests of the GPG directory and of `/var/lib/pacman/local`, `/var/lib/pacman/sync` and the installed files were
+  identical before and after; `hn-keytest 1.0-1` stayed installed, `db.lck` was absent, the state directory was
+  empty (`0711 root:root`) and only `CacheDir` held the downloaded package and its signature.

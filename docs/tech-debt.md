@@ -20,28 +20,19 @@ for example with a name-to-repository map that is built once per cached connecti
 
 ## Review: download sandbox for the system upgrade (libalpm, bubblewrap or systemd-run)
 
-**Status:** Open, review due: `docs/sdd/system-upgrade` landed in commit `22f96b8` (2026-11-12). Run it with the
-manual VM checks (T-081 to T-085 in `docs/sdd/system-upgrade/TASKS.md`); T-082 and T-085 cover cancel and the
-`DownloadUser` sandbox.
+**Status:** Closed 2026-12-01. Decision: keep libalpm's `DownloadUser` sandbox (system-upgrade DESIGN D-9); no
+bubblewrap or systemd-run worker.
 
-**Problem:** The system upgrade (`docs/sdd/system-upgrade`) keeps libalpm's own `DownloadUser` sandbox (child process as
-`alpm`, Landlock, seccomp) for the database sync and the package fetch, with a `0711` scratch root (DESIGN D-9). The
-downloads still run from the root helper process, and libalpm cannot interrupt a running download, so a cancel, the
-sync timeout and the scratch size cap all end the helper process (DESIGN D-4).
+**Evidence:** the system-upgrade VM gates (`apps/helper/README.md`, 2026-11-27 and 2026-12-01). Under the installed,
+hardened unit, the sync and fetch ran in a child process as `alpm` with the `0711` scratch root; a cancel during a
+throttled fetch returned `Cancelled` and left no `db.lck`, no scratch root and unchanged live sync databases; a
+package signed by an unknown key was refused with `KeyImportRequired` and the keyring stayed unchanged.
 
-**Options to compare** (raised 2026-11-12 during the system-upgrade design):
+**Why:** the remaining cost, that a cancel, the sync timeout or the scratch size cap end the helper process (DESIGN
+D-4), is handled cleanly and is invisible to the user because the helper is D-Bus activated. A worker would add
+`bubblewrap` as a hard dependency or systemd1 unit management, a worker protocol, an untested read-only `GPGDir`
+setup and a sandbox that the CI container cannot exercise.
 
-- **Keep libalpm's sandbox** (current). No new dependency, seccomp included; cancel needs a process end.
-- **bubblewrap worker.** A `holonight-package-sync-worker` executable runs the sync and fetch under `bwrap`
-  (`--unshare-all --share-net --die-with-parent --cap-drop ALL`, only `/usr`, the pacman configuration, the keyring and
-  the scratch dir or `CacheDir` bound). Cancel and timeouts kill the worker, not the helper. Costs: `bubblewrap` becomes
-  a hard dependency; no seccomp unless a BPF filter is supplied (libseccomp); gpg with a read-only `GPGDir` needs a
-  spike; a small worker-to-helper protocol; the sandboxed run cannot be tested in the CI container.
-- **systemd-run transient unit.** The same worker as a transient service (`DynamicUser`, `ProtectSystem=strict`,
-  `ReadWritePaths`, `SystemCallFilter`, empty `CapabilityBoundingSet`); cancel is `StopUnit`. No new dependency and a
-  systemd-built seccomp filter; costs are D-Bus to systemd1, unit lifecycle, `DynamicUser` file ownership and harder
-  unit tests.
-
-**Suggested scope for the SDD session:** decide whether the isolation and the killable worker justify the change, run a
-spike as root in a disposable VM (sync, `DOWNLOADONLY` fetch, kill during download, read-only keyring), and amend the
-system-upgrade SPEC (REQ-F-003, REQ-F-008, REQ-F-032, REQ-F-049) if the decision changes.
+**Reopen if:** ending the helper on cancel becomes visible to users (for example, another client loses a
+transaction), libalpm drops or weakens the `DownloadUser` sandbox, or downloads start handling untrusted input
+beyond signed packages and databases (for example AUR sources).

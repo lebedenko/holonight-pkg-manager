@@ -362,5 +362,6 @@ The five manual VM runs passed on 2026-11-27, including the hardened-unit `Downl
   - REQs: REQ-F-008, REQ-C-008, REQ-C-009
   - Check: `apps/helper/README.md` has a dated entry stating that the sandboxed download completed under the installed unit with the scratch root mode `0711` and the result of the `Execute`.
 
-- [ ] Manual key-import prompt check under the hardened unit (REQ-F-029). The automated
-  `UpgradeExecuteTest.APackageSignedByAKeyOutsideTheKeyringIsKeyImportRequiredNamingIt` fixture passed.
+- [x] (passed 2026-12-01) Manual key-import prompt check under the hardened unit (REQ-F-029). The automated
+  `UpgradeExecuteTest.APackageSignedByAKeyOutsideTheKeyringIsKeyImportRequiredNamingIt` fixture passed; the VM run
+  is recorded in `apps/helper/README.md`.

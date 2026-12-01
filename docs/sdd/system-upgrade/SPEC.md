@@ -841,6 +841,8 @@ These amendments are part of this change. The helper SPEC REQ-F-027 amendment wa
 
 ## Revision history
 
+- 2026-12-01: download-sandbox review closed after the VM gates. libalpm's `DownloadUser` sandbox stays (REQ-F-008); no bubblewrap or systemd-run worker. No requirement changed.
+
 - 2026-11-12: spike outcomes (SPIKES.md S-1 to S-4). REQ-F-029 gains the keyring-step deferral of a missing key. Values of REQ-F-003 and REQ-F-010 fixed by S-4 (480 s, 256 MiB). No other requirement changed.
 
 - 2026-11-12: review of DESIGN.md section 14. Scratch root mode `0711` with libalpm's `DownloadUser` sandbox kept (REQ-F-008); `Cancelled` status code for `PrepareUpgrade` (REQ-F-032, REQ-F-068); timeout and size cap end the process (REQ-F-003); disk space by `statvfs` estimate (REQ-F-048); signature fixture separated from key-missing (REQ-F-047); guard scope (REQ-F-051); step markers `KeyringStep`/`MainStep` (REQ-F-057, OQ-U1 resolved). Moving the downloads into a bubblewrap or systemd-run worker is deferred to a follow-up review (`docs/tech-debt.md`).
