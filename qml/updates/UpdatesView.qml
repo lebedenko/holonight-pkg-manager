@@ -6,6 +6,7 @@ import QtQuick.Layouts
 import Holonight.Core
 import Holonight.Controls
 import HolonightPackages
+import "../advisor"
 
 Item {
     id: root
@@ -39,6 +40,8 @@ Item {
         spacing: 12
 
         UpdatesCheckBar {
+            id: checkBar
+
             updateCheckModel: root.updateCheckModel
             titleText: qsTr("Updates")
             Layout.fillWidth: true
@@ -71,6 +74,28 @@ Item {
 
                 onClicked: root.transactionController.requestUpgrade()
             }
+
+            // deterministic-advisor REQ-F-048: the last post-update report, until the application ends.
+            reportAction: Controls.Button {
+                parent: checkBar.reportActionParent
+                Layout.row: checkBar.reportInSecondRow ? 1 : 0
+                Layout.column: checkBar.reportInSecondRow ? 0 : 5
+                Layout.columnSpan: checkBar.reportInSecondRow ? 6 : 1
+                Layout.alignment: Qt.AlignRight
+
+                objectName: "lastUpdateReportButton"
+                visible: root.transactionController !== null && root.transactionController.advisor !== null
+                enabled: visible && root.transactionController.advisor.lastAvailable
+                text: qsTr("Last update report")
+                onClicked: advisorReportDialog.open()
+            }
+        }
+
+        AdvisorReportDialog {
+            id: advisorReportDialog
+
+            advisor: root.transactionController !== null && root.transactionController.advisor !== null
+                     ? root.transactionController.advisor : null
         }
 
         UpdatesInlineNotice {

@@ -5,6 +5,9 @@
 #include <QMetaType>
 #include <QString>
 #include <QStringList>
+#include <QVariantList>
+
+#include <optional>
 
 namespace helper_wire {
 
@@ -96,6 +99,43 @@ struct ResultWire {  // (s(sasa(ssas))a(ssss)as)
   QStringList warnings;
 };
 
+// deterministic-advisor: the arguments of the ExecutionFacts signal (DESIGN 6). Not a D-Bus structure: the signal
+// carries the seven members as seven arguments, in this order.
+struct HookFailureWire {  // (ss): the hook file name as libalpm reports it, and the hook file the helper resolved
+  QString name;
+  QString file;
+  bool operator==(const HookFailureWire&) const = default;
+};
+
+struct ScriptletFailureWire {  // (ss): the package and its operation ("install", "upgrade", "remove", ...)
+  QString package;
+  QString operation;
+  bool operator==(const ScriptletFailureWire&) const = default;
+};
+
+inline constexpr uint kExecutionFactsVersion = 1;  // the schema of the ExecutionFacts signal's arguments
+
+struct ExecutionFactsWire {  // s u b as as a(ss) a(ss)
+  QString plan_id;
+  uint version = kExecutionFactsVersion;
+  bool commit_started = false;
+  QStringList pacnew;
+  QStringList pacsave;
+  QList<HookFailureWire> failed_hooks;
+  QList<ScriptletFailureWire> failed_scriptlets;
+  bool operator==(const ExecutionFactsWire&) const = default;
+};
+
+// The signal's arguments, for QDBusMessage::setArguments.
+[[nodiscard]] QVariantList executionFactsArguments(const ExecutionFactsWire& facts);
+// The facts from a received signal's arguments; nullopt when the count or a type does not match. Complex arguments
+// arrive as QDBusArgument from the bus and as the registered list types in-process; both are accepted.
+[[nodiscard]] std::optional<ExecutionFactsWire> executionFactsFromArguments(const QVariantList& arguments);
+
+QDBusArgument& operator<<(QDBusArgument& argument, const HookFailureWire& value);
+const QDBusArgument& operator>>(const QDBusArgument& argument, HookFailureWire& value);
+QDBusArgument& operator<<(QDBusArgument& argument, const ScriptletFailureWire& value);
+const QDBusArgument& operator>>(const QDBusArgument& argument, ScriptletFailureWire& value);
 QDBusArgument& operator<<(QDBusArgument& argument, const ChoiceWire& value);
 const QDBusArgument& operator>>(const QDBusArgument& argument, ChoiceWire& value);
 QDBusArgument& operator<<(QDBusArgument& argument, const StatusWire& value);
@@ -146,3 +186,7 @@ Q_DECLARE_METATYPE(QList<helper_wire::UpgradeItemWire>)
 Q_DECLARE_METATYPE(QList<helper_wire::ReplacementWire>)
 Q_DECLARE_METATYPE(QList<helper_wire::NewDependencyWire>)
 Q_DECLARE_METATYPE(QList<helper_wire::HeldBackWire>)
+Q_DECLARE_METATYPE(helper_wire::HookFailureWire)
+Q_DECLARE_METATYPE(helper_wire::ScriptletFailureWire)
+Q_DECLARE_METATYPE(QList<helper_wire::HookFailureWire>)
+Q_DECLARE_METATYPE(QList<helper_wire::ScriptletFailureWire>)

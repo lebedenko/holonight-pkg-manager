@@ -342,6 +342,70 @@ TEST_F(DBusTransactionServiceProgress, AnEventForAnotherPlanIsDropped) {
   EXPECT_EQ(seen.events[0].second.phase, ProgressPhase::Done);
 }
 
+// ---- deterministic-advisor T-011: the ExecutionFacts signal ----
+
+TEST_F(DBusTransactionServiceProgress, FactsOfTheCurrentPlanAreAttachedAndFactsOfAnotherPlanAreDropped) {
+  FakeHelperObject& fake = startFakeHelper();
+  Seen seen;
+  const auto service = preparedAdapter(fake, seen);
+  helper_wire::ResultWire succeeded;
+  succeeded.outcome = QStringLiteral("Succeeded");
+  fake.script(QStringLiteral("Execute"),
+              {.mode = Mode::Delayed, .delay_ms = 100, .reply = {QVariant::fromValue(succeeded)}});
+  Captured<ExecuteReply> executed;
+  service->execute("plan-1", [&](ExecuteReply reply) { executed.reply = std::move(reply); });
+  ASSERT_TRUE(waitFor([&] { return fake.calls(QStringLiteral("Execute")) == 1; }));
+  fake.emitExecutionFacts(
+      {.plan_id = QStringLiteral("plan-1"), .commit_started = true, .pacnew = {QStringLiteral("/etc/a.conf.pacnew")}});
+  fake.emitExecutionFacts({.plan_id = QStringLiteral("someone-elses-plan"), .pacnew = {QStringLiteral("/etc/x")}});
+  FakeHelperObject other_sender(connect(QStringLiteral("other-sender")));
+  other_sender.emitExecutionFacts({.plan_id = QStringLiteral("plan-1"), .pacnew = {QStringLiteral("/etc/forged")}});
+  ASSERT_TRUE(waitFor([&] { return executed.done(); }));
+  ASSERT_TRUE(executed.reply->has_value());
+  EXPECT_TRUE((*executed.reply)->facts.reported);
+  EXPECT_EQ((*executed.reply)->facts.pacnew, std::vector<std::string>{"/etc/a.conf.pacnew"});
+}
+
+TEST_F(DBusTransactionServiceProgress, AReplyWithoutAFactsSignalIsDeliveredWithUnreportedFacts) {
+  FakeHelperObject& fake = startFakeHelper();
+  Seen seen;
+  const auto service = preparedAdapter(fake, seen);
+  helper_wire::ResultWire succeeded;
+  succeeded.outcome = QStringLiteral("Succeeded");
+  fake.script(QStringLiteral("Execute"),
+              {.mode = Mode::Immediate, .delay_ms = 0, .reply = {QVariant::fromValue(succeeded)}});
+  Captured<ExecuteReply> executed;
+  service->execute("plan-1", [&](ExecuteReply reply) { executed.reply = std::move(reply); });
+  ASSERT_TRUE(waitFor([&] { return executed.done(); }));
+  ASSERT_TRUE(executed.reply->has_value());
+  EXPECT_EQ((*executed.reply)->outcome, ExecutionOutcome::Succeeded);
+  EXPECT_FALSE((*executed.reply)->facts.reported);
+}
+
+TEST_F(DBusTransactionServiceProgress, FailedAndCancelledRepliesWaitForMatchingFacts) {
+  FakeHelperObject& fake = startFakeHelper();
+  Seen seen;
+  const auto service = preparedAdapter(fake, seen);
+  const auto execute = QStringLiteral("Execute");
+  for (const auto& outcome : {QStringLiteral("Failed"), QStringLiteral("Cancelled")}) {
+    helper_wire::ResultWire result;
+    result.outcome = outcome;
+    fake.script(execute, {.mode = Mode::Immediate, .delay_ms = 0, .reply = {QVariant::fromValue(result)}});
+    const int next_call = fake.calls(execute) + 1;
+    Captured<ExecuteReply> executed;
+    service->execute("plan-1", [&](ExecuteReply reply) { executed.reply = std::move(reply); });
+    ASSERT_TRUE(waitFor([&] { return fake.calls(execute) == next_call; }));
+    QTest::qWait(10);
+    ASSERT_FALSE(executed.done());
+    fake.emitExecutionFacts({.plan_id = QStringLiteral("wrong"), .commit_started = true});
+    fake.emitExecutionFacts({.plan_id = QStringLiteral("plan-1"), .commit_started = true});
+    ASSERT_TRUE(waitFor([&] { return executed.done(); }));
+    ASSERT_TRUE(executed.reply->has_value());
+    EXPECT_TRUE((*executed.reply)->facts.reported);
+    EXPECT_TRUE((*executed.reply)->facts.commit_started);
+  }
+}
+
 // ---- system-upgrade T-065: PrepareUpgrade, its preview, the probe and the version 1 contract ----
 
 helper_wire::UpgradePreviewWire upgradePreview() {
@@ -495,6 +559,47 @@ TEST_F(DBusTransactionServiceCalls, AProbeWithoutAutoStartOfAMissingHelperIsHelp
   ASSERT_TRUE(waitFor([&] { return version.has_value(); }));
   ASSERT_FALSE(version->has_value());
   EXPECT_EQ(version->error().kind, ServiceError::Kind::HelperUnavailable);
+}
+
+// The argument members of the interface XML as "kind name [direction] arg type" lines, plus its properties.
+QSet<QString> interfaceMembers() {
+  QFile xmlFile(QString::fromLatin1(HOLONIGHT_HELPER_DBUS_XML));
+  EXPECT_TRUE(xmlFile.open(QIODevice::ReadOnly));
+  QSet<QString> members;
+  QXmlStreamReader xml(&xmlFile);
+  QString owner;
+  while (!xml.atEnd()) {
+    xml.readNext();
+    if (!xml.isStartElement()) {
+      continue;
+    }
+    const auto attributes = xml.attributes();
+    const QString name = attributes.value(QLatin1String("name")).toString();
+    if (xml.name() == QLatin1String("method") || xml.name() == QLatin1String("signal")) {
+      owner = xml.name().toString() + QLatin1Char(' ') + name;
+    } else if (xml.name() == QLatin1String("arg")) {
+      const QString direction = attributes.value(QLatin1String("direction")).toString();
+      members.insert(owner + (direction.isEmpty() ? QString() : QLatin1Char(' ') + direction) + QLatin1Char(' ') +
+                     name + QLatin1Char(' ') + attributes.value(QLatin1String("type")).toString());
+    }
+  }
+  return members;
+}
+
+TEST(HelperProtocol, VersionThreeAddsTheExecutionFactsSignalAsDeclared) {
+  QFile golden(QString::fromLatin1(HOLONIGHT_PROTOCOL_V3_SIGNALS));
+  ASSERT_TRUE(golden.open(QIODevice::ReadOnly | QIODevice::Text));
+  const QSet<QString> members = interfaceMembers();
+  int lines = 0;
+  while (!golden.atEnd()) {
+    const QString line = QString::fromUtf8(golden.readLine()).trimmed();
+    if (line.isEmpty() || line.startsWith(QLatin1Char('#'))) {
+      continue;
+    }
+    ++lines;
+    EXPECT_TRUE(members.contains(line)) << line.toStdString();
+  }
+  EXPECT_EQ(lines, 7);
 }
 
 TEST(HelperProtocol, VersionTwoKeepsEveryMemberOfVersionOneUnchanged) {

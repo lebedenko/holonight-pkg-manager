@@ -1,5 +1,6 @@
 #include "upgrade_driver.h"
 
+#include "execution_facts_events.h"
 #include "fetch_seam.h"
 #include "guard_snapshot.h"
 #include "preparation_control.h"
@@ -9,6 +10,7 @@
 #include <algorithm>
 #include <cstdlib>
 #include <filesystem>
+#include <format>
 #include <map>
 #include <set>
 #include <sys/statvfs.h>
@@ -92,11 +94,82 @@ StepPackages preparedPackages(const alpm_list_t* packages) {
   StepPackages result;
   for (const alpm_list_t* item = packages; item != nullptr; item = item->next) {
     auto* package = static_cast<alpm_pkg_t*>(item->data);
-    alpm_db_t* db = alpm_pkg_get_db(package);
+    alpm_db_t* database = alpm_pkg_get_db(package);
     result.emplace(alpm_pkg_get_name(package),
-                   std::pair{alpm_pkg_get_version(package), db != nullptr ? alpm_db_get_name(db) : ""});
+                   std::pair{alpm_pkg_get_version(package), database != nullptr ? alpm_db_get_name(database) : ""});
   }
   return result;
+}
+
+// The keyring step's planned additions and replacement removals, from the approved upgrade (system-upgrade 12.3).
+struct KeyringChanges {
+  StepPackages additions;
+  StepPackages removals;
+};
+
+KeyringChanges keyringChanges(const UpgradeDetail& detail, const std::set<std::string>& names) {
+  KeyringChanges changes;
+  for (const auto& entry : detail.upgrades) {
+    if (names.contains(entry.name)) {
+      changes.additions.try_emplace(entry.name, entry.new_version, entry.repository);
+    }
+  }
+  for (const auto& entry : detail.replacements) {
+    if (names.contains(entry.new_name)) {
+      changes.additions.try_emplace(entry.new_name, entry.new_version, entry.repository);
+      changes.removals.try_emplace(entry.old_name, entry.old_version, "local");
+    }
+  }
+  for (const auto& entry : detail.new_dependencies) {
+    if (names.contains(entry.name)) {
+      changes.additions.try_emplace(entry.name, entry.version, entry.repository);
+    }
+  }
+  return changes;
+}
+
+// The approved sync package `name` in its approved repository and version, or null.
+alpm_pkg_t* approvedSyncPackage(alpm_handle_t* handle, const std::string& name, const std::string& version,
+                                const std::string& repository) {
+  for (const alpm_list_t* item = alpm_get_syncdbs(handle); item != nullptr; item = item->next) {
+    auto* database = static_cast<alpm_db_t*>(item->data);
+    if (repository == alpm_db_get_name(database)) {
+      alpm_pkg_t* package = alpm_db_get_pkg(database, name.c_str());
+      return package != nullptr && version == alpm_pkg_get_version(package) ? package : nullptr;
+    }
+  }
+  return nullptr;
+}
+
+// Adds the keyring step's approved targets to the open transaction. Returns the journal message of the first refusal.
+std::optional<std::string> addKeyringTargets(alpm_handle_t* handle, const std::set<std::string>& names,
+                                             const KeyringChanges& changes) {
+  // The live handle reads the sync databases for the first time here, after promotion.
+  for (const std::string& name : names) {
+    const auto approved = changes.additions.find(name);
+    if (approved == changes.additions.end()) {
+      return "the keyring step has no approved addition for " + name;
+    }
+    const auto& [version, repository] = approved->second;
+    alpm_pkg_t* package = approvedSyncPackage(handle, name, version, repository);
+    if (package == nullptr) {
+      return std::format("the keyring step cannot find approved package {}/{} {}", repository, name, version);
+    }
+    if (alpm_add_pkg(handle, package) != 0) {
+      return "the keyring step cannot add " + name + ": " + alpm_strerror(alpm_errno(handle));
+    }
+  }
+  alpm_db_t* local = alpm_get_localdb(handle);
+  for (const auto& [name, identity] : changes.removals) {
+    alpm_pkg_t* package = alpm_db_get_pkg(local, name.c_str());
+    if (package == nullptr || identity.first != alpm_pkg_get_version(package)) {
+      return "the keyring step cannot find approved replacement removal " + name + " " + identity.first;
+    }
+    if (alpm_remove_pkg(handle, package) != 0) {
+      return "the keyring step cannot remove " + name + ": " + alpm_strerror(alpm_errno(handle));
+    }
+  }
+  return std::nullopt;
 }
 
 void journalStepDifference(const LogSink& journal, std::string_view operation, const StepPackages& expected,
@@ -167,6 +240,12 @@ ExecutionResult UpgradeDriver::partial(const char* step) const {
 }
 
 ExecutionResult UpgradeDriver::run() {
+  ExecutionResult result = runPhases();
+  result.facts = recorder_.facts();  // both commit steps share one recorder (deterministic-advisor DESIGN 9)
+  return result;
+}
+
+ExecutionResult UpgradeDriver::runPhases() {
   if (!approved_->upgrade) {
     return failed(TransactionErrorCode::InternalError);
   }
@@ -468,63 +547,15 @@ std::optional<ExecutionResult> UpgradeDriver::keyringStep(AlpmSession& live) {
   live.questions().clear();
   live.questions().setUpgradeMode(true);
   const std::set<std::string> names(detail.keyring_packages.begin(), detail.keyring_packages.end());
-  StepPackages additions;
-  StepPackages removals;
-  for (const auto& entry : detail.upgrades) {
-    if (names.contains(entry.name)) {
-      additions.try_emplace(entry.name, entry.new_version, entry.repository);
-    }
-  }
-  for (const auto& entry : detail.replacements) {
-    if (names.contains(entry.new_name)) {
-      additions.try_emplace(entry.new_name, entry.new_version, entry.repository);
-      removals.try_emplace(entry.old_name, entry.old_version, "local");
-    }
-  }
-  for (const auto& entry : detail.new_dependencies) {
-    if (names.contains(entry.name)) {
-      additions.try_emplace(entry.name, entry.version, entry.repository);
-    }
-  }
-
-  const auto reject = [&](const std::string& message) {
+  const KeyringChanges changes = keyringChanges(detail, names);
+  const StepPackages& additions = changes.additions;
+  const StepPackages& removals = changes.removals;
+  if (auto refusal = addKeyringTargets(handle, names, changes)) {
     if (journal_) {
-      journal_(LogLevel::Error, message);
+      journal_(LogLevel::Error, *refusal);
     }
     live.releaseTransaction();
     return partial("keyring");
-  };
-  // The live handle reads the sync databases for the first time here, after promotion.
-  for (const std::string& name : names) {
-    const auto approved = additions.find(name);
-    if (approved == additions.end()) {
-      return reject("the keyring step has no approved addition for " + name);
-    }
-    const auto& [version, repository] = approved->second;
-    alpm_pkg_t* package = nullptr;
-    for (const alpm_list_t* item = alpm_get_syncdbs(handle); item != nullptr; item = item->next) {
-      auto* db = static_cast<alpm_db_t*>(item->data);
-      if (repository == alpm_db_get_name(db)) {
-        package = alpm_db_get_pkg(db, name.c_str());
-        break;
-      }
-    }
-    if (package == nullptr || version != alpm_pkg_get_version(package)) {
-      return reject("the keyring step cannot find approved package " + repository + "/" + name + " " + version);
-    }
-    if (alpm_add_pkg(handle, package) != 0) {
-      return reject("the keyring step cannot add " + name + ": " + alpm_strerror(alpm_errno(handle)));
-    }
-  }
-  alpm_db_t* local = alpm_get_localdb(handle);
-  for (const auto& [name, identity] : removals) {
-    alpm_pkg_t* package = alpm_db_get_pkg(local, name.c_str());
-    if (package == nullptr || identity.first != alpm_pkg_get_version(package)) {
-      return reject("the keyring step cannot find approved replacement removal " + name + " " + identity.first);
-    }
-    if (alpm_remove_pkg(handle, package) != 0) {
-      return reject("the keyring step cannot remove " + name + ": " + alpm_strerror(alpm_errno(handle)));
-    }
   }
   alpm_list_t* data = nullptr;
   if (alpm_trans_prepare(handle, &data) != 0) {
@@ -593,9 +624,15 @@ ExecutionResult UpgradeDriver::commitStep(AlpmSession& live, const char* step, s
                                           std::size_t removals, bool last) {
   alpm_handle_t* handle = live.handle();
   mapper_ = std::make_unique<EventMapper>(context_->progress, installs, removals);
-  live.setEventHandler([this, handle](const alpm_event_t& event) {
+  live.setEventHandler([this, handle, &hookDirs = live.hookDirs()](const alpm_event_t& event) {
     onStepEvent(event, handle);
+    recordExecutionEvent(recorder_, event, hookDirs);
     mapper_->onEvent(event);
+  });
+  live.setLogHandler([this](alpm_loglevel_t level) {
+    if ((level & ALPM_LOG_ERROR) != 0) {
+      recorder_.errorLogged();
+    }
   });
   live.setDownloadHandler([this](const std::string& file, alpm_download_event_type_t type, void* data) {
     mapper_->onDownload(file, type, data);
@@ -611,6 +648,7 @@ ExecutionResult UpgradeDriver::commitStep(AlpmSession& live, const char* step, s
       tag_writer_.write(handle, holonight_packages_domain::PlanAction::Upgrade, {}, context_->caller_uid));
   live.clearLog();
   alpm_list_t* data = nullptr;
+  recorder_.commitStarted();  // the packages were fetched before; this commit installs from the cache (D-16)
   const int status = alpm_trans_commit(handle, &data);
   if (status != 0 || injectedFault_ != 0) {
     if (journal_ && status != 0) {
@@ -618,8 +656,7 @@ ExecutionResult UpgradeDriver::commitStep(AlpmSession& live, const char* step, s
     }
     return partial(step);
   }
-  if (logMentions(live.logLines(), "command failed to execute correctly") &&
-      std::ranges::find(warnings_, WarningToken::HookFailed) == warnings_.end()) {
+  if (recorder_.anyFailure() && std::ranges::find(warnings_, WarningToken::HookFailed) == warnings_.end()) {
     warnings_.push_back(WarningToken::HookFailed);
   }
   if (last) {

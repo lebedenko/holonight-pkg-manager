@@ -16,6 +16,6 @@ inline constexpr std::string_view kUpgradeActionId = "org.holonight.packages.upg
 inline constexpr std::string_view kUnitName = "holonight-package-helper.service";
 // 2 adds PrepareUpgrade, the upgrade progress phases and codes; nothing of version 1 changed (system-upgrade
 // REQ-F-073).
-inline constexpr unsigned kProtocolVersion = 2;
+inline constexpr unsigned kProtocolVersion = 3;
 
 }  // namespace holonight_helper

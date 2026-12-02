@@ -83,6 +83,12 @@ tasks:
     - cmake --preset dev -B build/bench -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTS=ON {{.CLI_ARGS}}
     - cmake --build build/bench --target test_holonight_history_bench
     - ctest --test-dir build/bench -L bench --output-on-failure
+  bench:advisor:
+    desc: Release benchmark of the advisor budgets and the live read-only host check (deterministic-advisor REQ-NF-001, 002, 004, REQ-F-013)
+    cmds:
+    - cmake --preset dev -B build/bench -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTS=ON {{.CLI_ARGS}}
+    - cmake --build build/bench --target test_holonight_advisor_bench
+    - build/bench/tests/test_holonight_advisor_bench
   format:
     desc: Format with the pinned container tools
     cmds:

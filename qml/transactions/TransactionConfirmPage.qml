@@ -4,6 +4,7 @@ import QtQuick
 import QtQuick.Layouts
 import Holonight.Core
 import HolonightPackages
+import "../advisor"
 
 // The preview: what will change, the hooks that will run, when the confirmation expires, and Confirm / Cancel.
 ColumnLayout {
@@ -20,6 +21,16 @@ ColumnLayout {
         wrapMode: Text.WrapAnywhere
         color: HoloniightPalette.textPrimary
         Layout.fillWidth: true
+    }
+
+    AdvisorCard {
+        objectName: "advisorPreCard"
+        report: root.controller.advisor !== null ? root.controller.advisor.pre : null
+        advisor: root.controller.advisor
+        Layout.fillWidth: true
+        Layout.fillHeight: expanded && hasDetails
+        Layout.minimumHeight: minimumHeight
+        Layout.maximumHeight: implicitHeight
     }
 
     HnLabel {
@@ -43,6 +54,9 @@ ColumnLayout {
         spacing: 6
         Layout.fillWidth: true
         Layout.preferredHeight: implicitHeight
+        Layout.minimumHeight: 0
+        Layout.fillHeight: true
+        Layout.maximumHeight: implicitHeight
 
         delegate: TransactionChangeRow {
             width: ListView.view ? ListView.view.width : implicitWidth
@@ -67,6 +81,9 @@ ColumnLayout {
         spacing: 4
         Layout.fillWidth: true
         Layout.preferredHeight: visible ? implicitHeight : 0
+        Layout.minimumHeight: 0
+        Layout.fillHeight: true
+        Layout.maximumHeight: implicitHeight
 
         delegate: TransactionChangeRow {
             width: ListView.view ? ListView.view.width : implicitWidth

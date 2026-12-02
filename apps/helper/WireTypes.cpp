@@ -89,6 +89,34 @@ ResultWire toWire(const holonight_packages_domain::ExecutionResult& result) {
   return wire;
 }
 
+helper_wire::ExecutionFactsWire toFactsWire(const holonight_packages_domain::ExecutionFacts& facts,
+                                            const QString& planId) {
+  helper_wire::ExecutionFactsWire wire;
+  wire.plan_id = planId;
+  wire.commit_started = facts.commit_started;
+  for (const auto& path : facts.pacnew) {
+    wire.pacnew.push_back(QString::fromStdString(path));
+  }
+  for (const auto& path : facts.pacsave) {
+    wire.pacsave.push_back(QString::fromStdString(path));
+  }
+  for (const auto& hook : facts.failed_hooks) {
+    wire.failed_hooks.push_back(
+        {.name = QString::fromStdString(hook.name), .file = QString::fromStdString(hook.file_path)});
+  }
+  for (const auto& scriptlet : facts.failed_scriptlets) {
+    wire.failed_scriptlets.push_back({
+        .package = QString::fromStdString(scriptlet.package),
+        .operation = QString::fromStdString(scriptlet.operation),
+    });
+  }
+  return wire;
+}
+
+bool sendsExecutionFacts(const holonight_packages_domain::ExecutionResult& result) noexcept {
+  return result.outcome == holonight_packages_domain::ExecutionOutcome::Succeeded || !result.facts.empty();
+}
+
 UpgradePreviewWire toUpgradeWire(const holonight_packages_domain::ResolvedPlan& plan,
                                  std::chrono::system_clock::time_point expires_at) {
   UpgradePreviewWire preview;

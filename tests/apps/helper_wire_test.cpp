@@ -267,4 +267,48 @@ TEST_F(HelperWire, ABusErrorReplyIsClassifiedByTheDecoders) {
   EXPECT_EQ(decodeCancelReply(error).error().kind, ServiceError::Kind::Rejected);
 }
 
+// deterministic-advisor REQ-F-032: an Execute reply alone (no ExecutionFacts signal) decodes to empty facts.
+TEST_F(HelperWire, AnExecuteReplyWithoutAFactsSignalDecodesToEmptyUnreportedFacts) {
+  ResultWire wire;
+  wire.outcome = QStringLiteral("Succeeded");
+  const auto decoded = decodeExecuteReply(replyWith({QVariant::fromValue(wire)}));
+  ASSERT_TRUE(decoded.has_value());
+  EXPECT_TRUE(decoded->facts.empty());
+  EXPECT_FALSE(decoded->facts.reported);
+}
+
+TEST_F(HelperWire, ExecutionFactsDecodeWithReportedSetAndAnUnknownVersionIsRefused) {
+  ExecutionFactsWire wire{
+      .plan_id = QStringLiteral("p"),
+      .version = kExecutionFactsVersion,
+      .commit_started = true,
+      .pacnew = {QStringLiteral("/etc/a.pacnew")},
+      .pacsave = {QStringLiteral("/etc/b.pacsave")},
+      .failed_hooks = {{.name = QStringLiteral("h.hook"), .file = QStringLiteral("/etc/pacman.d/hooks/h.hook")}},
+      .failed_scriptlets = {{.package = QStringLiteral("app"), .operation = QStringLiteral("remove")}},
+  };
+  const auto facts = decodeExecutionFacts(wire);
+  ASSERT_TRUE(facts.has_value());
+  EXPECT_TRUE(facts->reported);
+  EXPECT_TRUE(facts->commit_started);
+  EXPECT_EQ(facts->pacnew, std::vector<std::string>{"/etc/a.pacnew"});
+  EXPECT_EQ(facts->pacsave, std::vector<std::string>{"/etc/b.pacsave"});
+  ASSERT_EQ(facts->failed_hooks.size(), 1U);
+  EXPECT_EQ(facts->failed_hooks[0].file_path, "/etc/pacman.d/hooks/h.hook");
+  ASSERT_EQ(facts->failed_scriptlets.size(), 1U);
+  EXPECT_EQ(facts->failed_scriptlets[0].package, "app");
+  wire.version = kExecutionFactsVersion + 1;
+  EXPECT_FALSE(decodeExecutionFacts(wire).has_value());
+}
+
+TEST_F(HelperWire, ExecutionFactListsAreClamped) {
+  ExecutionFactsWire wire;
+  for (qsizetype i = 0; i < kMaxExecutionFacts + 10; ++i) {
+    wire.pacnew.push_back(QStringLiteral("/etc/%1.pacnew").arg(i));
+  }
+  const auto facts = decodeExecutionFacts(wire);
+  ASSERT_TRUE(facts.has_value());
+  EXPECT_EQ(facts->pacnew.size(), static_cast<std::size_t>(kMaxExecutionFacts));
+}
+
 }  // namespace

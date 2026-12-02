@@ -21,6 +21,10 @@ add_library(holonight_packages_transaction STATIC
   src/event_mapper.cpp
   src/execution_driver.h
   src/execution_driver.cpp
+  src/execution_facts_recorder.h
+  src/execution_facts_recorder.cpp
+  src/execution_facts_events.h
+  src/execution_facts_events.cpp
   src/failure_reporter.cpp
   src/guard_snapshot.cpp
   src/history_tag.h

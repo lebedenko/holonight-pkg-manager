@@ -175,6 +175,46 @@ std::vector<HeldBackEntry> heldBack(alpm_handle_t* handle, alpm_db_t* local) {
   return held;
 }
 
+// The installed packages that stay through a keyring step of `step`, plus the step's selected packages. The caller
+// frees the list.
+alpm_list_t* packagesAfterStep(alpm_db_t* local, const UpgradeDetail& detail, const std::set<std::string>& step,
+                               const std::vector<alpm_pkg_t*>& selected) {
+  auto displaced = step;
+  for (const auto& replacement : detail.replacements) {
+    if (step.contains(replacement.new_name)) {
+      displaced.insert(replacement.old_name);
+    }
+  }
+  alpm_list_t* effective = nullptr;
+  for (const alpm_list_t* item = alpm_db_get_pkgcache(local); item != nullptr; item = item->next) {
+    auto* package = static_cast<alpm_pkg_t*>(item->data);
+    if (!displaced.contains(alpm_pkg_get_name(package))) {
+      effective = alpm_list_add(effective, package);
+    }
+  }
+  for (alpm_pkg_t* package : selected) {
+    effective = alpm_list_add(effective, package);
+  }
+  return effective;
+}
+
+// The first candidate that satisfies a dependency of a selected package which `effective` does not, or null.
+alpm_pkg_t* nextStepDependency(const std::vector<alpm_pkg_t*>& selected, alpm_list_t* effective,
+                               alpm_list_t* candidates) {
+  for (alpm_pkg_t* current : selected) {
+    for (const alpm_list_t* dep = alpm_pkg_get_depends(current); dep != nullptr; dep = dep->next) {
+      const std::string text = dependencyText(static_cast<const alpm_depend_t*>(dep->data));
+      if (alpm_find_satisfier(effective, text.c_str()) != nullptr) {
+        continue;
+      }
+      if (alpm_pkg_t* next = alpm_find_satisfier(candidates, text.c_str()); next != nullptr) {
+        return next;
+      }
+    }
+  }
+  return nullptr;
+}
+
 // Resolve against the package versions that will remain after the keyring step.
 std::vector<std::string> keyringStep(const std::vector<alpm_pkg_t*>& added, alpm_db_t* local,
                                      const UpgradeDetail& detail) {
@@ -191,38 +231,8 @@ std::vector<std::string> keyringStep(const std::vector<alpm_pkg_t*>& added, alpm
   std::set<std::string> step{UpgradeResolver::kKeyringPackage};
   std::vector<alpm_pkg_t*> selected{*keyring};
   while (true) {
-    auto displaced = step;
-    for (const auto& replacement : detail.replacements) {
-      if (step.contains(replacement.new_name)) {
-        displaced.insert(replacement.old_name);
-      }
-    }
-    alpm_list_t* effective = nullptr;
-    for (const alpm_list_t* item = alpm_db_get_pkgcache(local); item != nullptr; item = item->next) {
-      auto* package = static_cast<alpm_pkg_t*>(item->data);
-      if (!displaced.contains(alpm_pkg_get_name(package))) {
-        effective = alpm_list_add(effective, package);
-      }
-    }
-    for (alpm_pkg_t* package : selected) {
-      effective = alpm_list_add(effective, package);
-    }
-
-    alpm_pkg_t* next = nullptr;
-    for (alpm_pkg_t* current : selected) {
-      for (const alpm_list_t* dep = alpm_pkg_get_depends(current); dep != nullptr; dep = dep->next) {
-        const std::string text = dependencyText(static_cast<const alpm_depend_t*>(dep->data));
-        if (alpm_find_satisfier(effective, text.c_str()) == nullptr) {
-          next = alpm_find_satisfier(candidates, text.c_str());
-          if (next != nullptr) {
-            break;
-          }
-        }
-      }
-      if (next != nullptr) {
-        break;
-      }
-    }
+    alpm_list_t* effective = packagesAfterStep(local, detail, step, selected);
+    alpm_pkg_t* next = nextStepDependency(selected, effective, candidates);
     alpm_list_free(effective);
     if (next == nullptr) {
       break;

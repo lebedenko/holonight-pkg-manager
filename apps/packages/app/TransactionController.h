@@ -1,5 +1,6 @@
 #pragma once
 
+#include "AdvisorController.h"
 #include "TransactionRowModel.h"
 #include "holonight_packages_application/package_list_refresh.h"
 #include "holonight_packages_application/transaction_flow.h"
@@ -59,6 +60,8 @@ class TransactionController : public QObject {
   Q_PROPERTY(QString sizeChangeText READ sizeChangeText NOTIFY changed)
   Q_PROPERTY(QString previewHeading READ previewHeading NOTIFY changed)
   Q_PROPERTY(QString heldBackHeading READ heldBackHeading CONSTANT)
+  // deterministic-advisor: null when the application runs without an advisor (every pre-existing test).
+  Q_PROPERTY(AdvisorController* advisor READ advisor NOTIFY advisorChanged)
 
  public:
   // Mirrors holonight_packages_application::FlowState one to one (REQ-F-007).
@@ -124,6 +127,9 @@ class TransactionController : public QObject {
   [[nodiscard]] QString sizeChangeText() const;
   [[nodiscard]] QString previewHeading() const;
   [[nodiscard]] static QString heldBackHeading();
+  [[nodiscard]] AdvisorController* advisor() const noexcept { return advisor_; }
+  // Non-owning; the composition root owns the advisor. Set before the QML loads.
+  void setAdvisor(AdvisorController* advisor);
 
   Q_INVOKABLE bool requestInstall(const QString& name);
   Q_INVOKABLE bool requestRemove(const QString& name);
@@ -144,11 +150,14 @@ class TransactionController : public QObject {
 
  signals:
   void changed();
+  void advisorChanged();
   void progressChanged();
   void closeReady();
 
  private:
   void onFlowChanged();
+  void informAdvisor(holonight_packages_application::FlowState previous,
+                     holonight_packages_application::FlowState state);
   void syncRows();
   enum class UpgradeEntry : quint8 { Page, Retry, PartialUpgrade };
   void probeUpgrade(UpgradeEntry entry);
@@ -167,5 +176,6 @@ class TransactionController : public QObject {
   bool helper_observed_ = false;
   quint64 passive_probe_generation_ = 0;
   bool upgrade_probe_pending_ = false;
+  AdvisorController* advisor_ = nullptr;
   std::shared_ptr<int> alive_ = std::make_shared<int>(0);
 };

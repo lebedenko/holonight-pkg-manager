@@ -1,0 +1,9 @@
+# The members ProtocolVersion 3 adds to org.holonight.PackageHelper1.Transactions (deterministic-advisor REQ-F-031).
+# Later versions may only add members: every line here must still be in the interface XML, unchanged.
+signal ExecutionFacts plan_id s
+signal ExecutionFacts version u
+signal ExecutionFacts commit_started b
+signal ExecutionFacts pacnew as
+signal ExecutionFacts pacsave as
+signal ExecutionFacts failed_hooks a(ss)
+signal ExecutionFacts failed_scriptlets a(ss)

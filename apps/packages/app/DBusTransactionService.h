@@ -63,6 +63,8 @@ class DBusTransactionService final : public QObject, public holonight_packages_d
  private slots:
   void onProgress(const QString& plan_id, const QString& phase, uint current, uint total, const QString& item,
                   const QDBusMessage& message);
+  // deterministic-advisor: the facts the helper sends just before the Execute reply (DESIGN 6).
+  void onExecutionFacts(const QDBusMessage& message);
 
  private:
   // Connects lazily on the first use and subscribes to Progress once. Empty when no bus connection exists.
@@ -75,6 +77,8 @@ class DBusTransactionService final : public QObject, public holonight_packages_d
   void send(const QDBusMessage& message, int timeout_ms, Done done, Decode decode);
   template <typename Reply, typename Done>
   void postUnavailable(Done done);
+  void sendExecute();
+  void completeExecute();
 
   ConnectionFactory connect_;
   Timeouts timeouts_;
@@ -91,4 +95,13 @@ class DBusTransactionService final : public QObject, public holonight_packages_d
   std::optional<UpgradeOwner> upgrade_owner_;
   QString active_owner_;
   std::string active_plan_id_;
+  struct PendingExecute {
+    std::string plan_id;
+    QString owner;
+    ExecuteDone done;
+    std::optional<holonight_packages_domain::ExecuteReply> reply;
+    std::optional<holonight_packages_domain::ExecutionFacts> facts;
+  };
+  std::optional<PendingExecute> pending_execute_;
+  quint64 execute_generation_ = 0;
 };

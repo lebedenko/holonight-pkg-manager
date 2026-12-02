@@ -163,5 +163,52 @@ TEST(WireTypesTest, TheCodeTableHasTwentyNineCodesIncludingCancelled) {
             QStringLiteral("Cancelled"));
 }
 
+// deterministic-advisor REQ-F-031: the ExecutionFacts signal's arguments.
+TEST(WireTypesTest, TheExecutionFactsArgumentsHaveTheSignaturesOfTheInterfaceXml) {
+  helper_wire::registerHelperWireTypes();
+  EXPECT_EQ(QByteArray(QDBusMetaType::typeToSignature(QMetaType::fromType<QList<helper_wire::HookFailureWire>>())),
+            QByteArray("a(ss)"));
+  EXPECT_EQ(QByteArray(QDBusMetaType::typeToSignature(QMetaType::fromType<QList<helper_wire::ScriptletFailureWire>>())),
+            QByteArray("a(ss)"));
+  QByteArray signature;
+  for (const QVariant& argument : helper_wire::executionFactsArguments({})) {
+    signature += QDBusMetaType::typeToSignature(argument.metaType());
+  }
+  EXPECT_EQ(signature, QByteArray("subasasa(ss)a(ss)"));
+}
+
+TEST(WireTypesTest, ExecutionFactsWithEveryListPopulatedRoundTripThroughTheSignalArguments) {
+  const helper_wire::ExecutionFactsWire facts{
+      .plan_id = QStringLiteral("plan-7"),
+      .version = helper_wire::kExecutionFactsVersion,
+      .commit_started = true,
+      .pacnew = {QStringLiteral("/etc/a.conf.pacnew"), QStringLiteral("/etc/b.conf.pacnew")},
+      .pacsave = {QStringLiteral("/etc/c.conf.pacsave")},
+      .failed_hooks =
+          {
+              {
+                  .name = QStringLiteral("90-mkinitcpio-install.hook"),
+                  .file = QStringLiteral("/usr/share/libalpm/hooks/90-mkinitcpio-install.hook"),
+              },
+          },
+      .failed_scriptlets = {{.package = QStringLiteral("app"), .operation = QStringLiteral("upgrade")}},
+  };
+  const auto decoded = helper_wire::executionFactsFromArguments(helper_wire::executionFactsArguments(facts));
+  ASSERT_TRUE(decoded.has_value());
+  EXPECT_EQ(*decoded, facts);
+}
+
+TEST(WireTypesTest, ExecutionFactsArgumentsOfTheWrongShapeAreRefused) {
+  auto arguments = helper_wire::executionFactsArguments({});
+  arguments.removeLast();
+  EXPECT_FALSE(helper_wire::executionFactsFromArguments(arguments).has_value());
+  arguments = helper_wire::executionFactsArguments({});
+  arguments[2] = QStringLiteral("not a bool");
+  EXPECT_FALSE(helper_wire::executionFactsFromArguments(arguments).has_value());
+  arguments = helper_wire::executionFactsArguments({});
+  arguments[5] = QStringList{QStringLiteral("x")};
+  EXPECT_FALSE(helper_wire::executionFactsFromArguments(arguments).has_value());
+}
+
 }  // namespace
 }  // namespace holonight_helper

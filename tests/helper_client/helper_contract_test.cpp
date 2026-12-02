@@ -153,6 +153,43 @@ TEST_F(HelperContract, AnAllowedExecuteDecodesTheChangedListAndStreamsProgress) 
   EXPECT_EQ(progress_.back().second.phase, ProgressPhase::Done);
 }
 
+// deterministic-advisor REQ-F-028, REQ-F-031: the helper's ExecutionFacts signal precedes its reply and the client
+// attaches the facts to the decoded result.
+TEST_F(HelperContract, TheHelpersExecutionFactsArriveBeforeTheReplyAndAreAttachedToTheResult) {
+  engine_.executeScript = [](const auto&, const auto&, const ExecutionContext&) {
+    auto result = ExecutionResult::succeeded(
+        {ChangedPackage{.name = "app", .action = ChangeAction::Install, .old_version = "", .new_version = "1.0-1"}});
+    result.facts.commit_started = true;
+    result.facts.pacnew = {"/etc/app.conf.pacnew"};
+    result.facts.pacsave = {"/etc/old.conf.pacsave"};
+    result.facts.failed_hooks = {{.name = "90-x.hook", .file_path = "/usr/share/libalpm/hooks/90-x.hook"}};
+    result.facts.failed_scriptlets = {{.package = "app", .operation = "install"}};
+    return result;
+  };
+  const PrepareReply prepared = prepare(PlanRequest{.action = PlanAction::Install, .names = {"app"}});
+  ASSERT_TRUE(prepared.has_value());
+  const ExecuteReply executed = execute(prepared->plan_id);
+  ASSERT_TRUE(executed.has_value());
+  EXPECT_TRUE(executed->facts.reported);
+  EXPECT_TRUE(executed->facts.commit_started);
+  EXPECT_EQ(executed->facts.pacnew, std::vector<std::string>{"/etc/app.conf.pacnew"});
+  EXPECT_EQ(executed->facts.pacsave, std::vector<std::string>{"/etc/old.conf.pacsave"});
+  ASSERT_EQ(executed->facts.failed_hooks.size(), 1U);
+  EXPECT_EQ(executed->facts.failed_hooks[0].name, "90-x.hook");
+  ASSERT_EQ(executed->facts.failed_scriptlets.size(), 1U);
+  EXPECT_EQ(executed->facts.failed_scriptlets[0].operation, "install");
+}
+
+TEST_F(HelperContract, ADeniedExecuteCarriesNoReportedFacts) {
+  authorizer_.answer = AuthorizationDecision::NotAuthorized;
+  const PrepareReply prepared = prepare(PlanRequest{.action = PlanAction::Install, .names = {"app"}});
+  ASSERT_TRUE(prepared.has_value());
+  const ExecuteReply executed = execute(prepared->plan_id);
+  ASSERT_TRUE(executed.has_value());
+  EXPECT_FALSE(executed->facts.reported);
+  EXPECT_TRUE(executed->facts.empty());
+}
+
 TEST_F(HelperContract, ADeniedExecuteDecodesToNotAuthorized) {
   authorizer_.answer = AuthorizationDecision::NotAuthorized;
   const PrepareReply prepared = prepare(PlanRequest{.action = PlanAction::Install, .names = {"app"}});

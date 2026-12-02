@@ -9,7 +9,8 @@ Scans the sources under DIR (default: the repository) and prints one line per vi
     RULE path:line: offending text
 
 Exits 1 when anything is found. With --base, additionally checks (against that git ref) that the pre-existing D-Bus
-`Updates` interface block is byte-identical and that apps/packaged and apps/helper/dbus are unchanged (Y-004).
+`Updates` interface block is byte-identical, that apps/packaged is unchanged (Y-004) and that apps/helper/dbus only
+gained lines (A-107).
 """
 from __future__ import annotations
 
@@ -181,6 +182,30 @@ RULES: list[Rule] = [
          rx(r"\balpm_logaction\b"),
          include=("src", "apps"),
          exclude=("src/transaction/src/history_tag.cpp",)),
+    # deterministic-advisor (DESIGN section 14).
+    Rule("A-101", "the advisor is pure: no Qt, libalpm, file, thread, stdio or clock access (REQ-F-001)",
+         rx(r"#\s*include\s*[<\"](?:Q|alpm|filesystem|fstream|thread|cstdio|sys/|unistd)|::now\s*\("),
+         include=("src/advisor",)),
+    Rule("A-102", "advisor and collectors send no D-Bus request and never reach the helper (REQ-C-002)",
+         rx(r"#\s*include\s*[<\"]Q|QDBus|DBusTransactionService|HelperWire|\bTransactionService\b|"
+            r"\bTransactionEngine\b|\bPlanService\b|org\.holonight\.PackageHelper1|\b(?:QProcess|fork|popen)\b"),
+         include=("src/advisor", "src/platform")),
+    Rule("A-103", "the helper side reports facts only and never links the advisor (REQ-F-028)",
+         rx(r"holonight_packages_advisor|holonight_packages_platform"),
+         include=("apps/helper", "src/transaction", "src/helper_protocol"),
+         suffixes=(".h", ".hpp", ".cpp", ".cc", ".txt")),
+    Rule("A-104", "hook and scriptlet failures are bracketed, never matched by message text (REQ-F-030)",
+         rx(r"command failed"),
+         include=("apps/helper", "src/transaction")),
+    Rule("A-105", "the advisor and collectors name no GPU vendor or driver (REQ-F-013)",
+         rx(r"(?i)nvidia|nouveau|radeon|amdgpu|\bi915\b"),
+         include=("src/advisor", "src/platform")),
+    Rule("A-108", "the advisor card paints through roles, never colour literals (REQ-F-052)",
+         rx(r"#[0-9a-fA-F]{3,8}\b|Qt\.rgba|Qt\.color"),
+         include=("qml/advisor",)),
+    Rule("A-109", "advisor and collector tests never use the host's roots (REQ-C-004)",
+         rx(r'"/(?:proc|sys)/?"|"/usr/lib/modules/?"|"/usr/src/?"'),
+         include=("tests/advisor", "tests/platform", "tests/support/advisor_fixtures.h", "tests/support/proc_tree.h")),
     Rule("F-007", "the installed-versus-available comparison exists once",
          rx(r"\balpm_pkg_vercmp\b"),
          include=("src", "apps"),
@@ -226,6 +251,8 @@ def scan(root: Path) -> list[str]:
     found.extend(check_carve_out(root))
     found.extend(check_key_material(root))
     found.extend(check_history_sidebar(root))
+    found.extend(check_irreducible_lists(root))
+    found.extend(check_fact_roots(root))
     return found
 
 
@@ -297,6 +324,44 @@ def check_key_material(root: Path) -> list[str]:
     return problems
 
 
+# deterministic-advisor REQ-C-006: each irreducible list is defined once, under a comment that marks it.
+IRREDUCIBLE_LISTS = ("kMicrocodePackages", "kMessageBusPackages", "kBootExecWords")
+
+
+def check_irreducible_lists(root: Path) -> list[str]:
+    found: list[str] = []
+    for name in IRREDUCIBLE_LISTS:
+        definitions = []
+        for path in files_under(root, ("src/advisor", "src/platform"), (".h", ".cpp")):
+            lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
+            for number, line in enumerate(lines, 1):
+                if re.search(rf"constexpr[^;=]*\b{name}\s*\{{", line):
+                    comment = []
+                    for above in reversed(lines[: number - 1]):
+                        if not above.strip().startswith("//"):
+                            break
+                        comment.append(above)
+                    definitions.append((path.relative_to(root).as_posix(), number, " ".join(comment)))
+        if len(definitions) > 1:
+            found.extend(f"A-106 {where}:{line}: {name} is defined more than once" for where, line, _ in definitions)
+        for where, line, comment in definitions:
+            if "deterministic-advisor" not in comment or "KNOWN FRAGILITY" not in comment:
+                found.append(f"A-106 {where}:{line}: {name} needs the KNOWN FRAGILITY comment naming deterministic-advisor")
+    return found
+
+
+# deterministic-advisor REQ-C-004: the roots have no defaults, so nothing reads the host by accident.
+def check_fact_roots(root: Path) -> list[str]:
+    header = root / "src/platform/include/holonight_packages_platform/fact_roots.h"
+    if not header.exists():
+        return []
+    found = []
+    for number, line in enumerate(header.read_text(encoding="utf-8").splitlines(), 1):
+        if re.search(r"std::filesystem::path\s+\w+\s*(?:=|\{)", line):
+            found.append(f"A-109 {header.relative_to(root).as_posix()}:{number}: FactRoots members take no default")
+    return found
+
+
 def check_carve_out(root: Path) -> list[str]:
     problems: list[str] = []
     for name, required in (("AGENTS.md", True), ("CLAUDE.md", False)):
@@ -327,11 +392,15 @@ def check_against_base(root: Path, base: str) -> list[str]:
         print(f"check-layering: base ref '{base}' not found; skipping the base comparison", file=sys.stderr)
         return []
     problems: list[str] = []
-    # transaction-history REQ-F-035: holonight-packaged and the helper's D-Bus interface stay untouched.
-    for frozen in ("apps/packaged", "apps/helper/dbus"):
-        changed = git(root, "diff", "--name-only", base, "--", frozen).stdout.split()
-        changed += git(root, "ls-files", "--others", "--exclude-standard", "--", frozen).stdout.split()
-        problems.extend(f"Y-004 {name}: changed against {base}; {frozen} must stay unchanged" for name in changed)
+    # transaction-history REQ-F-035: holonight-packaged stays untouched.
+    frozen = "apps/packaged"
+    changed = git(root, "diff", "--name-only", base, "--", frozen).stdout.split()
+    changed += git(root, "ls-files", "--others", "--exclude-standard", "--", frozen).stdout.split()
+    problems.extend(f"Y-004 {name}: changed against {base}; {frozen} must stay unchanged" for name in changed)
+    # deterministic-advisor REQ-F-031: the helper's D-Bus interface may only gain lines.
+    diff = git(root, "diff", "-U0", base, "--", "apps/helper/dbus").stdout.splitlines()
+    problems.extend(f"A-107 apps/helper/dbus: a line was removed or changed against {base}: {line[1:].strip()}"
+                    for line in diff if line.startswith("-") and not line.startswith("---"))
     xml = "apps/packaged/dbus/org.holonight.Packages1.Updates.xml"
     before = git(root, "show", f"{base}:{xml}")
     if before.returncode == 0 and (root / xml).exists():

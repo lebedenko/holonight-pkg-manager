@@ -105,6 +105,9 @@ BuiltPackage writePackageFile(const PackageSpec& spec, const std::filesystem::pa
   }
   const std::uint64_t installedSize = installedSizeOf(spec);
   writeEntry(writer, ".PKGINFO", pkginfo(spec, installedSize), AE_IFREG, 0644);
+  if (!spec.install.empty()) {
+    writeEntry(writer, ".INSTALL", spec.install, AE_IFREG, 0644);
+  }
   for (const std::string& dir : directoriesOf(spec)) {
     writeEntry(writer, dir + "/", "", AE_IFDIR, 0755);
   }

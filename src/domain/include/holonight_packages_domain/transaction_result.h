@@ -1,5 +1,6 @@
 #pragma once
 
+#include "holonight_packages_domain/execution_facts.h"
 #include "holonight_packages_domain/transaction_error.h"
 
 #include <cstdint>
@@ -42,6 +43,7 @@ struct ExecutionResult {
   TransactionFailure failure;  // meaningful when outcome == Failed
   std::vector<ChangedPackage> changed;
   std::vector<WarningToken> warnings;
+  ExecutionFacts facts;  // deterministic-advisor: .pacnew/.pacsave paths, failed hooks and scriptlets
 
   [[nodiscard]] static ExecutionResult succeeded(std::vector<ChangedPackage> changed = {}) {
     ExecutionResult result;

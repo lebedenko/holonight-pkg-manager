@@ -213,6 +213,32 @@ CASES = {
     "h014-logaction-in-gui": ("H-014", {"apps/packages/app/Leak.cpp": "alpm_logaction(h, p, f);\n"}),
     "c005-trans-in-history-source": ("C-005", {
         "src/backends/src/pacman_log_parser.cpp": "alpm_trans_release(handle);\n"}),
+    # deterministic-advisor (DESIGN section 14).
+    "legit-advisor-is-plain-cpp": (None, {
+        "src/advisor/src/rule_x.cpp": "#include <algorithm>\n#include <string>\nvoid ruleX();\n",
+        "src/platform/src/reader.cpp": "#include <filesystem>\n#include <fstream>\n",
+    }),
+    "a101-qt-in-advisor": ("A-101", {"src/advisor/src/leak.cpp": "#include <QString>\n"}),
+    "a101-file-access-in-advisor": ("A-101", {"src/advisor/src/leak.cpp": "#include <fstream>\n"}),
+    "a101-clock-in-advisor": ("A-101", {"src/advisor/src/leak.cpp": "auto t = std::chrono::steady_clock::now();\n"}),
+    "a102-dbus-in-collector": ("A-102", {"src/platform/src/leak.cpp": "QDBusMessage m;\n"}),
+    "a102-helper-in-advisor": ("A-102", {"src/advisor/src/leak.cpp": "// org.holonight.PackageHelper1\n"}),
+    "a103-helper-links-advisor": ("A-103", {"apps/helper/CMakeLists.txt": "target_link_libraries(x holonight_packages_advisor)\n"}),
+    "a104-text-match-in-driver": ("A-104", {
+        "src/transaction/src/execution_driver.cpp": 'logMentions(lines, "command failed to execute correctly");\n'}),
+    "a105-vendor-in-rule": ("A-105", {"src/advisor/src/rule_g1.cpp": 'if (name == "nvidia") {}\n'}),
+    "a106-list-without-comment": ("A-106", {
+        "src/advisor/src/rule_b1.cpp": 'inline constexpr std::array<std::string_view, 2> kMicrocodePackages{"a", "b"};\n'}),
+    "a106-list-defined-twice": ("A-106", {
+        "src/advisor/src/rule_b1.cpp": "// KNOWN FRAGILITY (deterministic-advisor)\ninline constexpr std::array<int, 1> kMessageBusPackages{1};\n",
+        "src/advisor/src/other.cpp": "// KNOWN FRAGILITY (deterministic-advisor)\ninline constexpr std::array<int, 1> kMessageBusPackages{1};\n"}),
+    "legit-list-with-comment": (None, {
+        "src/advisor/src/rule_b1.cpp": "// KNOWN FRAGILITY (deterministic-advisor SPEC REQ-C-006): the list.\n"
+                                       "inline constexpr std::array<int, 1> kMicrocodePackages{1};\n"}),
+    "a108-colour-literal-in-card": ("A-108", {"qml/advisor/AdvisorCard.qml": 'Rectangle { color: "#ff0000" }\n'}),
+    "a109-host-root-in-collector-test": ("A-109", {"tests/platform/leak_test.cpp": 'roots.proc = "/proc";\n'}),
+    "a109-fact-roots-default": ("A-109", {
+        "src/platform/include/holonight_packages_platform/fact_roots.h": 'struct FactRoots {\n  std::filesystem::path proc = "/proc";\n};\n'}),
     # One comparison loop.
     "f007-second-vercmp": ("F-007", {"src/backends/src/other.cpp": "if (alpm_pkg_vercmp(a, b) > 0) {}\n"}),
 }
@@ -246,12 +272,13 @@ def git(root: Path, *args: str) -> None:
 
 
 def base_cases() -> list[str]:
-    """Y-004: with --base, a change in apps/packaged or apps/helper/dbus fails and other changes pass."""
+    """Y-004: with --base, a change in apps/packaged fails; A-107: apps/helper/dbus may only gain lines."""
     failures: list[str] = []
     changes = {
         "legit-base-unchanged-frozen-dirs": (None, "apps/packages/app/HistoryModel.cpp"),
         "y004-packaged-changed": ("Y-004", "apps/packaged/UpdateService.cpp"),
-        "y004-helper-dbus-changed": ("Y-004", "apps/helper/dbus/org.holonight.PackageHelper1.xml"),
+        "legit-helper-dbus-gains-lines": (None, "apps/helper/dbus/org.holonight.PackageHelper1.xml"),
+        "a107-helper-dbus-line-changed": ("A-107", "apps/helper/dbus/org.holonight.PackageHelper1.xml!"),
         "y004-packaged-new-file": ("Y-004", "apps/packaged/HistoryService.cpp"),
     }
     for case, (expected, changed) in changes.items():
@@ -270,15 +297,19 @@ def base_cases() -> list[str]:
             git(root, "init", "-q")
             git(root, "add", "-A")
             git(root, "commit", "-q", "-m", "base")
-            target = root / changed
-            target.write_text((target.read_text() if target.exists() else "") + "// changed\n")
+            rewrite = changed.endswith("!")
+            target = root / changed.rstrip("!")
+            if rewrite:
+                target.write_text("<node name='changed'/>\n")
+            else:
+                target.write_text((target.read_text() if target.exists() else "") + "// changed\n")
             result = subprocess.run([sys.executable, str(CHECKER), "--root", str(root), "--base", "HEAD"],
                                     capture_output=True, text=True)
-        fired = any(line.startswith("Y-004 ") for line in result.stdout.splitlines())
+        fired = expected is not None and any(line.startswith(expected + " ") for line in result.stdout.splitlines())
         if expected is None and result.returncode != 0:
             failures.append(f"{case}: expected a clean run, got:\n{result.stdout}{result.stderr}")
         if expected is not None and not fired:
-            failures.append(f"{case}: expected Y-004, got:\n{result.stdout}{result.stderr}")
+            failures.append(f"{case}: expected {expected}, got:\n{result.stdout}{result.stderr}")
     return failures
 
 
@@ -289,7 +320,7 @@ def main() -> int:
         print(message, file=sys.stderr)
     if failures:
         return 1
-    print(f"Layering policy fixtures passed ({len(CASES)} cases, 4 base cases)")
+    print(f"Layering policy fixtures passed ({len(CASES)} cases, 5 base cases)")
     return 0
 
 

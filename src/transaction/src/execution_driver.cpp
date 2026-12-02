@@ -1,5 +1,6 @@
 #include "execution_driver.h"
 
+#include "execution_facts_events.h"
 #include "fetch_seam.h"
 #include "plan_resolver.h"
 
@@ -95,9 +96,15 @@ ExecutionResult ExecutionDriver::run() {
     (approved_->isRemoval() || change.kind == holonight_packages_domain::ChangeKind::Orphan ? removals : installs) += 1;
   }
   mapper_ = std::make_unique<EventMapper>(context_->progress, installs, removals);
-  (*session)->setEventHandler([this](const alpm_event_t& event) {
+  (*session)->setEventHandler([this, &hookDirs = (*session)->hookDirs()](const alpm_event_t& event) {
     onEvent(event);
+    recordExecutionEvent(recorder_, event, hookDirs);
     mapper_->onEvent(event);
+  });
+  (*session)->setLogHandler([this](alpm_loglevel_t level) {
+    if ((level & ALPM_LOG_ERROR) != 0) {
+      recorder_.errorLogged();
+    }
   });
   (*session)->setDownloadHandler([this](const std::string& file, alpm_download_event_type_t type, void* data) {
     mapper_->onDownload(file, type, data);
@@ -109,6 +116,7 @@ ExecutionResult ExecutionDriver::run() {
     Attempt pass = attempt(**session, number);
     if (!pass.retry) {
       observe("finished");
+      pass.result.facts = recorder_.facts();
       return std::move(pass.result);
     }
     // The second pass starts from nothing: no recorded questions, no stage, and a second corruption is not repaired.
@@ -119,6 +127,7 @@ ExecutionResult ExecutionDriver::run() {
     changed_.clear();
     warnings_.clear();
     interrupted_ = false;
+    recorder_ = ExecutionFactsRecorder{};
   }
 }
 
@@ -167,6 +176,9 @@ void ExecutionDriver::onEvent(const alpm_event_t& event) {
       }
       // The commit point: from here libalpm may run external code or change the root (DESIGN 6.7).
       stage_ = CommitStage::AtCommitPoint;
+      // From here the system may change, so a post-report is due whatever the outcome (deterministic-advisor D-16). A
+      // download failure inside alpm_trans_commit happens before this point and leaves the flag false.
+      recorder_.commitStarted();
       observe("commit-point");
       if (!gate_.tryCommit()) {
         // A cancel won the race. libalpm honours an interrupt only from TRANSACTION_START on (spike S-1), so a hook
@@ -236,7 +248,7 @@ ExecutionResult ExecutionDriver::commit(AlpmSession& session) {
     if (interrupted_) {
       return ExecutionResult::cancelled();
     }
-    if (logMentions(session.logLines(), "command failed to execute correctly")) {
+    if (recorder_.anyFailure()) {  // a hook or an install script logged an error (deterministic-advisor REQ-F-030)
       warnings_.push_back(WarningToken::HookFailed);
     }
     mapper_->finish();

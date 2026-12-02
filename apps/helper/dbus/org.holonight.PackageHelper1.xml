@@ -4,6 +4,7 @@
   <interface name="org.holonight.PackageHelper1.Transactions">
     <!-- 2: version 1 plus PrepareUpgrade, the phases Syncing, Promoting, KeyringStep and MainStep, and the codes
          SyncFailed, SyncDatabaseChanged, KeyImportRequired, UpgradePartiallyApplied and Cancelled. -->
+    <!-- 3: version 2 plus the ExecutionFacts signal. -->
     <property name="BuildId" type="s" access="read"/>
     <property name="ProtocolVersion" type="u" access="read"/>
     <!-- true while a plan is being prepared, authorized or executed -->
@@ -55,6 +56,22 @@
       <arg name="current" type="u"/>
       <arg name="total" type="u"/>
       <arg name="item" type="s"/>
+    </signal>
+
+    <!-- Sent only to the unique name of the plan's owner, immediately before the Execute reply of a transaction that
+         succeeded or whose commit began, on the same connection, so the bus delivers it first. version: the schema of
+         these arguments (1). commit_started: libalpm's commit began, so the system may have changed. pacnew, pacsave:
+         absolute paths of the files libalpm created, with their suffix. failed_hooks: (hook file name, hook file path)
+         of hooks that logged an error. failed_scriptlets: (package, operation) of package operations that logged an
+         error, usually a failing install script. File system names only; no libalpm text. -->
+    <signal name="ExecutionFacts">
+      <arg name="plan_id" type="s"/>
+      <arg name="version" type="u"/>
+      <arg name="commit_started" type="b"/>
+      <arg name="pacnew" type="as"/>
+      <arg name="pacsave" type="as"/>
+      <arg name="failed_hooks" type="a(ss)"/>
+      <arg name="failed_scriptlets" type="a(ss)"/>
     </signal>
   </interface>
 </node>

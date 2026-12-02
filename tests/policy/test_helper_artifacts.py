@@ -38,6 +38,9 @@ CASES = {
     "install-action-in-policy": ("A-005", POLICY, 'id="org.holonight.packages.install"', 'id="org.holonight.packages.setup"'),
     "remove-action-in-service": ("A-006", SERVICE, '"org.holonight.packages.remove"', '"org.holonight.packages.delete"'),
     "install-action-in-identity": ("A-006", IDENTITY, '"org.holonight.packages.install"', '"org.holonight.packages.add"'),
+    # deterministic-advisor: exactly the Progress and ExecutionFacts signals, with no path-like argument.
+    "execution-facts-signal-renamed": ("A-001", XML, '<signal name="ExecutionFacts">', '<signal name="Facts">'),
+    "execution-facts-path-argument": ("A-001", XML, '<arg name="pacsave" type="as"/>', '<arg name="config_path" type="as"/>'),
     # REQ-F-063 and REQ-F-064: the authorization defaults.
     "remove-cached": ("A-005", POLICY, "<allow_active>auth_admin</allow_active>", "<allow_active>auth_admin_keep</allow_active>"),
     "install-not-cached": ("A-005", POLICY, "<allow_any>auth_admin_keep</allow_any>", "<allow_any>auth_admin</allow_any>"),

@@ -1,5 +1,7 @@
 #pragma once
 
+#include "AdvisorController.h"
+#include "AdvisorReportView.h"
 #include "TransactionController.h"
 #include "TransactionRowModel.h"
 
@@ -10,4 +12,8 @@ inline void registerTransactionQml() {
                                                     QStringLiteral("Provided by the test"));
   qmlRegisterUncreatableType<TransactionRowModel>("HolonightPackages", 1, 0, "TransactionRowModel",
                                                   QStringLiteral("Provided by the test"));
+  qmlRegisterUncreatableType<AdvisorController>("HolonightPackages", 1, 0, "AdvisorController",
+                                                QStringLiteral("Provided by the test"));
+  qmlRegisterUncreatableType<AdvisorReportView>("HolonightPackages", 1, 0, "AdvisorReportView",
+                                                QStringLiteral("Provided by the test"));
 }

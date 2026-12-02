@@ -211,6 +211,91 @@ const QDBusArgument& operator>>(const QDBusArgument& argument, UpgradePreviewWir
   return argument;
 }
 
+QDBusArgument& operator<<(QDBusArgument& argument, const HookFailureWire& value) {
+  argument.beginStructure();
+  argument << value.name << value.file;
+  argument.endStructure();
+  return argument;
+}
+const QDBusArgument& operator>>(const QDBusArgument& argument, HookFailureWire& value) {
+  argument.beginStructure();
+  argument >> value.name >> value.file;
+  argument.endStructure();
+  return argument;
+}
+
+QDBusArgument& operator<<(QDBusArgument& argument, const ScriptletFailureWire& value) {
+  argument.beginStructure();
+  argument << value.package << value.operation;
+  argument.endStructure();
+  return argument;
+}
+const QDBusArgument& operator>>(const QDBusArgument& argument, ScriptletFailureWire& value) {
+  argument.beginStructure();
+  argument >> value.package >> value.operation;
+  argument.endStructure();
+  return argument;
+}
+
+namespace {
+
+// A complex argument: a QDBusArgument when it came from the bus, the registered type when it stayed in-process.
+template <typename T>
+std::optional<T> complexArgument(const QVariant& value) {
+  if (value.metaType() == QMetaType::fromType<QDBusArgument>()) {
+    const auto argument = value.value<QDBusArgument>();
+    if (argument.currentSignature() != QDBusMetaType::typeToSignature(QMetaType::fromType<T>())) {
+      return std::nullopt;
+    }
+    return qdbus_cast<T>(argument);
+  }
+  if (value.metaType() == QMetaType::fromType<T>()) {
+    return value.value<T>();
+  }
+  return std::nullopt;
+}
+
+}  // namespace
+
+QVariantList executionFactsArguments(const ExecutionFactsWire& facts) {
+  registerHelperWireTypes();
+  return {
+      facts.plan_id,
+      QVariant::fromValue(facts.version),
+      facts.commit_started,
+      facts.pacnew,
+      facts.pacsave,
+      QVariant::fromValue(facts.failed_hooks),
+      QVariant::fromValue(facts.failed_scriptlets),
+  };
+}
+
+std::optional<ExecutionFactsWire> executionFactsFromArguments(const QVariantList& arguments) {
+  registerHelperWireTypes();
+  constexpr qsizetype kArguments = 7;
+  if (arguments.size() != kArguments || arguments[0].metaType() != QMetaType::fromType<QString>() ||
+      arguments[1].metaType() != QMetaType::fromType<uint>() ||
+      arguments[2].metaType() != QMetaType::fromType<bool>() ||
+      arguments[3].metaType() != QMetaType::fromType<QStringList>() ||
+      arguments[4].metaType() != QMetaType::fromType<QStringList>()) {
+    return std::nullopt;
+  }
+  auto hooks = complexArgument<QList<HookFailureWire>>(arguments[5]);
+  auto scriptlets = complexArgument<QList<ScriptletFailureWire>>(arguments[6]);
+  if (!hooks || !scriptlets) {
+    return std::nullopt;
+  }
+  return ExecutionFactsWire{
+      .plan_id = arguments[0].toString(),
+      .version = arguments[1].toUInt(),
+      .commit_started = arguments[2].toBool(),
+      .pacnew = arguments[3].toStringList(),
+      .pacsave = arguments[4].toStringList(),
+      .failed_hooks = std::move(*hooks),
+      .failed_scriptlets = std::move(*scriptlets),
+  };
+}
+
 void registerHelperWireTypes() {
   static const bool registered = [] {
     qDBusRegisterMetaType<ChoiceWire>();
@@ -233,6 +318,10 @@ void registerHelperWireTypes() {
     qDBusRegisterMetaType<HeldBackWire>();
     qDBusRegisterMetaType<QList<HeldBackWire>>();
     qDBusRegisterMetaType<UpgradePreviewWire>();
+    qDBusRegisterMetaType<HookFailureWire>();
+    qDBusRegisterMetaType<QList<HookFailureWire>>();
+    qDBusRegisterMetaType<ScriptletFailureWire>();
+    qDBusRegisterMetaType<QList<ScriptletFailureWire>>();
     return true;
   }();
   static_cast<void>(registered);

@@ -1,4 +1,6 @@
 add_library(holonight_packages_application STATIC
+  src/advisor_inputs.cpp
+  src/advisor_service.cpp
   src/explore_search.cpp
   src/history_presentation.cpp
   src/package_list_use_case.cpp
@@ -28,6 +30,6 @@ add_library(holonight_packages_application STATIC
 target_include_directories(holonight_packages_application PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
 find_package(ICU REQUIRED COMPONENTS uc)
 target_link_libraries(holonight_packages_application
-  PUBLIC holonight_packages_domain Qt6::Core Qt6::Concurrent
+  PUBLIC holonight_packages_domain holonight_packages_advisor holonight_packages_platform Qt6::Core Qt6::Concurrent
   PRIVATE ICU::uc)
 target_compile_features(holonight_packages_application PUBLIC cxx_std_23)

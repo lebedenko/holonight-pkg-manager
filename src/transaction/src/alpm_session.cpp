@@ -340,6 +340,9 @@ void AlpmSession::logTrampoline(void* context, alpm_loglevel_t level, const char
     return;
   }
   auto* session = static_cast<AlpmSession*>(context);
+  if (session->logHandler_) {
+    session->logHandler_(level);
+  }
   // libalpm hands the message over as a printf format and a va_list; there is no other way to read it.
   // NOLINTBEGIN(cppcoreguidelines-pro-type-vararg,cppcoreguidelines-pro-bounds-array-to-pointer-decay)
   std::va_list copy;

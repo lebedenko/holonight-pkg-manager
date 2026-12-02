@@ -5,6 +5,7 @@
 #include "download_classifier.h"
 #include "error_mapping.h"
 #include "event_mapper.h"
+#include "execution_facts_recorder.h"
 #include "failure_reporter.h"
 #include "history_tag.h"
 #include "holonight_packages_domain/transaction_engine.h"
@@ -58,6 +59,7 @@ class ExecutionDriver {
   std::vector<holonight_packages_domain::WarningToken> warnings_;
   HistoryTagWriter tag_writer_;
   bool tag_written_ = false;
+  ExecutionFactsRecorder recorder_;  // deterministic-advisor: execution facts of this Execute
 };
 
 }  // namespace holonight_packages_transaction

@@ -54,9 +54,47 @@ TransactionController::~TransactionController() {
   service_.setCapabilityInvalidatedHandler({});
 }
 
+void TransactionController::setAdvisor(AdvisorController* advisor) {
+  if (advisor_ != nullptr) {
+    disconnect(advisor_, nullptr, this, nullptr);
+  }
+  advisor_ = advisor;
+  if (advisor_ != nullptr) {
+    connect(advisor_, &AdvisorController::applyPendingChanged, this, &TransactionController::changed);
+  }
+  emit advisorChanged();
+}
+
+// deterministic-advisor DESIGN 9: a preview starts the pre-report, closing abandons it, and an outcome whose commit
+// began starts the post-report.
+void TransactionController::informAdvisor(FlowState previous, FlowState state) {
+  if (advisor_ == nullptr || previous == state) {
+    return;
+  }
+  if (state == FlowState::Previewed && flow_.prepared()) {
+    advisor_->planPreviewed(flow_.prepared()->plan);
+    return;
+  }
+  if (state == FlowState::Idle) {
+    advisor_->planClosed();
+    return;
+  }
+  const bool ran = previous == FlowState::Authorizing || previous == FlowState::Executing;
+  if (!ran) {
+    return;
+  }
+  const bool ended = state == FlowState::Succeeded || state == FlowState::Failed || state == FlowState::Cancelled;
+  if (ended && (state == FlowState::Succeeded || flow_.facts().commit_started)) {
+    advisor_->transactionCommitted(flow_.changed(), flow_.facts());
+  } else if (state != FlowState::Authorizing && state != FlowState::Executing) {
+    advisor_->transactionEnded();
+  }
+}
+
 void TransactionController::onFlowChanged() {
   syncRows();
   const auto state = flow_.state();
+  informAdvisor(previous_state_, state);
   const bool upgrade_outcome = state != previous_state_ && flow_.isUpgrade() && page() == Page::Result;
   previous_state_ = state;
   if (upgrade_outcome) {
@@ -223,7 +261,9 @@ QString TransactionController::confirmLabel() const {
   return tr("Install");
 }
 
-bool TransactionController::confirmEnabled() const { return flow_.state() == FlowState::Previewed; }
+bool TransactionController::confirmEnabled() const {
+  return flow_.state() == FlowState::Previewed && (advisor_ == nullptr || !advisor_->applyPending());
+}
 
 QDateTime TransactionController::expiresAt() const {
   if (!flow_.prepared()) {
@@ -284,7 +324,21 @@ bool TransactionController::requestRemove(const QString& name) {
   return allowAction() && flow_.request(PlanRequest{.action = PlanAction::Remove, .names = {name.toStdString()}});
 }
 
-void TransactionController::confirm() { flow_.confirm(); }
+void TransactionController::confirm() {
+  if (advisor_ == nullptr) {
+    flow_.confirm();
+    return;
+  }
+  if (advisor_->applyPending() || flow_.state() != FlowState::Previewed) {
+    return;
+  }
+  // The baseline gates the request for at most its deadline; the pre-report never does (DESIGN D-13, REQ-F-044).
+  advisor_->apply([this, alive = std::weak_ptr<int>(alive_)] {
+    if (!alive.expired()) {
+      flow_.confirm();
+    }
+  });
+}
 void TransactionController::dismiss() { flow_.dismiss(); }
 void TransactionController::cancelRun() {
   if (flow_.state() == FlowState::Preparing) {

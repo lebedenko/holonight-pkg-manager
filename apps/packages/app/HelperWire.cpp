@@ -2,6 +2,7 @@
 
 #include <QVariant>
 
+#include <algorithm>
 #include <chrono>
 #include <string>
 #include <utility>
@@ -320,6 +321,30 @@ holonight_packages_domain::ServiceError classifyBusError(const QDBusError& error
       break;
   }
   return ServiceError{.kind = ServiceError::Kind::Rejected, .failure = {}};
+}
+
+std::optional<holonight_packages_domain::ExecutionFacts> decodeExecutionFacts(const ExecutionFactsWire& wire) {
+  if (wire.version != kExecutionFactsVersion) {
+    return std::nullopt;
+  }
+  holonight_packages_domain::ExecutionFacts facts;
+  facts.reported = true;
+  facts.commit_started = wire.commit_started;
+  for (const QString& path : wire.pacnew.first(std::min(wire.pacnew.size(), kMaxExecutionFacts))) {
+    facts.pacnew.push_back(path.toStdString());
+  }
+  for (const QString& path : wire.pacsave.first(std::min(wire.pacsave.size(), kMaxExecutionFacts))) {
+    facts.pacsave.push_back(path.toStdString());
+  }
+  for (const auto& hook : wire.failed_hooks.first(std::min(wire.failed_hooks.size(), kMaxExecutionFacts))) {
+    facts.failed_hooks.push_back({.name = hook.name.toStdString(), .file_path = hook.file.toStdString()});
+  }
+  for (const auto& scriptlet :
+       wire.failed_scriptlets.first(std::min(wire.failed_scriptlets.size(), kMaxExecutionFacts))) {
+    facts.failed_scriptlets.push_back(
+        {.package = scriptlet.package.toStdString(), .operation = scriptlet.operation.toStdString()});
+  }
+  return facts;
 }
 
 }  // namespace helper_wire

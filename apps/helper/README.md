@@ -62,7 +62,16 @@ Interface `org.holonight.PackageHelper1.Transactions` on the system bus, object 
    committed first with its required dependencies (`KeyringStep` 1 of 2), then the rest (`MainStep` 2 of 2, or 1 of 1). A failure after the point
    of no return is `UpgradePartiallyApplied` naming the step (`keyring` or `main`); running the upgrade again finishes
    it.
-10. Clients check `ProtocolVersion` (now 2) before they call `PrepareUpgrade`; version 1 helpers do not have it.
+10. Clients check `ProtocolVersion` (now 3) before they call `PrepareUpgrade`; version 1 helpers do not have it.
+11. `ExecutionFacts(plan_id, version, commit_started, pacnew, pacsave, failed_hooks, failed_scriptlets)`
+    (`ProtocolVersion` 3) is sent only to the owner's unique name, immediately before the `Execute` reply of a
+    transaction that succeeded or whose libalpm commit began (also a `Failed` or `Cancelled` one), and never for a
+    refusal or a failure before the commit. Subscribe like `Progress`. `version` is the schema of the arguments (1).
+    `pacnew` and `pacsave` are absolute paths with their suffix; `failed_hooks` are (hook file name, hook file path) of
+    hooks that logged an error; `failed_scriptlets` are (package, operation) of package operations that logged an error,
+    usually a failing install script. These are file system names, not libalpm text, so item 6 still holds for the
+    reply. A client must tolerate a missing signal (an older helper) and treat the facts as not reported. The helper
+    keeps the facts in memory only; its journal line for the plan carries their counts.
 
 If the helper was killed during a transaction, libalpm's lock file `/var/lib/pacman/db.lck` may be left behind. The helper
 keeps the lock intact during the 150 ms reply grace period. Finalization then holds the transaction lifecycle mutex,
@@ -187,3 +196,32 @@ mirrors of 2026-11-27, a temporary polkit rule for the three actions, and a Gio 
   manifests of the GPG directory and of `/var/lib/pacman/local`, `/var/lib/pacman/sync` and the installed files were
   identical before and after; `hn-keytest 1.0-1` stayed installed, `db.lck` was absent, the state directory was
   empty (`0711 root:root`) and only `CacheDir` held the downloaded package and its signature.
+
+## Manual verification of the update advisor (disposable Arch VM)
+
+The release gate of `docs/sdd/deterministic-advisor/` (REQ-C-011), recorded here with its date and result.
+
+- [x] (passed 2026-12-01) A real system upgrade whose plan holds the running kernel's package, a package with an active
+  unit and a modified backup file shows the advisor's findings before and after. VM `hn-transactions-sdd` reverted to
+  `upgrade-gates-ready-2026-11-27` (running kernel `7.2.11-arch1-1`), helper and GUI
+  `0.1.0 (432bd92+dirty.b02f660a4457f95e)` built in the VM with the release configuration and installed, Plasma
+  session with a real polkit agent. No upgraded package changes a backup file between the snapshot and the mirror, so
+  a signed fixture repository `[hn-gate]` (`Server = file:///srv/hn-gate`, key locally signed in the pacman keyring)
+  offered `hn-gate-conf 2.0-1`, with `1.0-1` installed and `/etc/hn-gate.conf` edited. The upgrade held 391
+  packages, among them `linux` 7.2.11 → 7.3.6, `openssh` (`sshd.service` active), `networkmanager`, `pipewire`,
+  `dbus`, `linux-firmware` and `hn-gate-conf`.
+  - Before: the card read "Analysing…", then "Reboot recommended" with "Expected: the running kernel will be
+    replaced" and "+17 more". Details listed K1 (running kernel, package `linux`, installed and new version, module
+    directory), B1 (`linux-firmware`), U1 with `sshd.service`, `NetworkManager.service` (system) and
+    `pipewire.service` (user), and the coverage note "7 processes not inspected." (non-dumpable processes).
+  - After: the result page showed the outcome at once, then "Reboot recommended" with "Detected: the running
+    kernel's modules are gone" (P5: `/usr/lib/modules/7.2.11-arch1-1` missing), U1, and the task "Review
+    /etc/hn-gate.conf.pacnew …" with "Copy path"; "Last update report" on the Updates page became available. In the
+    VM: `/etc/hn-gate.conf.pacnew` held the 2.0 content and the edited file was kept, no unit was failed (so no P3),
+    `sshd` and `NetworkManager` stayed active, and the helper's journal line read `Succeeded (1 pacnew, 0 pacsave, 0
+    failed hooks or scripts)` with no path.
+  - Found on the way and fixed after the run: the post-report listed "7 processes not inspected." twice (the baseline
+    scan and the post-scan); baseline notes now read "Before the update: …".
+  - Found on the way, not part of the advisor: the first attempt ended in `UpgradePartiallyApplied` (`keyring`, nothing
+    installed) because `[hn-gate]` had no live database before the run. See `docs/tech-debt.md`. Hook failures are
+    covered by the user-namespace fixture tests only (REQ-F-030).

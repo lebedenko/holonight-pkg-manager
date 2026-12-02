@@ -36,3 +36,19 @@ setup and a sandbox that the CI container cannot exercise.
 **Reopen if:** ending the helper on cancel becomes visible to users (for example, another client loses a
 transaction), libalpm drops or weakens the `DownloadUser` sandbox, or downloads start handling untrusted input
 beyond signed packages and databases (for example AUR sources).
+
+## System upgrade fails its keyring step when a repository has no live database yet
+
+**Status:** Open, found 2026-12-01 during the deterministic-advisor VM gate (`apps/helper/README.md`).
+
+**Problem:** `UpgradeDriver` opens the live libalpm handle before it promotes the scratch databases. A repository
+that is configured in `pacman.conf` but has never been synced (no `/var/lib/pacman/sync/<repo>.db`) is registered on
+that handle without a database; promotion then writes the file, but the handle does not see it, and
+`alpm_trans_prepare` of the keyring step fails with "could not find database". The result is the safe
+`UpgradePartiallyApplied` (`keyring`, nothing installed, databases promoted), and pressing "Update system…" again
+succeeds. Reproduce: add a new `[repo]` with a `file://` server and run "Update system…" without a prior `pacman -Sy`.
+Journal: `the keyring step could not be prepared: could not find database`.
+
+**Suggested scope:** open (or re-register the sync databases of) the live handle after promotion, or refuse the
+preparation early with a clear code when a configured repository has no live database. Add a fixture-world test with
+a repository whose live database is absent.

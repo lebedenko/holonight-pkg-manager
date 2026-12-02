@@ -117,7 +117,15 @@ void HelperService::execute(const QDBusMessage& message, const QString& planId) 
                       if (result.outcome == holonight_packages_domain::ExecutionOutcome::Failed) {
                         line += " " + std::string(holonight_packages_domain::transactionErrorName(result.failure.code));
                       }
+                      // Counts only: the facts' names and paths stay out of the helper's journal (REQ-F-033).
+                      line += " (" + std::to_string(result.facts.pacnew.size()) + " pacnew, " +
+                              std::to_string(result.facts.pacsave.size()) + " pacsave, " +
+                              std::to_string(result.facts.failed_hooks.size() + result.facts.failed_scriptlets.size()) +
+                              " failed hooks or scripts)";
                       journal_(holonight_packages_transaction::LogLevel::Info, line);
+                    }
+                    if (sendsExecutionFacts(result)) {
+                      sendExecutionFacts(message.service(), toFactsWire(result.facts, planId));
                     }
                     reply(message, {QVariant::fromValue(toWire(result))});
                   });
@@ -126,6 +134,15 @@ void HelperService::execute(const QDBusMessage& message, const QString& planId) 
 void HelperService::cancel(const QDBusMessage& message, const QString& planId) {
   const auto result = plans_->cancel(message.service().toStdString(), planId.toStdString());
   reply(message, {QVariant::fromValue(result ? okStatus() : toWire(result.error()))});
+}
+
+void HelperService::sendExecutionFacts(const QString& owner, const helper_wire::ExecutionFactsWire& facts) {
+  // Targeted like Progress, and sent before the reply on the same connection, so the bus delivers it first
+  // (deterministic-advisor DESIGN 6).
+  QDBusMessage signal = QDBusMessage::createTargetedSignal(
+      owner, QString::fromLatin1(kObjectPath), QString::fromLatin1(kInterfaceName), QStringLiteral("ExecutionFacts"));
+  signal.setArguments(helper_wire::executionFactsArguments(facts));
+  connection_.send(signal);
 }
 
 void HelperService::sendProgress(const QString& owner, const QString& planId, const QString& phase, uint current,

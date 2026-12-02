@@ -1,6 +1,8 @@
 #include "PackagesApplication.h"
 
+#include "AdvisorController.h"
 #include "DBusOwnerTracker.h"
+#include "DBusSystemdPort.h"
 #include "DBusTransactionService.h"
 #include "DBusUpdateCheckClient.h"
 #include "ExploreModel.h"
@@ -8,15 +10,18 @@
 #include "InstalledPackagesModel.h"
 #include "ModelListRefresh.h"
 #include "PackageIconResolver.h"
+#include "QtConcurrentWorkRunner.h"
 #include "SnapshotFileReader.h"
 #include "TransactionController.h"
 #include "UpdateCheckModel.h"
 #include "UpdateStatusClient.h"
 #include "UpdatesModel.h"
 #include "WindowCloseGuard.h"
+#include "holonight_packages_application/advisor_service.h"
 #include "holonight_packages_application/package_list_use_case.h"
 #include "holonight_packages_application/update_check_runtime.h"
 #include "holonight_packages_backends/alpm_explore_source.h"
+#include "holonight_packages_backends/alpm_local_package_facts_source.h"
 #include "holonight_packages_backends/alpm_package_source.h"
 #include "holonight_packages_backends/alpm_update_source.h"
 #include "holonight_packages_backends/pacman_defaults.h"
@@ -34,9 +39,13 @@
 #include <QScreen>
 #include <QVariant>
 
+#include <algorithm>
 #include <chrono>
 #include <filesystem>
+#include <iterator>
 #include <string>
+#include <sys/utsname.h>
+#include <unistd.h>
 
 PackagesApplication::PackagesApplication(int& argc, char** argv) : QGuiApplication(argc, argv) {
   setApplicationName(QStringLiteral("holonight-packages"));
@@ -111,6 +120,27 @@ PackagesApplication::PackagesApplication(int& argc, char** argv) : QGuiApplicati
   list_refresh_->setHistoryTarget(history_model_.get());
   transaction_controller_ = std::make_unique<TransactionController>(*transaction_service_, *list_refresh_);
 
+  // The deterministic advisor (deterministic-advisor DESIGN 3, 7): unprivileged and read-only, it reads the host only
+  // when a preview opens, never at startup. This is the only place that names the host's roots.
+  advisor_runner_ = std::make_unique<QtConcurrentWorkRunner>();
+  utsname host{};
+  const std::string release = ::uname(&host) == 0
+                                  ? std::string(std::begin(host.release), std::ranges::find(host.release, '\0'))
+                                  : std::string();
+  advisor_service_ = std::make_unique<holonight_packages_application::AdvisorService>(
+      *advisor_runner_,
+      holonight_packages_platform::makeSystemCollector({
+          .roots = {.proc = "/proc", .sys = "/sys", .modules = "/usr/lib/modules", .src = "/usr/src"},
+          .kernel_release = release,
+          .uid = static_cast<std::uint32_t>(::getuid()),
+          .packages = std::make_shared<holonight_packages_backends::AlpmLocalPackageFactsSource>(
+              holonight_packages_backends::kDefaultPacmanRoot, holonight_packages_backends::kDefaultPacmanDatabasePath),
+          .systemd = std::make_shared<DBusSystemdPort>(),
+      }),
+      &holonight_packages_platform::readHookFile);
+  advisor_controller_ = std::make_unique<AdvisorController>(*advisor_service_);
+  transaction_controller_->setAdvisor(advisor_controller_.get());
+
   view_ = std::make_unique<QQuickView>();
   if (QFileInfo{applicationFilePath()}.canonicalFilePath() ==
       QFileInfo{QStringLiteral(HOLONIGHT_BUILD_EXECUTABLE)}.canonicalFilePath()) {
@@ -153,6 +183,9 @@ PackagesApplication::~PackagesApplication() {
   close_guard_.reset();
   view_.reset();
   transaction_controller_.reset();
+  advisor_controller_.reset();
+  advisor_service_.reset();
+  advisor_runner_.reset();
   list_refresh_.reset();
   history_model_.reset();
   transaction_service_.reset();

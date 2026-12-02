@@ -5,6 +5,7 @@ import QtQuick.Controls as Controls
 import QtQuick.Layouts
 import Holonight.Core
 import HolonightPackages
+import "../advisor"
 
 // The preview of a system upgrade (system-upgrade REQ-F-082, REQ-F-083): one scrollable list with a section per kind
 // (upgrades, replacements, new packages, held back), the keyring notice, the sizes and the expiry. There is no
@@ -22,6 +23,16 @@ ColumnLayout {
         rawText: root.controller.title
         color: HoloniightPalette.textPrimary
         Layout.fillWidth: true
+    }
+
+    AdvisorCard {
+        objectName: "advisorPreCard"
+        report: root.controller.advisor !== null ? root.controller.advisor.pre : null
+        advisor: root.controller.advisor
+        Layout.fillWidth: true
+        Layout.fillHeight: expanded && hasDetails
+        Layout.minimumHeight: minimumHeight
+        Layout.maximumHeight: implicitHeight
     }
 
     HnLabel {

@@ -151,6 +151,9 @@ void FixtureRoot::installPackage(const PackageSpec& spec, InstallReason reason) 
   const fs::path entry = localDbPath() / (spec.name + "-" + spec.version);
   writeText(entry / "desc", localDescEntry(spec, reason));
   writeText(entry / "files", localFilesEntry(spec));
+  if (!spec.install.empty()) {
+    writeText(entry / "install", spec.install);
+  }
   for (const auto& [path, content] : spec.files) {
     writeText(installRoot() / path, content);
   }

@@ -87,14 +87,14 @@ The code is a modular monolith with dependency direction toward the domain:
 | `holonight_packages_application` | Use cases, presentation policies, and Qt Core/Concurrent update orchestration |
 | `holonight_packages_backends` | Native package-manager adapters (`AlpmPackageSource`, `AlpmUpdateSource`, `AlpmExploreSource` via libalpm; `PacmanLogHistorySource` reads the pacman log) |
 | `holonight_packages_snapshot_store` | libalpm-free JSON store for the last online update snapshot (`update-snapshot.json` under the XDG cache) |
-| `holonight_packages_advisor` | Deterministic update assessment and evidence collection |
+| `holonight_packages_advisor` | The deterministic update advisor: pure C++ rules and the evidence-linked report model; links no other target |
 | `holonight_packages_persistence` | Cache (e.g. `AlpmConnectionCache`) and settings |
-| `holonight_packages_platform` | D-Bus, notifications, systemd, and desktop integration |
+| `holonight_packages_platform` | The advisor's read-only fact collectors (`/proc`, `/sys`, kernel modules, DKMS, the `SystemdPort` interface); plain C++, no Qt |
 | `holonight_packages_helper_protocol` | Qt D-Bus wire types and codecs shared by the GUI and privileged helper |
 | `holonight-packages` | Qt Quick user interface, QML-facing view-models, and composition root |
 
-`domain`, `application`, `backends`, and `persistence` are `STATIC` libraries. `advisor` and `platform` are still
-`INTERFACE` stubs. The `holonight-packaged` user service owns online update checks and publishes their snapshots.
+`domain`, `application`, `backends`, `persistence`, `advisor` and `platform` are `STATIC` libraries. The update advisor
+is described in [`apps/packages/README.md`](apps/packages/README.md#the-update-advisor). The `holonight-packaged` user service owns online update checks and publishes their snapshots.
 It shares the offline snapshot lifecycle with the GUI through the application library. The privileged
 `holonight-package-helper` owns package transactions and uses the shared codec to exchange D-Bus messages with
 the GUI. Each endpoint maps the wire types to its own domain operations.

@@ -25,6 +25,11 @@ using helper_wire::UpgradePreviewWire;
 [[nodiscard]] PreviewWire toWire(const holonight_packages_domain::ResolvedPlan& plan,
                                  std::chrono::system_clock::time_point expires_at);
 [[nodiscard]] ResultWire toWire(const holonight_packages_domain::ExecutionResult& result);
+// deterministic-advisor: the ExecutionFacts signal of a result, and whether it is sent at all (DESIGN 6): for every
+// Succeeded result and for any other result whose commit began or that recorded a fact.
+[[nodiscard]] helper_wire::ExecutionFactsWire toFactsWire(const holonight_packages_domain::ExecutionFacts& facts,
+                                                          const QString& planId);
+[[nodiscard]] bool sendsExecutionFacts(const holonight_packages_domain::ExecutionResult& result) noexcept;
 // The preview of an upgrade plan; an empty preview when the plan carries no upgrade detail.
 [[nodiscard]] UpgradePreviewWire toUpgradeWire(const holonight_packages_domain::ResolvedPlan& plan,
                                                std::chrono::system_clock::time_point expires_at);

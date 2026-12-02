@@ -18,6 +18,11 @@ class DBusTransactionService;
 class ModelListRefresh;
 class TransactionController;
 class WindowCloseGuard;
+class AdvisorController;
+class QtConcurrentWorkRunner;
+namespace holonight_packages_application {
+class AdvisorService;
+}  // namespace holonight_packages_application
 
 class PackagesApplication : public QGuiApplication {
   Q_OBJECT
@@ -48,6 +53,9 @@ class PackagesApplication : public QGuiApplication {
   std::unique_ptr<DBusTransactionService> transaction_service_;
   std::unique_ptr<HistoryModel> history_model_;
   std::unique_ptr<ModelListRefresh> list_refresh_;
+  std::unique_ptr<QtConcurrentWorkRunner> advisor_runner_;
+  std::unique_ptr<holonight_packages_application::AdvisorService> advisor_service_;
+  std::unique_ptr<AdvisorController> advisor_controller_;
   std::unique_ptr<TransactionController> transaction_controller_;
   std::unique_ptr<QQuickView> view_;
   std::unique_ptr<WindowCloseGuard> close_guard_;

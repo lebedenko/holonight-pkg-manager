@@ -26,6 +26,11 @@ namespace helper_wire {
 [[nodiscard]] std::optional<holonight_packages_domain::ProgressUpdate> decodeProgress(const QString& phase,
                                                                                       uint current, uint total,
                                                                                       const QString& item);
+// deterministic-advisor: the ExecutionFacts signal's arguments as domain facts with `reported` set; nullopt for a
+// schema version this client does not know. Each list is clamped to kMaxExecutionFacts entries.
+inline constexpr qsizetype kMaxExecutionFacts = 4096;
+[[nodiscard]] std::optional<holonight_packages_domain::ExecutionFacts> decodeExecutionFacts(
+    const ExecutionFactsWire& wire);
 // Bus error -> ServiceError (DESIGN section 6.4).
 [[nodiscard]] holonight_packages_domain::ServiceError classifyBusError(const QDBusError& error);
 

@@ -9,6 +9,8 @@ add_executable(test_holonight_packages_checks
   domain/transaction_plan_test.cpp
   domain/transaction_request_test.cpp
   domain/transaction_service_test.cpp
+  domain/execution_facts_test.cpp
+  application/advisor_service_test.cpp
   application/fake_clock_test.cpp
   application/history_presentation_test.cpp
   application/transaction_ports_test.cpp
@@ -44,6 +46,32 @@ gtest_discover_tests(test_holonight_packages_checks
   TEST_PREFIX "holonight_packages_checks."
   DISCOVERY_MODE PRE_TEST
   PROPERTIES TIMEOUT 10 ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+# deterministic-advisor: the pure engine. It links nothing but the advisor and GTest (REQ-F-001, REQ-C-001).
+add_executable(test_holonight_packages_advisor
+  advisor/advisor_engine_test.cpp
+  advisor/advisor_pre_rules_test.cpp
+  advisor/advisor_post_rules_test.cpp
+)
+target_include_directories(test_holonight_packages_advisor PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/support)
+target_compile_features(test_holonight_packages_advisor PRIVATE cxx_std_23)
+target_link_libraries(test_holonight_packages_advisor PRIVATE GTest::gtest GTest::gmock GTest::gtest_main
+  holonight_packages_advisor)
+gtest_discover_tests(test_holonight_packages_advisor
+  TEST_PREFIX "holonight_packages_advisor."
+  DISCOVERY_MODE PRE_TEST
+  PROPERTIES TIMEOUT 10)
+# deterministic-advisor: the collectors over fixture trees (REQ-C-004).
+add_executable(test_holonight_packages_platform platform/collectors_test.cpp)
+target_include_directories(test_holonight_packages_platform PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/support)
+target_compile_features(test_holonight_packages_platform PRIVATE cxx_std_23)
+target_link_libraries(test_holonight_packages_platform PRIVATE GTest::gtest GTest::gmock GTest::gtest_main
+  holonight_packages_platform)
+gtest_discover_tests(test_holonight_packages_platform
+  TEST_PREFIX "holonight_packages_platform."
+  DISCOVERY_MODE PRE_TEST
+  PROPERTIES TIMEOUT 10)
+add_test(NAME advisor_links_no_qt
+  COMMAND sh -c "! ldd \"$1\" | grep -E -q 'libQt6|libalpm'" sh $<TARGET_FILE:test_holonight_packages_advisor>)
 add_test(NAME holonight_packages_checks_no_qtdbus
   COMMAND sh -c "! ldd \"$1\" | grep -q libQt6DBus" sh $<TARGET_FILE:test_holonight_packages_checks>)
 add_test(NAME holonight_packages_checks_no_libalpm
@@ -56,6 +84,7 @@ add_executable(test_holonight_packages
   backends/alpm_error_mapping_test.cpp
   backends/alpm_explore_source_test.cpp
   backends/alpm_package_source_test.cpp
+  backends/alpm_local_package_facts_source_test.cpp
   backends/alpm_update_checker_test.cpp
   backends/alpm_update_source_test.cpp
   backends/pacman_log_history_source_test.cpp
@@ -110,6 +139,10 @@ add_executable(test_holonight_packages
   ${PROJECT_SOURCE_DIR}/apps/packages/app/HistoryModel.cpp
   ${PROJECT_SOURCE_DIR}/apps/packages/app/HistoryFilterModel.cpp
   ${PROJECT_SOURCE_DIR}/apps/packages/app/HelperWire.cpp
+  ${PROJECT_SOURCE_DIR}/apps/packages/app/AdvisorController.cpp
+  ${PROJECT_SOURCE_DIR}/apps/packages/app/AdvisorController.h
+  ${PROJECT_SOURCE_DIR}/apps/packages/app/AdvisorReportView.cpp
+  ${PROJECT_SOURCE_DIR}/apps/packages/app/AdvisorReportView.h
   ${PROJECT_SOURCE_DIR}/apps/packages/app/TransactionController.cpp
   ${PROJECT_SOURCE_DIR}/apps/packages/app/TransactionRowModel.cpp
   ${PROJECT_SOURCE_DIR}/apps/packages/app/TransactionMessages.cpp
@@ -212,6 +245,10 @@ qt_add_executable(test_runtime_controls
   ${PROJECT_SOURCE_DIR}/apps/packages/app/HistoryModel.h
   ${PROJECT_SOURCE_DIR}/apps/packages/app/HistoryFilterModel.cpp
   ${PROJECT_SOURCE_DIR}/apps/packages/app/HistoryFilterModel.h
+  ${PROJECT_SOURCE_DIR}/apps/packages/app/AdvisorController.cpp
+  ${PROJECT_SOURCE_DIR}/apps/packages/app/AdvisorController.h
+  ${PROJECT_SOURCE_DIR}/apps/packages/app/AdvisorReportView.cpp
+  ${PROJECT_SOURCE_DIR}/apps/packages/app/AdvisorReportView.h
   ${PROJECT_SOURCE_DIR}/apps/packages/app/TransactionController.cpp
   ${PROJECT_SOURCE_DIR}/apps/packages/app/TransactionController.h
   ${PROJECT_SOURCE_DIR}/apps/packages/app/TransactionRowModel.cpp
@@ -289,6 +326,7 @@ add_executable(test_holonight_transaction
   transaction/download_classifier_test.cpp
   transaction/error_mapping_test.cpp
   transaction/event_mapper_test.cpp
+  transaction/execution_facts_recorder_test.cpp
   transaction/execution_test.cpp
   transaction/fixture_root_test.cpp
   transaction/gpg_keyring_test.cpp
@@ -359,7 +397,12 @@ add_executable(test_holonight_packages_transactions
   transactions/window_close_guard_test.cpp
   transactions/transaction_dialog_view_test.cpp
   transactions/transaction_buttons_test.cpp
+  transactions/advisor_controller_test.cpp
   ${PROJECT_SOURCE_DIR}/apps/packages/app/TransactionRowModel.cpp
+  ${PROJECT_SOURCE_DIR}/apps/packages/app/AdvisorController.cpp
+  ${PROJECT_SOURCE_DIR}/apps/packages/app/AdvisorController.h
+  ${PROJECT_SOURCE_DIR}/apps/packages/app/AdvisorReportView.cpp
+  ${PROJECT_SOURCE_DIR}/apps/packages/app/AdvisorReportView.h
   ${PROJECT_SOURCE_DIR}/apps/packages/app/TransactionController.cpp
   ${PROJECT_SOURCE_DIR}/apps/packages/app/WindowCloseGuard.cpp
   ${PROJECT_SOURCE_DIR}/apps/packages/app/TransactionMessages.cpp
@@ -427,6 +470,10 @@ add_executable(test_holonight_packages_helper_client
   helper_client/fake_helper_object_test.cpp
   helper_client/dbus_transaction_service_test.cpp
   helper_client/helper_contract_test.cpp
+  helper_client/dbus_systemd_port_test.cpp
+  ${PROJECT_SOURCE_DIR}/apps/packages/app/DBusSystemdPort.cpp
+  ${PROJECT_SOURCE_DIR}/apps/packages/app/QtConcurrentWorkRunner.cpp
+  ${PROJECT_SOURCE_DIR}/apps/packages/app/QtConcurrentWorkRunner.h
   ${PROJECT_SOURCE_DIR}/apps/packages/app/HelperWire.cpp
   ${PROJECT_SOURCE_DIR}/apps/packages/app/DBusTransactionService.cpp
   ${PROJECT_SOURCE_DIR}/apps/packages/app/DBusOwnerTracker.cpp
@@ -441,10 +488,11 @@ target_include_directories(test_holonight_packages_helper_client PRIVATE
 target_compile_features(test_holonight_packages_helper_client PRIVATE cxx_std_23)
 target_compile_definitions(test_holonight_packages_helper_client PRIVATE
   HOLONIGHT_HELPER_DBUS_XML="${PROJECT_SOURCE_DIR}/apps/helper/dbus/org.holonight.PackageHelper1.xml"
-  HOLONIGHT_PROTOCOL_V1_SIGNATURES="${CMAKE_CURRENT_SOURCE_DIR}/helper_client/protocol_v1_signatures.txt")
+  HOLONIGHT_PROTOCOL_V1_SIGNATURES="${CMAKE_CURRENT_SOURCE_DIR}/helper_client/protocol_v1_signatures.txt"
+  HOLONIGHT_PROTOCOL_V3_SIGNALS="${CMAKE_CURRENT_SOURCE_DIR}/helper_client/protocol_v3_signals.txt")
 target_link_libraries(test_holonight_packages_helper_client PRIVATE
   GTest::gtest GTest::gmock Qt6::Core Qt6::DBus Qt6::Test Qt6::Concurrent holonight_packages_domain holonight_package_helper_service
-  holonight_transaction_test_support)
+  holonight_transaction_test_support holonight_packages_application holonight_packages_platform)
 gtest_discover_tests(test_holonight_packages_helper_client
   TEST_PREFIX "holonight_helper_client."
   DISCOVERY_MODE PRE_TEST
@@ -479,6 +527,7 @@ target_link_options(holonight_test_marker_tool PRIVATE -static)
 add_executable(test_holonight_transaction_userns
   transaction/userns_main.cpp
   transaction/userns_hook_test.cpp
+  transaction/userns_facts_test.cpp
   transaction/userns_promotion_test.cpp
 )
 add_dependencies(test_holonight_transaction_userns holonight_test_marker_tool)
@@ -523,6 +572,19 @@ target_include_directories(test_holonight_history_bench PRIVATE ${CMAKE_CURRENT_
 target_compile_features(test_holonight_history_bench PRIVATE cxx_std_23)
 target_link_libraries(test_holonight_history_bench PRIVATE
   GTest::gtest Qt6::Core Qt6::Concurrent holonight_packages_backends)
+# deterministic-advisor REQ-NF-001, 002, 004 and the live REQ-F-013 check (`task bench:advisor`, Release).
+add_executable(test_holonight_advisor_bench
+  bench/advisor_bench_test.cpp
+  ${PROJECT_SOURCE_DIR}/apps/packages/app/DBusSystemdPort.cpp
+  ${PROJECT_SOURCE_DIR}/apps/packages/app/QtConcurrentWorkRunner.cpp
+  ${PROJECT_SOURCE_DIR}/apps/packages/app/QtConcurrentWorkRunner.h)
+set_target_properties(test_holonight_advisor_bench PROPERTIES AUTOMOC ON)
+target_include_directories(test_holonight_advisor_bench PRIVATE ${PROJECT_SOURCE_DIR}/apps/packages/app)
+target_compile_features(test_holonight_advisor_bench PRIVATE cxx_std_23)
+target_link_libraries(test_holonight_advisor_bench PRIVATE
+  GTest::gtest Qt6::Core Qt6::DBus Qt6::Concurrent Qt6::Test
+  holonight_packages_application holonight_packages_platform holonight_packages_backends)
+# Not a CTest: it reads the host's /proc, /sys and session, so only `task bench:advisor` runs it (REQ-C-004).
 if(CMAKE_BUILD_TYPE STREQUAL "Release")
   add_test(NAME holonight_history_bench COMMAND test_holonight_history_bench)
   set_tests_properties(holonight_history_bench PROPERTIES LABELS bench TIMEOUT 120)

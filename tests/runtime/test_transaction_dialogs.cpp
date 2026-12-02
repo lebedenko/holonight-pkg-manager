@@ -1,17 +1,26 @@
 // Compiled-QML acceptance of the transaction dialogs and the Install / Remove controls, run under both styles by the
 // runtime_controls_Holonight and runtime_controls_Fusion CTests. Every case names the controller call or fake-service
 // reply that drives it and simulates no pointer or focus input (REQ-NF-004).
+#include "AdvisorController.h"
 #include "ExploreModel.h"
 #include "InstalledPackagesFilterModel.h"
 #include "InstalledPackagesModel.h"
+#include "SnapshotFileReader.h"
 #include "TransactionController.h"
+#include "UpdateCheckModel.h"
 #include "UpdatesModel.h"
+#include "fake_advisor_port.h"
+#include "fake_clock.h"
 #include "fake_explore_source.h"
 #include "fake_package_list_refresh.h"
+#include "fake_snapshot_store.h"
 #include "fake_transaction_service.h"
+#include "fake_update_check_client.h"
 #include "fake_update_source.h"
 #include "mock_package_source.h"
 
+#include <QClipboard>
+#include <QGuiApplication>
 #include <QQmlEngine>
 #include <QQmlError>
 #include <QQuickItem>
@@ -145,6 +154,11 @@ class RuntimeTransactions : public testing::Test {
     explore_ = std::make_unique<ExploreModel>(explore_source_);
     ASSERT_TRUE(QTest::qWaitFor([this] { return !explore_->loading(); }, 3000));
     controller_ = std::make_unique<TransactionController>(service_, refresh_);
+    check_reader_ = std::make_unique<SnapshotFileReader>(
+        std::make_shared<holonight_packages_testing::FakeSnapshotStore>(), "/nonexistent/snapshot.json");
+    update_check_ = std::make_unique<UpdateCheckModel>(
+        &check_client_, check_reader_.get(), updates_.get(), [this] { return check_clock_.now(); },
+        check_clock_.makeTimer());
 
     view_.engine()->addImportPath(QStringLiteral(HOLONIGHT_QML_IMPORT_PATH));
     QObject::connect(view_.engine(), &QQmlEngine::warnings, view_.engine(), [this](const QList<QQmlError>& errors) {
@@ -157,6 +171,7 @@ class RuntimeTransactions : public testing::Test {
     view_.setInitialProperties({
         {QStringLiteral("installedPackagesModel"), QVariant::fromValue(installed_.get())},
         {QStringLiteral("updatesModel"), QVariant::fromValue(updates_.get())},
+        {QStringLiteral("updateCheckModel"), QVariant::fromValue(update_check_.get())},
         {QStringLiteral("exploreModel"), QVariant::fromValue(explore_.get())},
         {QStringLiteral("transactionController"), QVariant::fromValue(controller_.get())},
     });
@@ -219,6 +234,10 @@ class RuntimeTransactions : public testing::Test {
   ExploreSnapshot explore_snapshot_;
   std::unique_ptr<ExploreModel> explore_;
   std::unique_ptr<TransactionController> controller_;
+  holonight_packages_testing::FakeClock check_clock_;
+  holonight_packages_testing::FakeUpdateCheckClient check_client_;
+  std::unique_ptr<SnapshotFileReader> check_reader_;
+  std::unique_ptr<UpdateCheckModel> update_check_;
   QStringList diagnostics_;
   QQuickView view_;
   InstalledPackagesFilterModel* filter_ = nullptr;
@@ -572,6 +591,313 @@ TEST_F(RuntimeTransactionScope, ExploreDetailsFollowInstalledStateAfterReload) {
   ASSERT_TRUE(QTest::qWaitFor([this] { return !explore_->loading(); }, 3000));
   settle();
   EXPECT_FALSE(indicator->isVisible());
+}
+
+// ---- deterministic-advisor: the advisor card (T-040, T-041) -------------------------------------------------------
+// Driven by the fake advisor port's held results; no pointer or focus input.
+
+using holonight_advisor_testing::FakeAdvisorPort;
+using holonight_advisor_testing::reportWith;
+using holonight_packages_advisor::Level;
+using holonight_packages_advisor::Phase;
+
+class RuntimeAdvisorCard : public RuntimeTransactions {
+ public:
+  void SetUp() override {
+    RuntimeTransactions::SetUp();
+    advisor_ = std::make_unique<AdvisorController>(port_);
+    controller_->setAdvisor(advisor_.get());
+    settle();
+  }
+  void TearDown() override {
+    RuntimeTransactions::TearDown();
+    controller_->setAdvisor(nullptr);
+  }
+  // A named child of a named card (the pages and the dialog each have one card).
+  QQuickItem* inCard(const char* card, const char* child) {
+    auto* root = find(card);
+    return root == nullptr ? nullptr : visualObject(*root, QString::fromLatin1(child));
+  }
+  QString cardText(const char* card, const char* child) {
+    auto* item = inCard(card, child);
+    return item == nullptr ? QString() : item->property("rawText").toString();
+  }
+  bool cardVisible(const char* card) {
+    auto* item = find(card);
+    return item != nullptr && item->isVisible();
+  }
+  void expand(const char* card) {
+    find(card)->setProperty("expanded", true);
+    settle();
+  }
+  void applyAndRun() {
+    execute();
+    ASSERT_TRUE(port_.releaseBaseline());
+    settle();
+  }
+
+  void expectInsideWindow(const QQuickItem* item) {
+    ASSERT_NE(item, nullptr);
+    const auto bounds = item->mapRectToScene(item->boundingRect());
+    EXPECT_GE(bounds.top(), 0);
+    EXPECT_LE(bounds.bottom(), view_.height());
+    EXPECT_GE(bounds.left(), 0);
+    EXPECT_LE(bounds.right(), view_.width());
+  }
+
+  void expectScrollableReport(const char* card) {
+    auto* list = inCard(card, "advisorDetailsList");
+    ASSERT_NE(list, nullptr);
+    expectInsideWindow(list);
+    EXPECT_GT(list->height(), 0);
+    EXPECT_LE(list->height(), 240);
+    EXPECT_GT(list->property("contentHeight").toReal(), list->height());
+    EXPECT_EQ(list->property("count").toInt(), 27);
+    ASSERT_TRUE(QTest::qWaitFor([&] { return inCard(card, "advisorFindingTitle") != nullptr; }, 2000));
+    ASSERT_TRUE(QMetaObject::invokeMethod(list, "positionViewAtEnd"));
+    ASSERT_TRUE(QTest::qWaitFor(
+        [&] {
+          const auto* note = inCard(card, "advisorCoverageNote");
+          return note != nullptr && note->mapRectToScene(note->boundingRect()).bottom() <=
+                                        list->mapRectToScene(list->boundingRect()).bottom() + 1;
+        },
+        2000))
+        << card << " contentY " << list->property("contentY").toReal() << " contentHeight "
+        << list->property("contentHeight").toReal() << " originY " << list->property("originY").toReal() << " height "
+        << list->height() << " note " << inCard(card, "advisorCoverageNote");
+    EXPECT_EQ(cardText(card, "advisorCoverageNote"), QStringLiteral("Final coverage note"));
+    // The last task and the coverage note can require separate scroll positions in a short viewport.
+    constexpr int kPositionAtBeginning = 0;
+    ASSERT_TRUE(
+        QMetaObject::invokeMethod(list, "positionViewAtIndex", Q_ARG(int, 25), Q_ARG(int, kPositionAtBeginning)));
+    const auto find_last_task = [&](const auto& self, QQuickItem* item) -> QQuickItem* {
+      if (item->objectName() == QStringLiteral("advisorTaskText") &&
+          item->property("rawText").toString() == QStringLiteral("Review /etc/24.pacnew")) {
+        return item;
+      }
+      for (auto* child : item->childItems()) {
+        if (auto* found = self(self, child)) {
+          return found;
+        }
+      }
+      return nullptr;
+    };
+    EXPECT_TRUE(QTest::qWaitFor(
+        [&] {
+          const auto* last_task = find_last_task(find_last_task, list);
+          if (last_task == nullptr) {
+            return false;
+          }
+          const auto viewport = list->mapRectToScene(list->boundingRect()).adjusted(0, -1, 0, 1);
+          return viewport.contains(last_task->mapRectToScene(last_task->boundingRect()));
+        },
+        2000));
+  }
+
+  static holonight_packages_advisor::AdvisorReport longReport(Phase phase) {
+    auto report = reportWith({{"P5", Level::RebootRecommended}}, {"Final coverage note"}, phase);
+    report.findings.front().evidence.clear();
+    for (int i = 1; i <= 24; ++i) {
+      const auto path = "/etc/" + std::to_string(i) + ".pacnew";
+      report.tasks.push_back({.kind = "pacnew", .text = "Review " + path, .copy_text = path});
+    }
+    return report;
+  }
+
+  FakeAdvisorPort port_;
+  std::unique_ptr<AdvisorController> advisor_;
+};
+
+TEST_F(RuntimeAdvisorCard, ThePreCardShowsAnalysingThenTheCollapsedReport) {  // planPreviewed + releasePre
+  openPreview(installPlan(), false);
+  ASSERT_TRUE(cardVisible("advisorPreCard"));
+  EXPECT_EQ(cardText("advisorPreCard", "advisorHeadline"), QStringLiteral("Analysing…"));
+  ASSERT_TRUE(port_.releasePre(reportWith(
+      {{"K1", Level::RebootRecommended}, {"U1", Level::RestartServices}, {"L1", Level::RestartApplication}})));
+  settle();
+  EXPECT_EQ(cardText("advisorPreCard", "advisorHeadline"), QStringLiteral("Reboot recommended"));
+  EXPECT_EQ(cardText("advisorPreCard", "advisorReason"), QStringLiteral("Expected: K1"));
+  EXPECT_EQ(cardText("advisorPreCard", "advisorMore"), QStringLiteral("+2 more"));
+  // REQ-F-052: the level's status role; the reboot levels are the warning role, the same value an inline warning uses.
+  // REQ-F-052: the reboot levels use the warning role. HnStatusIndicator.Status declares Neutral, Info, Success,
+  // Warning, Error in that order.
+  constexpr int kWarningStatus = 3;
+  EXPECT_EQ(inCard("advisorPreCard", "advisorStatus")->property("status").toInt(), kWarningStatus);
+}
+
+TEST_F(RuntimeAdvisorCard, AnEmptyPreReportHidesTheCardAndAPartialOneSaysNoActionDetected) {
+  openPreview(installPlan(), false);
+  ASSERT_TRUE(port_.releasePre(reportWith({})));
+  settle();
+  EXPECT_FALSE(cardVisible("advisorPreCard"));
+  controller_->dismiss();
+  settle();
+  openPreview(installPlan(), false);
+  ASSERT_TRUE(port_.releasePre(reportWith({}, {"no system bus"})));
+  settle();
+  ASSERT_TRUE(cardVisible("advisorPreCard"));
+  EXPECT_EQ(cardText("advisorPreCard", "advisorHeadline"), QStringLiteral("No action detected"));
+  expand("advisorPreCard");
+  ASSERT_NE(inCard("advisorPreCard", "advisorCoverageNote"), nullptr);
+  EXPECT_EQ(cardText("advisorPreCard", "advisorCoverageNote"), QStringLiteral("no system bus"));
+  EXPECT_EQ(view_.rootObject()->findChildren<QObject*>(QStringLiteral("advisorReportDialog")).size(), 1);
+  EXPECT_FALSE(
+      view_.rootObject()->findChild<QObject*>(QStringLiteral("advisorReportDialog"))->property("visible").toBool());
+}
+
+TEST_F(RuntimeAdvisorCard, TheExpandedCardListsFindingsByLevelThenTasksThenNotes) {
+  openPreview(installPlan(), false);
+  auto report = reportWith(
+      {{"K1", Level::RebootRecommended}, {"U1", Level::RestartServices}, {"G1", Level::RebootStronglyRecommended}},
+      {"2 processes not inspected."});
+  std::ranges::stable_sort(report.findings,
+                           [](const auto& left, const auto& right) { return left.level > right.level; });
+  report.tasks = {{.kind = "pacnew", .text = "Review /etc/a.pacnew", .copy_text = "/etc/a.pacnew"}};
+  ASSERT_TRUE(port_.releasePre(report));
+  settle();
+  expand("advisorPreCard");
+  auto* list = inCard("advisorPreCard", "advisorDetailsList");
+  ASSERT_NE(list, nullptr);
+  EXPECT_TRUE(list->isVisible());
+  EXPECT_GE(list->property("count").toInt(), 8);
+  ASSERT_TRUE(QTest::qWaitFor([&] { return inCard("advisorPreCard", "advisorFindingTitle") != nullptr; }, 2000));
+  EXPECT_EQ(cardText("advisorPreCard", "advisorFindingTitle"), QStringLiteral("Expected: G1"));
+  ASSERT_TRUE(QMetaObject::invokeMethod(list, "positionViewAtEnd"));
+  ASSERT_TRUE(QTest::qWaitFor([&] { return inCard("advisorPreCard", "advisorCoverageNote") != nullptr; }, 2000));
+  EXPECT_EQ(cardText("advisorPreCard", "advisorTaskText"), QStringLiteral("Review /etc/a.pacnew"));
+  auto* copy = inCard("advisorPreCard", "advisorCopyButton");
+  ASSERT_NE(copy, nullptr);
+  EXPECT_TRUE(QMetaObject::invokeMethod(copy, "clicked"));
+  EXPECT_EQ(QGuiApplication::clipboard()->text(), QStringLiteral("/etc/a.pacnew"));
+  EXPECT_TRUE(cardText("advisorPreCard", "advisorCoverageNote").contains(QStringLiteral("not inspected")));
+  const auto* note = inCard("advisorPreCard", "advisorCoverageNote");
+  ASSERT_NE(note, nullptr);
+  EXPECT_GT(note->mapToScene({0, 0}).y(), copy->mapToScene({0, 0}).y());
+}
+
+TEST_F(RuntimeAdvisorCard, ApplyDoesNotWaitForTheAnalysisAndManualInterventionKeepsItEnabled) {
+  openPreview(installPlan(), false);
+  EXPECT_TRUE(enabled("transactionConfirmButton"));  // the pre-report is still analysing
+  ASSERT_TRUE(port_.releasePre(reportWith({{"News", Level::ManualIntervention}})));
+  settle();
+  EXPECT_TRUE(enabled("transactionConfirmButton"));
+  execute();
+  EXPECT_EQ(port_.baseline_requests.size(), 1U);
+  ASSERT_TRUE(port_.releaseBaseline());
+  settle();
+  ASSERT_GE(service_.calls().size(), 2U);
+  EXPECT_EQ(service_.calls().back().kind, FakeTransactionService::Call::Kind::Execute);
+}
+
+TEST_F(RuntimeAdvisorCard, TheResultPageFillsInThePostReportAndShowsNoActionNeeded) {
+  openPreview(installPlan(), false);
+  applyAndRun();
+  service_.completeExecute(ExecutionResult::succeeded({}));
+  settle();
+  ASSERT_TRUE(cardVisible("advisorPostCard"));
+  EXPECT_EQ(cardText("advisorPostCard", "advisorHeadline"), QStringLiteral("Analysing…"));
+  EXPECT_FALSE(text("transactionMessage").isEmpty());  // the outcome is shown at once
+  ASSERT_TRUE(port_.releasePost(reportWith({}, {}, Phase::Post)));
+  settle();
+  EXPECT_EQ(cardText("advisorPostCard", "advisorHeadline"), QStringLiteral("No action needed"));
+}
+
+TEST_F(RuntimeAdvisorCard, AFailedCommitShowsTheCardBelowTheFailureAndARefusalShowsNone) {
+  openPreview(installPlan(), false);
+  applyAndRun();
+  ExecutionResult failed = ExecutionResult::failed(TransactionErrorCode::TransactionFailed);
+  failed.facts.commit_started = true;
+  service_.completeExecute(failed);
+  settle();
+  ASSERT_TRUE(cardVisible("advisorPostCard"));
+  EXPECT_GT(find("advisorPostCard")->mapToScene({0, 0}).y(), find("transactionMessage")->mapToScene({0, 0}).y());
+  controller_->dismiss();
+  settle();
+  openPreview(installPlan(), false);
+  applyAndRun();
+  service_.completeExecute(FakeTransactionService::failed(TransactionErrorCode::DownloadFailed));
+  settle();
+  EXPECT_FALSE(cardVisible("advisorPostCard"));
+}
+
+TEST_F(RuntimeAdvisorCard, ExpandedTransactionReportsKeepActionsAndBothListsReachable) {
+  view_.resize(720, 480);
+  service_.setVersion(3);
+  ASSERT_TRUE(controller_->requestUpgrade());
+  service_.completeProbes();
+  ASSERT_TRUE(service_.completePrepare(FakeTransactionService::previewOf("plan-u", upgradePlan(500, true))));
+  ASSERT_TRUE(port_.releasePre(longReport(Phase::Pre)));
+  settle();
+  expand("advisorPreCard");
+  expectScrollableReport("advisorPreCard");
+  expectInsideWindow(find("transactionConfirmButton"));
+  expectInsideWindow(find("transactionCancelButton"));
+  ASSERT_NE(find("upgradePreviewList"), nullptr);
+  EXPECT_GT(find("upgradePreviewList")->height(), 0);
+
+  applyAndRun();
+  std::vector<ChangedPackage> changed;
+  changed.reserve(24);
+  for (int i = 0; i < 24; ++i) {
+    changed.push_back({
+        .name = "package-" + std::to_string(i),
+        .action = ChangeAction::Install,
+        .old_version = "1",
+        .new_version = "2",
+    });
+  }
+  ASSERT_TRUE(service_.completeExecute(ExecutionResult::succeeded(std::move(changed))));
+  ASSERT_TRUE(port_.releasePost(longReport(Phase::Post)));
+  settle();
+  expand("advisorPostCard");
+  expectScrollableReport("advisorPostCard");
+  expectInsideWindow(find("transactionCloseButton"));
+  ASSERT_NE(find("transactionResultList"), nullptr);
+  EXPECT_GT(find("transactionResultList")->height(), 0);
+}
+
+TEST_F(RuntimeAdvisorCard, TheUpdatesPageReopensALongReportWithFocusDuringAnOnlineCheck) {
+  view_.resize(720, 480);
+  view_.rootObject()->setProperty("currentPage", QStringLiteral("updates"));
+  settle();
+  ASSERT_NE(find("lastUpdateReportButton"), nullptr);
+  EXPECT_FALSE(enabled("lastUpdateReportButton"));
+  openPreview(installPlan(), false);
+  applyAndRun();
+  service_.completeExecute(ExecutionResult::succeeded({}));
+  settle();
+  ASSERT_TRUE(port_.releasePost(longReport(Phase::Post)));
+  controller_->dismiss();
+  settle();
+  UpdateCheckClientStatus status;
+  status.serviceReachable = true;
+  status.checking = true;
+  check_client_.setStatus(status);
+  settle();
+  ASSERT_TRUE(visible("updatesCheckBusy"));
+  EXPECT_FALSE(enabled("updatesCheckNowButton"));
+  auto* report_action = find("lastUpdateReportButton");
+  auto* update_action = find("updateSystemButton");
+  ASSERT_NE(report_action, nullptr);
+  ASSERT_NE(update_action, nullptr);
+  expectInsideWindow(report_action);
+  expectInsideWindow(update_action);
+  EXPECT_GT(report_action->mapToScene({0, 0}).y(), update_action->mapToScene({0, 0}).y());
+  view_.resize(1360, 890);
+  settle();
+  EXPECT_NEAR(report_action->mapToScene({0, 0}).y(), update_action->mapToScene({0, 0}).y(), 1);
+  view_.resize(720, 480);
+  settle();
+  EXPECT_TRUE(enabled("lastUpdateReportButton"));
+  EXPECT_TRUE(QMetaObject::invokeMethod(find("lastUpdateReportButton"), "clicked"));
+  settle();
+  auto* dialog = view_.rootObject()->findChild<QObject*>(QStringLiteral("advisorReportDialog"));
+  ASSERT_NE(dialog, nullptr);
+  EXPECT_TRUE(QTest::qWaitFor([dialog] { return dialog->property("visible").toBool(); }, 2000));
+  EXPECT_EQ(cardText("advisorLastCard", "advisorHeadline"), QStringLiteral("Reboot recommended"));
+  EXPECT_TRUE(QTest::qWaitFor([dialog] { return dialog->property("activeFocus").toBool(); }, 2000));
+  expectScrollableReport("advisorLastCard");
+  expectInsideWindow(find("advisorReportCloseButton"));
 }
 
 }  // namespace

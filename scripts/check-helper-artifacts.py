@@ -106,6 +106,11 @@ def check(root: Path) -> list[str]:
             expected_methods = {"PreparePlan", "PrepareUpgrade", "Execute", "Cancel"}
             if methods != expected_methods:
                 fail("A-001", INTERFACE_XML, f"methods must be exactly {sorted(expected_methods)}, found {sorted(methods)}")
+            signals = {element.get("name") for element in tree.iter("signal")}
+            # deterministic-advisor: Progress and the ExecutionFacts signal of ProtocolVersion 3, nothing else.
+            expected_signals = {"Progress", "ExecutionFacts"}
+            if signals != expected_signals:
+                fail("A-001", INTERFACE_XML, f"signals must be exactly {sorted(expected_signals)}, found {sorted(signals)}")
             for element in tree.iter("arg"):
                 if any(word in (element.get("name") or "").lower() for word in FORBIDDEN_ARGUMENT_WORDS):
                     fail("A-001", INTERFACE_XML, f"argument {element.get('name')} names a path, repository, server or config")

@@ -51,6 +51,43 @@ Where the code lives:
 | Window close guard | `apps/packages/app/WindowCloseGuard.*` |
 | Dialogs | `qml/transactions/` |
 
+## The update advisor
+
+Every confirmation and every result shows an advisor card (`docs/sdd/deterministic-advisor/`). It is deterministic: a
+fixed set of rules reads the planned changes and the running system, unprivileged and read-only, and says what the
+change needs afterwards. The levels, from low to high, are: restart an application, restart affected services, log out
+and back in, reboot recommended, reboot strongly recommended, and manual intervention required.
+
+- **Before** (`Expected: …`). The card appears at the top of the confirmation while the analysis runs ("Analysing…")
+  and stays hidden when there is nothing to say. It looks at the running kernel and whether its package changes, the
+  loaded out-of-tree kernel modules and the packages pinned to them, microcode and firmware, the message bus, the
+  user's running applications that map files of a changed package, and the active services the changed packages ship.
+  Confirm never waits for it, and no finding ever disables Confirm.
+- **After** (`Detected: …`). The result page shows the card below the outcome whenever the change began, also when it
+  failed. It adds what the helper saw while the change ran: `.pacnew` and `.pacsave` files (with a "Copy path" action),
+  hooks and install scripts that reported an error (a failed initramfs or boot loader hook says "do not reboot until
+  fixed"), units that failed after the change, applications still running replaced files, and a running kernel whose
+  modules are gone.
+- **Details** expands a scrollable list of findings and evidence, tasks, and coverage notes. A note names what the
+  advisor could not inspect, such as a process memory map or a systemd manager. With partial coverage and no
+  recommended action, the headline reads "No action detected".
+- **Last update report** on the Updates page reopens the most recent result's card until the application ends. The
+  popup takes keyboard focus and keeps Close visible while the details scroll. In a narrow window the action moves
+  to the right of a second toolbar row.
+
+The card offers no reboot, log-out, restart or merge action. The rules, their evidence and the three fixed name lists
+are described in `docs/sdd/deterministic-advisor/DESIGN.md` section 8.
+
+| Part | Location |
+|------|----------|
+| Rules, report model (pure C++) | `src/advisor/` |
+| Fact collectors (`/proc`, `/sys`, modules, DKMS, systemd port) | `src/platform/` |
+| Use case (`AdvisorService`) and input conversion | `src/application/` |
+| Local package facts (read-only libalpm) | `src/backends/src/alpm_local_package_facts_source.cpp` |
+| Helper's execution facts (`ExecutionFacts` signal) | `src/transaction/src/execution_facts_*`, `apps/helper/` |
+| View-model and systemd D-Bus adapter | `apps/packages/app/Advisor*`, `DBusSystemdPort.*` |
+| Card and dialog | `qml/advisor/` |
+
 ## The History page
 
 History is the last page entry of the sidebar. It lists the transactions recorded in the pacman log (`LogFile` in

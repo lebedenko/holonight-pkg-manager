@@ -1,5 +1,6 @@
 #pragma once
 
+#include "HelperProtocol.h"
 #include "holonight_packages_application/plan_service.h"
 #include "holonight_packages_transaction/log_sink.h"
 
@@ -50,6 +51,7 @@ class HelperService : public QObject {
 
  private:
   void watch(const QString& unique_name);
+  void sendExecutionFacts(const QString& owner, const helper_wire::ExecutionFactsWire& facts);
   void sendProgress(const QString& owner, const QString& planId, const QString& phase, uint current, uint total,
                     const QString& item);
   void reply(const QDBusMessage& message, const QVariantList& values);

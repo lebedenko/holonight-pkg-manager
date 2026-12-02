@@ -23,6 +23,9 @@ struct PackageSpec {
   std::vector<std::string> backup;
   // Path relative to the install root -> content.
   std::map<std::string, std::string> files;
+  // The .INSTALL scriptlet text (shell functions such as post_install); empty writes none. libalpm only calls the
+  // functions the text defines.
+  std::string install;
 
   [[nodiscard]] std::string fileName() const { return name + "-" + version + "-" + architecture + ".pkg.tar.zst"; }
 };

@@ -83,6 +83,10 @@ class AlpmSession {
   void setEventHandler(EventHandler handler) { eventHandler_ = std::move(handler); }
   void setDownloadHandler(DownloadHandler handler) { downloadHandler_ = std::move(handler); }
   void setProgressHandler(ProgressHandler handler) { progressHandler_ = std::move(handler); }
+  // Receives the level of every error or warning log call, in order with the events, and never the text
+  // (deterministic-advisor DESIGN D-7).
+  using LogHandler = std::function<void(alpm_loglevel_t)>;
+  void setLogHandler(LogHandler handler) { logHandler_ = std::move(handler); }
 
   // alpm_trans_init / alpm_trans_release. `flags` as for libalpm. At most one transaction is open.
   [[nodiscard]] bool beginTransaction(int flags);
@@ -114,6 +118,7 @@ class AlpmSession {
   EventHandler eventHandler_;
   DownloadHandler downloadHandler_;
   ProgressHandler progressHandler_;
+  LogHandler logHandler_;
   bool transactionOpen_ = false;
 };
 

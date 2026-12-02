@@ -4,6 +4,7 @@ import QtQuick
 import QtQuick.Layouts
 import Holonight.Core
 import HolonightPackages
+import "../advisor"
 
 // The outcome: a refusal, a failure, success, cancelled, unknown or helper unavailable. The message comes from the
 // fixed message table via the controller; the changed list shows only when there is something to show.
@@ -50,6 +51,17 @@ ColumnLayout {
         Layout.fillWidth: true
     }
 
+    // deterministic-advisor REQ-F-046, REQ-F-047: below the outcome and its failure text, whenever a commit began.
+    AdvisorCard {
+        objectName: "advisorPostCard"
+        report: root.controller.advisor !== null ? root.controller.advisor.post : null
+        advisor: root.controller.advisor
+        Layout.fillWidth: true
+        Layout.fillHeight: expanded && hasDetails
+        Layout.minimumHeight: minimumHeight
+        Layout.maximumHeight: implicitHeight
+    }
+
     ListView {
         objectName: "transactionResultList"
         model: root.controller.resultRows
@@ -60,6 +72,9 @@ ColumnLayout {
         spacing: 6
         Layout.fillWidth: true
         Layout.preferredHeight: visible ? implicitHeight : 0
+        Layout.minimumHeight: 0
+        Layout.fillHeight: true
+        Layout.maximumHeight: implicitHeight
 
         delegate: TransactionChangeRow {
             width: ListView.view ? ListView.view.width : implicitWidth

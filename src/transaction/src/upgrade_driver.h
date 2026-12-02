@@ -3,6 +3,7 @@
 #include "alpm_session.h"
 #include "commit_gate.h"
 #include "event_mapper.h"
+#include "execution_facts_recorder.h"
 #include "failure_reporter.h"
 #include "history_tag.h"
 #include "holonight_packages_domain/transaction_engine.h"
@@ -34,6 +35,7 @@ class UpgradeDriver {
 
  private:
   using Result = holonight_packages_domain::ExecutionResult;
+  [[nodiscard]] Result runPhases();
 
   void observe(std::string_view stage) const;
   [[nodiscard]] int fault(std::string_view stage) const;
@@ -64,6 +66,7 @@ class UpgradeDriver {
   std::vector<holonight_packages_domain::ChangedPackage> changed_;
   std::vector<holonight_packages_domain::WarningToken> warnings_;
   HistoryTagWriter tag_writer_;
+  ExecutionFactsRecorder recorder_;  // deterministic-advisor: execution facts of both commit steps
   int injectedFault_ = 0;
   bool keyDeferred_ = false;
 };

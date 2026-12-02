@@ -61,6 +61,17 @@ class FakeHelperObject final : public QDBusVirtualObject {
     connection_.send(signal);
   }
 
+  // Emits the ExecutionFacts signal (deterministic-advisor), unicast to `destination` when given, as the helper does.
+  void emitExecutionFacts(const helper_wire::ExecutionFactsWire& facts, const QString& destination = {}) {
+    QDBusMessage signal =
+        destination.isEmpty()
+            ? QDBusMessage::createSignal(servicePath(), interfaceName(), QStringLiteral("ExecutionFacts"))
+            : QDBusMessage::createTargetedSignal(destination, servicePath(), interfaceName(),
+                                                 QStringLiteral("ExecutionFacts"));
+    signal.setArguments(helper_wire::executionFactsArguments(facts));
+    connection_.send(signal);
+  }
+
   [[nodiscard]] QString introspect(const QString& /*path*/) const override { return {}; }
 
   bool handleMessage(const QDBusMessage& message, const QDBusConnection& connection) override {

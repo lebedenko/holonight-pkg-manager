@@ -83,6 +83,8 @@ void DBusTransactionService::onConnected() {
     connection.connect(QLatin1String(kServiceName), QLatin1String(kObjectPath), QLatin1String(kInterfaceName),
                        QStringLiteral("Progress"), this,
                        SLOT(onProgress(QString, QString, uint, uint, QString, QDBusMessage)));
+    connection.connect(QLatin1String(kServiceName), QLatin1String(kObjectPath), QLatin1String(kInterfaceName),
+                       QStringLiteral("ExecutionFacts"), this, SLOT(onExecutionFacts(QDBusMessage)));
     bus_ = connection;
     owner_tracker_ = std::make_unique<DBusOwnerTracker>(connection, QLatin1String(kServiceName));
     connect(owner_tracker_.get(), &DBusOwnerTracker::changed, this, [this] {
@@ -176,19 +178,95 @@ void DBusTransactionService::preparePlan(const holonight_packages_domain::PlanRe
 }
 
 void DBusTransactionService::execute(const std::string& plan_id, ExecuteDone done) {
-  QDBusMessage message = active_owner_.isEmpty()
+  if (pending_execute_) {
+    postUnavailable<ExecuteReply>(std::move(done));
+    return;
+  }
+  ++execute_generation_;
+  pending_execute_.emplace(
+      PendingExecute{.plan_id = plan_id, .owner = active_owner_, .done = std::move(done), .reply = {}, .facts = {}});
+  withConnection([this] {
+    if (pending_execute_->owner.isEmpty() && owner_tracker_) {
+      pending_execute_->owner = owner_tracker_->owner();
+    }
+    if (!bus_ || !pending_execute_->owner.isEmpty()) {
+      sendExecute();
+      return;
+    }
+
+    // Qt strips the reply sender from a pending call. Address Execute to a unique owner so the facts can be
+    // authenticated in either delivery order, even if the well-known name changes hands during the call.
+    auto* watcher = new QDBusPendingCallWatcher(
+        bus_->asyncCall(busDaemonCall(QStringLiteral("GetNameOwner")), timeouts_.probe_ms), this);
+    connect(watcher, &QDBusPendingCallWatcher::finished, this, [this](QDBusPendingCallWatcher* finished) {
+      const QDBusPendingReply<QString> reply = *finished;
+      finished->deleteLater();
+      if (reply.isValid()) {
+        pending_execute_->owner = reply.value();
+      }
+      // Without an owner, preserve the well-known call's activation and transport error handling.
+      sendExecute();
+    });
+  });
+}
+
+void DBusTransactionService::sendExecute() {
+  const auto& pending = *pending_execute_;
+  QDBusMessage message = pending.owner.isEmpty()
                              ? call(QStringLiteral("Execute"))
-                             : QDBusMessage::createMethodCall(active_owner_, QLatin1String(kObjectPath),
+                             : QDBusMessage::createMethodCall(pending.owner, QLatin1String(kObjectPath),
                                                               QLatin1String(kInterfaceName), QStringLiteral("Execute"));
-  message << QString::fromStdString(plan_id);
-  send<ExecuteReply>(message, timeouts_.execute_ms, std::move(done),
-                     [](const QDBusMessage& reply) { return helper_wire::decodeExecuteReply(reply); });
+  message << QString::fromStdString(pending.plan_id);
+  send<ExecuteReply>(
+      message, timeouts_.execute_ms,
+      [this, generation = execute_generation_](ExecuteReply reply) {
+        auto& waiting = *pending_execute_;
+        waiting.reply = std::move(reply);
+        if (!*waiting.reply || waiting.facts) {
+          completeExecute();
+          return;
+        }
+        QTimer::singleShot(50, Qt::PreciseTimer, this, [this, generation] {
+          if (pending_execute_ && generation == execute_generation_) {
+            completeExecute();
+          }
+        });
+      },
+      [](const QDBusMessage& reply) { return helper_wire::decodeExecuteReply(reply); });
+}
+
+void DBusTransactionService::completeExecute() {
+  auto pending = std::exchange(pending_execute_, std::nullopt);
+  auto reply = std::move(*pending->reply);
+  if (reply && pending->facts) {
+    reply->facts = std::move(*pending->facts);
+  }
+  pending->done(std::move(reply));
+}
+
+void DBusTransactionService::onExecutionFacts(const QDBusMessage& message) {
+  if (!pending_execute_ || pending_execute_->owner.isEmpty() || pending_execute_->owner != message.service()) {
+    return;
+  }
+  auto& pending = *pending_execute_;
+  const auto wire = helper_wire::executionFactsFromArguments(message.arguments());
+  if (!wire || wire->plan_id.toStdString() != pending.plan_id) {
+    return;
+  }
+  if (auto facts = helper_wire::decodeExecutionFacts(*wire)) {
+    pending.facts = std::move(*facts);
+    if (pending.reply) {
+      completeExecute();
+    }
+  }
 }
 
 void DBusTransactionService::cancel(const std::string& plan_id, CancelDone done) {
-  QDBusMessage message = active_owner_.isEmpty()
+  const QString& owner =
+      pending_execute_ && pending_execute_->plan_id == plan_id ? pending_execute_->owner : active_owner_;
+  QDBusMessage message = owner.isEmpty()
                              ? call(QStringLiteral("Cancel"))
-                             : QDBusMessage::createMethodCall(active_owner_, QLatin1String(kObjectPath),
+                             : QDBusMessage::createMethodCall(owner, QLatin1String(kObjectPath),
                                                               QLatin1String(kInterfaceName), QStringLiteral("Cancel"));
   message << QString::fromStdString(plan_id);
   send<CancelReply>(message, timeouts_.cancel_ms, std::move(done),

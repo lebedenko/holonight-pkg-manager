@@ -853,5 +853,88 @@ TEST_F(ExecutionTest, CancelAfterTheCommitPointIsRefusedAndTheInstallCompletes) 
   EXPECT_TRUE(world_.isInstalled("app"));
 }
 
+// deterministic-advisor REQ-F-029: libalpm's .pacnew and .pacsave events become execution facts with their suffix.
+// A single-package install cannot upgrade (partial upgrades are refused), so the backup file exists unowned: libalpm
+// keeps it and installs the package's version as .pacnew, the same event an upgrade emits (SPIKES S-1).
+TEST_F(ExecutionTest, AnInstallOverAnExistingBackupFileReportsExactlyOnePacnewPath) {
+  SKIP_UNLESS_FRESH_GPGME();
+  fs::create_directories(world_.installRoot() / "etc");
+  std::ofstream(world_.installRoot() / "etc/conf.conf") << "edited by the user\n";
+  PackageSpec next = pkg("conf", "2.0-1");
+  next.files["etc/conf.conf"] = "shipped-2\n";
+  next.backup = {"etc/conf.conf"};
+  core_.add(next);
+  finish();
+  const ExecutionResult result = run(approve(PlanAction::Install, {"conf"}));
+  ASSERT_EQ(result.outcome, ExecutionOutcome::Succeeded) << transactionErrorName(result.failure.code);
+  EXPECT_THAT(result.facts.pacnew, ElementsAre((world_.installRoot() / "etc/conf.conf.pacnew").string()));
+  EXPECT_THAT(result.facts.pacsave, IsEmpty());
+  EXPECT_TRUE(result.facts.commit_started);
+  EXPECT_THAT(result.facts.failed_hooks, IsEmpty());
+  EXPECT_THAT(result.facts.failed_scriptlets, IsEmpty());
+  EXPECT_TRUE(world_.fileExists("etc/conf.conf.pacnew"));
+  EXPECT_THAT(result.warnings, IsEmpty());
+}
+
+TEST_F(ExecutionTest, ARemovalOfAModifiedBackupFileReportsExactlyOnePacsavePath) {
+  core_.add(pkg("unused"));
+  core_.publish();
+  world_.writeConf({"core"}, "Never");
+  PackageSpec spec = pkg("saved");
+  spec.files["etc/saved.conf"] = "shipped\n";
+  spec.backup = {"etc/saved.conf"};
+  world_.installPackage(spec);
+  std::ofstream(world_.installRoot() / "etc/saved.conf") << "edited by the user\n";
+  const ExecutionResult result = run(approve(PlanAction::Remove, {"saved"}));
+  ASSERT_EQ(result.outcome, ExecutionOutcome::Succeeded) << transactionErrorName(result.failure.code);
+  EXPECT_THAT(result.facts.pacsave, ElementsAre((world_.installRoot() / "etc/saved.conf.pacsave").string()));
+  EXPECT_THAT(result.facts.pacnew, IsEmpty());
+  EXPECT_TRUE(result.facts.commit_started);
+}
+
+// deterministic-advisor D-16: a commit that failed after a change keeps commit_started; a failure before the commit
+// point leaves it false.
+TEST_F(ExecutionTest, ACommitThatFailsAfterAChangeReportsThatTheCommitStarted) {
+  SKIP_UNLESS_FRESH_GPGME();
+  core_.add(pkg("lib"));
+  core_.add(pkg("app", "1.0-1", {"lib"}));
+  finish();
+  const auto approved = approve(PlanAction::Install, {"app"});
+  inject_fault = [](std::string_view stage) { return stage == "package-done" ? static_cast<int>(ALPM_ERR_SYSTEM) : 0; };
+  const ExecutionResult result = run(approved);
+  ASSERT_EQ(result.outcome, ExecutionOutcome::Failed);
+  EXPECT_TRUE(result.facts.commit_started);
+}
+
+TEST_F(ExecutionTest, AFailureBeforeTheCommitPointLeavesCommitStartedFalse) {
+  SKIP_UNLESS_FRESH_GPGME();
+  core_.add(pkg("app"));
+  finish();
+  const auto approved = approve(PlanAction::Install, {"app"});
+  inject_fault = [](std::string_view stage) { return stage == "resolved" ? static_cast<int>(ALPM_ERR_SYSTEM) : 0; };
+  const ExecutionResult result = run(approved);
+  ASSERT_EQ(result.outcome, ExecutionOutcome::Failed);
+  EXPECT_FALSE(result.facts.commit_started);
+  EXPECT_TRUE(result.facts.empty());
+}
+
+TEST_F(ExecutionTest, ACancelBeforeTheCommitLeavesCommitStartedFalse) {
+  SKIP_UNLESS_FRESH_GPGME();
+  core_.add(pkg("app"));
+  finish();
+  const auto approved = approve(PlanAction::Install, {"app"});
+  ExecutionControl* control = nullptr;
+  ExecutionContext context;
+  context.control_changed = [&control](ExecutionControl* published) { control = published; };
+  onStage = [&control](std::string_view stage) {
+    if (stage == "resolved" && control != nullptr) {
+      static_cast<void>(control->requestCancel());
+    }
+  };
+  const ExecutionResult result = run(approved, context);
+  ASSERT_EQ(result.outcome, ExecutionOutcome::Cancelled);
+  EXPECT_FALSE(result.facts.commit_started);
+}
+
 }  // namespace
 }  // namespace holonight_packages_transaction

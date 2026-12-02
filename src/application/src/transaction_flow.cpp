@@ -131,6 +131,7 @@ void TransactionFlow::clearRequestData() {
   notice_ = FlowNotice::None;
   changed_.clear();
   warnings_.clear();
+  facts_ = {};
 }
 
 void TransactionFlow::startPrepare(std::optional<ServiceError> probe_error) {
@@ -420,6 +421,7 @@ void TransactionFlow::onExecuted(int generation, holonight_packages_domain::Exec
     }
     return;
   }
+  facts_ = std::move(reply->facts);
   switch (reply->outcome) {
     case ExecutionOutcome::Succeeded:
       changed_ = std::move(reply->changed);

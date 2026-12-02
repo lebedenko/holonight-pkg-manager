@@ -49,6 +49,14 @@ qt_add_executable(holonight-packages
   app/TransactionRowModel.cpp
   app/WindowCloseGuard.h
   app/WindowCloseGuard.cpp
+  app/AdvisorController.h
+  app/AdvisorController.cpp
+  app/AdvisorReportView.h
+  app/AdvisorReportView.cpp
+  app/DBusSystemdPort.h
+  app/DBusSystemdPort.cpp
+  app/QtConcurrentWorkRunner.h
+  app/QtConcurrentWorkRunner.cpp
 )
 
 set_target_properties(holonight-packages PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${PROJECT_BINARY_DIR}")
@@ -77,6 +85,7 @@ qt_add_qml_module(holonight-packages
   SOURCES app/InstalledPackagesModel.h app/InstalledPackagesFilterModel.h app/UpdatesModel.h app/ExploreModel.h
           app/HistoryModel.h app/HistoryFilterModel.h
           app/UpdateStatusPresentation.h app/UpdateCheckModel.h app/TransactionController.h app/TransactionRowModel.h
+          app/AdvisorController.h app/AdvisorReportView.h
   RESOURCES ${HOLONIGHT_PACKAGES_RESOURCES}
 )
 

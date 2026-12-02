@@ -111,6 +111,8 @@ class TransactionFlow {
   [[nodiscard]] const std::vector<holonight_packages_domain::WarningToken>& warnings() const noexcept {
     return warnings_;
   }
+  // deterministic-advisor: the execution facts of the last Execute result, whatever its outcome (DESIGN 9).
+  [[nodiscard]] const holonight_packages_domain::ExecutionFacts& facts() const noexcept { return facts_; }
   [[nodiscard]] std::span<const FlowAction> actions() const noexcept;  // REQ-F-021..024
   [[nodiscard]] int refreshRequests() const noexcept { return refresh_requests_; }
 
@@ -151,6 +153,7 @@ class TransactionFlow {
   FlowNotice notice_ = FlowNotice::None;
   std::vector<holonight_packages_domain::ChangedPackage> changed_;
   std::vector<holonight_packages_domain::WarningToken> warnings_;
+  holonight_packages_domain::ExecutionFacts facts_;
   int generation_ = 0;
   int refresh_requests_ = 0;
 };

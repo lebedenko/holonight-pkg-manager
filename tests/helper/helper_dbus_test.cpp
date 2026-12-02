@@ -68,6 +68,23 @@ class ProgressRecorder : public QObject {
   }
 };
 
+// Records ExecutionFacts signals and, through `log`, the order in which they and a reply arrive.
+class FactsRecorder : public QObject {
+  Q_OBJECT
+
+ public:
+  QList<QVariantList> received;
+  QStringList* log = nullptr;
+
+ public slots:
+  void onFacts(const QDBusMessage& message) {
+    received.push_back(message.arguments());
+    if (log != nullptr) {
+      log->push_back(QStringLiteral("facts"));
+    }
+  }
+};
+
 // Interface members as comparable strings, independent of document order.
 QSet<QString> membersOf(const QByteArray& xml) {
   QSet<QString> members;
@@ -444,13 +461,87 @@ TEST_F(HelperBusTest, BuildIdentityIsExposedAsAString) {
   EXPECT_EQ(reply.arguments().at(0).value<QDBusVariant>().variant().toString(), QStringLiteral(HOLONIGHT_BUILD_ID));
 }
 
-TEST_F(HelperBusTest, ProtocolVersionIsTwo) {
+// deterministic-advisor REQ-F-028, REQ-F-031: the facts go only to the owner, before the reply.
+TEST_F(HelperBusTest, ExecutionFactsGoOnlyToTheOwnerAndPrecedeTheExecuteReply) {
+  QStringList log;
+  FactsRecorder owner;
+  owner.log = &log;
+  FactsRecorder bystander;
+  ASSERT_TRUE(client_.connect(kService, kPath, kInterface, QStringLiteral("ExecutionFacts"), &owner,
+                              SLOT(onFacts(QDBusMessage))));
+  ASSERT_TRUE(other_.connect(kService, kPath, kInterface, QStringLiteral("ExecutionFacts"), &bystander,
+                             SLOT(onFacts(QDBusMessage))));
+  engine_.executeScript = [](const auto&, const auto&, const ExecutionContext&) {
+    ExecutionResult result = ExecutionResult::succeeded();
+    result.facts.commit_started = true;
+    result.facts.pacnew = {"/etc/app.conf.pacnew"};
+    result.facts.failed_hooks = {{.name = "90-x.hook", .file_path = "/usr/share/libalpm/hooks/90-x.hook"}};
+    result.facts.failed_scriptlets = {{.package = "app", .operation = "install"}};
+    return result;
+  };
+  const Prepared prepared = prepare(client_);
+  QDBusPendingCallWatcher watcher(start(client_, QStringLiteral("Execute"), {prepared.id}));
+  QObject::connect(&watcher, &QDBusPendingCallWatcher::finished, [&log] { log.push_back(QStringLiteral("reply")); });
+  for (int i = 0; i < 250 && !log.contains(QStringLiteral("reply")); ++i) {
+    pump(20);
+  }
+  pump(100);
+  EXPECT_EQ(log, (QStringList{QStringLiteral("facts"), QStringLiteral("reply")}));
+  ASSERT_EQ(owner.received.size(), 1);
+  const auto facts = helper_wire::executionFactsFromArguments(owner.received[0]);
+  ASSERT_TRUE(facts.has_value());
+  EXPECT_EQ(facts->plan_id, prepared.id);
+  EXPECT_EQ(facts->version, helper_wire::kExecutionFactsVersion);
+  EXPECT_TRUE(facts->commit_started);
+  EXPECT_EQ(facts->pacnew, QStringList{QStringLiteral("/etc/app.conf.pacnew")});
+  ASSERT_EQ(facts->failed_hooks.size(), 1);
+  EXPECT_EQ(facts->failed_hooks[0].file, QStringLiteral("/usr/share/libalpm/hooks/90-x.hook"));
+  ASSERT_EQ(facts->failed_scriptlets.size(), 1);
+  EXPECT_EQ(facts->failed_scriptlets[0].operation, QStringLiteral("install"));
+  EXPECT_TRUE(bystander.received.isEmpty());
+}
+
+TEST_F(HelperBusTest, NoExecutionFactsAreSentForARefusalBeforeTheCommit) {
+  FactsRecorder owner;
+  ASSERT_TRUE(client_.connect(kService, kPath, kInterface, QStringLiteral("ExecutionFacts"), &owner,
+                              SLOT(onFacts(QDBusMessage))));
+  authorizer_.answer = holonight_packages_application::AuthorizationDecision::NotAuthorized;
+  const Prepared prepared = prepare(client_);
+  EXPECT_EQ(execute(client_, prepared.id).status.code, QStringLiteral("NotAuthorized"));
+  engine_.executeResult = ExecutionResult::failed(TransactionErrorCode::DownloadFailed);  // before the commit
+  authorizer_.answer = holonight_packages_application::AuthorizationDecision::Authorized;
+  const Prepared second = prepare(client_);
+  EXPECT_EQ(execute(client_, second.id).status.code, QStringLiteral("DownloadFailed"));
+  pump(100);
+  EXPECT_TRUE(owner.received.isEmpty());
+}
+
+TEST_F(HelperBusTest, AFailedResultWhoseCommitBeganStillSendsItsFacts) {
+  FactsRecorder owner;
+  ASSERT_TRUE(client_.connect(kService, kPath, kInterface, QStringLiteral("ExecutionFacts"), &owner,
+                              SLOT(onFacts(QDBusMessage))));
+  engine_.executeScript = [](const auto&, const auto&, const ExecutionContext&) {
+    ExecutionResult result = ExecutionResult::failed(TransactionErrorCode::TransactionFailed);
+    result.facts.commit_started = true;
+    return result;
+  };
+  const Prepared prepared = prepare(client_);
+  EXPECT_EQ(execute(client_, prepared.id).status.code, QStringLiteral("TransactionFailed"));
+  pump(100);
+  ASSERT_EQ(owner.received.size(), 1);
+  const auto facts = helper_wire::executionFactsFromArguments(owner.received[0]);
+  ASSERT_TRUE(facts.has_value());
+  EXPECT_TRUE(facts->commit_started);
+}
+
+TEST_F(HelperBusTest, ProtocolVersionIsThree) {
   QDBusMessage get = QDBusMessage::createMethodCall(kService, kPath, QStringLiteral("org.freedesktop.DBus.Properties"),
                                                     QStringLiteral("Get"));
   get << kInterface << QStringLiteral("ProtocolVersion");
   const QDBusMessage reply = await(client_.asyncCall(get));
   ASSERT_EQ(reply.type(), QDBusMessage::ReplyMessage);
-  EXPECT_EQ(reply.arguments().at(0).value<QDBusVariant>().variant().toUInt(), 2U);  // system-upgrade REQ-F-073
+  // system-upgrade REQ-F-073; 3 adds the ExecutionFacts signal (deterministic-advisor DESIGN 6)
+  EXPECT_EQ(reply.arguments().at(0).value<QDBusVariant>().variant().toUInt(), 3U);
 }
 
 }  // namespace

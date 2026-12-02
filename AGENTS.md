@@ -26,8 +26,8 @@ files grouped by feature.
 
 `domain`, `application`, `backends` and `persistence` are static libraries (`application` links Qt Core and
 Concurrent for `UpdateMonitor`); `holonight_packages_snapshot_store` is a libalpm-free static library (JSON update
-snapshot store); `advisor` and `platform` remain
-interface stubs. `src/transaction` is a Qt-free static library (`holonight_packages_transaction`) that links libalpm and
+snapshot store); `advisor` is the pure deterministic
+update advisor (links no target) and `platform` holds its Qt-free fact collectors (see `docs/sdd/deterministic-advisor/`). `src/transaction` is a Qt-free static library (`holonight_packages_transaction`) that links libalpm and
 runs install/remove and system-upgrade plans; `holonight_packages_pacman_config` is the libalpm-free `pacman.conf` parser it shares with
 `backends`. Preserve the current ownership and dependency direction.
 
