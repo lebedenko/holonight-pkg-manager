@@ -51,7 +51,7 @@ class LoopbackFeedServer : public QObject {
   }
 
   void script(std::vector<ScriptedResponse> responses) { script_.assign(responses.begin(), responses.end()); }
-  bool releaseStalled(ScriptedResponse response) {
+  bool releaseStalled(const ScriptedResponse& response) {
     if (!stalled_) {
       return false;
     }
