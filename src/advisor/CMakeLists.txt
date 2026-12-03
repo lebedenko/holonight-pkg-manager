@@ -2,9 +2,11 @@
 # or libalpm reaches it (REQ-C-001).
 add_library(holonight_packages_advisor STATIC
   src/advise.cpp
+  src/arch_news_rule.cpp
   src/change_index.h
   src/change_index.cpp
   src/level.cpp
+  src/news_tokenizer.cpp
   src/rules.h
   src/rules.cpp
   src/rule_b1.cpp

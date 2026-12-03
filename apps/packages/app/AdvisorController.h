@@ -7,6 +7,7 @@
 
 #include <QObject>
 #include <QTimer>
+#include <QUrl>
 #include <QtQmlIntegration/qqmlintegration.h>
 
 #include <cstdint>
@@ -39,6 +40,11 @@ class AdvisorController : public QObject {
 
   // NOLINTNEXTLINE(readability-convert-member-functions-to-static): QML invokes it on the instance
   Q_INVOKABLE void copyText(const QString& text) const;
+  // arch-news-matching REQ-F-036: hands an https news link to the desktop opener; the GUI makes no request itself. A
+  // link that is not offerable is dropped.
+  Q_INVOKABLE void openNewsLink(const QString& link) const;
+  using UrlOpener = std::function<void(const QUrl&)>;
+  void setUrlOpener(UrlOpener opener) { url_opener_ = std::move(opener); }  // default: QDesktopServices::openUrl
 
   // Called by TransactionController.
   void planPreviewed(const holonight_packages_domain::ResolvedPlan& plan);
@@ -69,4 +75,5 @@ class AdvisorController : public QObject {
   holonight_packages_application::ChangeSet plan_changes_;
   std::function<void()> proceed_;
   std::uint64_t post_epoch_ = 0;
+  UrlOpener url_opener_;
 };

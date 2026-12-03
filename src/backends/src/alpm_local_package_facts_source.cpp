@@ -46,6 +46,7 @@ std::string text(const char* value) { return value != nullptr ? std::string(valu
 std::expected<LocalPackageFacts, LocalFactsError> factsOf(alpm_handle_t* handle, alpm_pkg_t* pkg,
                                                           const std::filesystem::path& local_directory) {
   LocalPackageFacts facts{.name = text(alpm_pkg_get_name(pkg)), .version = text(alpm_pkg_get_version(pkg))};
+  facts.install_date = alpm_pkg_get_installdate(pkg);  // 0 when the entry has no %INSTALLDATE%
   const auto file_path = local_directory / (facts.name + "-" + facts.version) / "files";
   std::error_code error;
   // libalpm may return an empty file list when it cannot open the local entry.

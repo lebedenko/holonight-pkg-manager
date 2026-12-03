@@ -4,19 +4,25 @@
 #include "DBusSystemdPort.h"
 #include "QtConcurrentWorkRunner.h"
 #include "holonight_packages_advisor/advisor.h"
+#include "holonight_packages_advisor/arch_news.h"
 #include "holonight_packages_application/advisor_service.h"
+#include "holonight_packages_application/arch_news_input.h"
 #include "holonight_packages_backends/alpm_local_package_facts_source.h"
 #include "holonight_packages_backends/alpm_package_source.h"
 #include "holonight_packages_backends/pacman_defaults.h"
+#include "holonight_packages_persistence/json_news_cache_store.h"
 #include "holonight_packages_platform/host_facts_collector.h"
 
 #include <QCoreApplication>
 #include <QElapsedTimer>
+#include <QTemporaryDir>
 #include <QTest>
 #include <QTimer>
 
 #include <algorithm>
+#include <array>
 #include <chrono>
+#include <filesystem>
 #include <fstream>
 #include <gtest/gtest.h>
 #include <iostream>
@@ -159,6 +165,110 @@ TEST(AdvisorLiveCheck, ASyntheticNvidiaOpenUpgradeIsRebootStronglyRecommendedWit
     std::cout << "  " << evidence.label << ": " << evidence.value << "\n";
   }
 }
+
+// ---- arch-news-matching REQ-NF-001, REQ-NF-002: synthetic data only, so these two read nothing from the host. ----
+
+namespace news_bench {
+
+namespace domain = holonight_packages_domain;
+using std::chrono::days;
+using std::chrono::sys_seconds;
+
+constexpr sys_seconds kNow{std::chrono::sys_days{std::chrono::year{2026} / 12 / 3}};
+constexpr int kItems = 100;
+constexpr int kPackages = 300;
+
+std::string packageName(int index) { return "pkg-" + std::to_string(index); }
+
+// 100 items of about 300 bytes, a third of them naming one of the changed packages, one in three of those manual.
+domain::NewsCache cacheOf100() {
+  domain::NewsCache cache;
+  cache.checked_at = kNow - std::chrono::hours{1};
+  cache.fetched_at = cache.checked_at;
+  cache.etag = "\"bench\"";
+  for (int i = 0; i < kItems; ++i) {
+    std::string title = i % 3 == 0 ? packageName(i) + " update requires manual intervention" : "Unrelated news item";
+    title += " " + std::string(static_cast<std::size_t>(120 - std::min<std::size_t>(120, title.size())), 'x');
+    cache.items.push_back({.guid = "tag:archlinux.org,2026:/news/bench-" + std::to_string(i) + "/",
+                           .title = std::move(title),
+                           .link = "https://archlinux.org/news/bench-" + std::to_string(i) + "/",
+                           .published = kNow - days{i * 3}});
+  }
+  return cache;
+}
+
+std::vector<advisor::Change> upgradeOf300() {
+  std::vector<advisor::Change> changes;
+  changes.reserve(kPackages);
+  for (int i = 0; i < kPackages; ++i) {
+    changes.push_back({.name = packageName(i),
+                       .old_version = "1-1",
+                       .new_version = "2-1",
+                       .kind = advisor::ChangeKind::Upgrade,
+                       .replaced_by = {}});
+  }
+  return changes;
+}
+
+advisor::HostFacts hostOf300() {
+  advisor::HostFacts host;
+  host.packages.reserve(kPackages);
+  for (int i = 0; i < kPackages; ++i) {
+    advisor::PackageFacts facts;
+    facts.name = packageName(i);
+    facts.version = "1-1";
+    facts.install_date = (kNow - days{200}).time_since_epoch().count();
+    host.packages.push_back(std::move(facts));
+  }
+  return host;
+}
+
+class NewsBench : public ::testing::Test {
+ protected:
+  void SetUp() override { ASSERT_TRUE(directory_.isValid()); }
+  [[nodiscard]] std::filesystem::path file() const {
+    return std::filesystem::path(directory_.path().toStdString()) / "arch-news.json";
+  }
+
+ private:
+  QTemporaryDir directory_;
+};
+
+TEST_F(NewsBench, ReadAndMatch100Items) {
+  holonight_packages_persistence::JsonNewsCacheStore store(file());
+  ASSERT_TRUE(store.save(cacheOf100()).has_value());
+  const auto changes = upgradeOf300();
+  const auto host = hostOf300();
+
+  advisor::NewsRuleInput input;
+  const double read_ms = medianMs([&] { input = holonight_packages_application::buildNewsInput(store, kNow); });
+  ASSERT_EQ(input.items.size(), static_cast<std::size_t>(kItems));
+  advisor::AdvisorReport with_news;
+  const double with_ms = medianMs([&] {
+    const std::array<advisor::ExtraRule, 1> rules{advisor::makeArchNewsRule(input)};
+    with_news = advisor::advise(advisor::Phase::Pre, changes, host, nullptr, nullptr, rules);
+  });
+  const double without_ms = medianMs([&] { (void)advisor::advise(advisor::Phase::Pre, changes, host); });
+  const auto news_findings =
+      std::ranges::count_if(with_news.findings, [](const auto& finding) { return finding.news.has_value(); });
+  EXPECT_EQ(news_findings, 23);  // i % 3 == 0 and published after the install date 200 days ago
+  const double rule_ms = std::max(0.0, with_ms - without_ms);
+  std::cout << "NewsBench.ReadAndMatch100Items: read " << read_ms << " ms, rule " << rule_ms << " ms (advise with "
+            << with_ms << " ms, without " << without_ms << " ms), read+rule " << read_ms + rule_ms
+            << " ms, budget 1 ms (REQ-NF-001, median of " << kRuns << ")\n";
+}
+
+TEST_F(NewsBench, Write100Items) {
+  holonight_packages_persistence::JsonNewsCacheStore store(file());
+  const auto cache = cacheOf100();
+  bool saved = true;
+  const double write_ms = medianMs([&] { saved = saved && store.save(cache).has_value(); });
+  EXPECT_TRUE(saved);
+  std::cout << "NewsBench.Write100Items: " << write_ms << " ms for " << std::filesystem::file_size(file())
+            << " bytes, budget 5 ms (REQ-NF-002, median of " << kRuns << ", includes fsync)\n";
+}
+
+}  // namespace news_bench
 
 }  // namespace
 

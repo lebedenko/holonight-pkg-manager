@@ -3,6 +3,7 @@
 
 #include <QTemporaryDir>
 
+#include <cstdint>
 #include <filesystem>
 #include <fstream>
 #include <gmock/gmock.h>
@@ -31,11 +32,15 @@ class LocalFactsDatabase {
   }
 
   void install(const std::string& name, const std::string& version, const std::vector<std::string>& files,
-               const std::vector<std::string>& depends = {}, const std::vector<std::string>& provides = {}) const {
+               const std::vector<std::string>& depends = {}, const std::vector<std::string>& provides = {},
+               std::int64_t install_date = 0) const {
     const fs::path entry = base_ / "db/local" / (name + "-" + version);
     fs::create_directories(entry);
     std::ofstream desc(entry / "desc");
     desc << "%NAME%\n" << name << "\n\n%VERSION%\n" << version << "\n\n%DESC%\nfixture\n\n%REASON%\n0\n\n";
+    if (install_date != 0) {
+      desc << "%INSTALLDATE%\n" << install_date << "\n\n";
+    }
     if (!depends.empty()) {
       desc << "%DEPENDS%\n";
       for (const auto& depend : depends) {
@@ -81,6 +86,18 @@ TEST(AlpmLocalPackageFactsSource, ReadsFilesDependsAndProvidesOfTheRequestedInst
                           LocalDependency{.name = "libfoo", .op = DependencyOp::GreaterEqual, .version = "2"},
                           LocalDependency{.name = "nvidia-utils", .op = DependencyOp::Equal, .version = "620.73.04"}));
   EXPECT_THAT(app.provides, ElementsAre("app-virtual"));
+}
+
+// arch-news-matching REQ-F-024, D-8: the install date of the local entry; 0 when the entry has none.
+TEST(AlpmLocalPackageFactsSource, ReadsTheInstallDateAndZeroWhenAbsent) {
+  LocalFactsDatabase database;
+  database.install("dated", "1.0-1", {"usr/bin/dated"}, {}, {}, 1764720000);
+  database.install("undated", "1.0-1", {"usr/bin/undated"});
+  const auto result = database.source().read(std::vector<std::string>{"dated", "undated"});
+  ASSERT_TRUE(result.has_value()) << result.error().message;
+  ASSERT_EQ(result->packages.size(), 2U);
+  EXPECT_EQ(result->packages[0].install_date, 1764720000);
+  EXPECT_EQ(result->packages[1].install_date, 0);
 }
 
 // REQ-F-020: the local database's list, never a sync `.files` list.

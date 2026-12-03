@@ -1,5 +1,8 @@
 #include "AdvisorReportView.h"
 
+#include <QDateTime>
+#include <QLocale>
+#include <QUrl>
 #include <QVariantMap>
 
 namespace advisor = holonight_packages_advisor;
@@ -82,6 +85,11 @@ int AdvisorReportView::moreCount() const {
   return report_.findings.size() > 1 ? static_cast<int>(report_.findings.size() - 1) : 0;
 }
 
+bool AdvisorReportView::isOfferableLink(const QString& link) {
+  const QUrl url(link, QUrl::StrictMode);
+  return url.isValid() && url.scheme() == QStringLiteral("https") && !url.host().isEmpty();
+}
+
 QVariantList AdvisorReportView::detailRows() const {
   QVariantList rows;
   QString group;
@@ -93,11 +101,19 @@ QVariantList AdvisorReportView::detailRows() const {
       rows.push_back(QVariantMap{{QStringLiteral("kind"), QStringLiteral("group")}, {QStringLiteral("text"), level}});
       group = level;
     }
-    rows.push_back(QVariantMap{
+    QVariantMap row{
         {QStringLiteral("kind"), QStringLiteral("finding")},
         {QStringLiteral("text"), QString::fromStdString(finding.title)},
         {QStringLiteral("explanation"), QString::fromStdString(finding.explanation)},
-    });
+    };
+    if (finding.news.has_value()) {  // arch-news-matching REQ-F-035..037: the local date and an https link only
+      const QDateTime published =
+          QDateTime::fromSecsSinceEpoch(finding.news->published.time_since_epoch().count()).toLocalTime();
+      row.insert(QStringLiteral("published"), QLocale().toString(published.date(), QLocale::ShortFormat));
+      const QString link = QString::fromStdString(finding.news->link);
+      row.insert(QStringLiteral("link"), isOfferableLink(link) ? link : QString());
+    }
+    rows.push_back(row);
     for (const auto& evidence : finding.evidence) {
       rows.push_back(QVariantMap{
           {QStringLiteral("kind"), QStringLiteral("evidence")},

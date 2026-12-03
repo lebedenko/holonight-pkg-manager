@@ -239,6 +239,23 @@ CASES = {
     "a109-host-root-in-collector-test": ("A-109", {"tests/platform/leak_test.cpp": 'roots.proc = "/proc";\n'}),
     "a109-fact-roots-default": ("A-109", {
         "src/platform/include/holonight_packages_platform/fact_roots.h": 'struct FactRoots {\n  std::filesystem::path proc = "/proc";\n};\n'}),
+    # arch-news-matching (DESIGN section 11.3).
+    "legit-gui-reads-the-news-cache": (None, {
+        "apps/packages/app/PackagesApplication.cpp": '#include "holonight_packages_persistence/json_news_cache_store.h"\n',
+        "src/application/src/arch_news_input.cpp": "auto input = buildNewsInput(store, now);\n",
+        "tests/news/arch_news_fetcher_test.cpp":
+            'EXPECT_EQ(resolveFeedUrl(env).url, QUrl(QStringLiteral("https://archlinux.org/feeds/news/")));\n'
+            'const auto item = rssItem("a", "https://archlinux.org/news/a/");\n'}),
+    "n001-network-in-gui": ("N-001", {"apps/packages/app/Leak.cpp": "#include <QNetworkAccessManager>\n"}),
+    "n001-fetcher-linked-by-gui": ("N-001", {
+        "apps/packages/CMakeLists.txt": "target_link_libraries(holonight-packages PRIVATE holonight_packages_news_fetcher)\n"}),
+    "n001-feed-url-in-qml": ("N-001", {"qml/advisor/AdvisorCard.qml": 'readonly property string u: "https://archlinux.org/feeds/news/"\n'}),
+    "n002-file-in-news-rule": ("N-002", {"src/advisor/src/arch_news_rule.cpp": "QFile cache(path);\n"}),
+    "n003-news-in-helper": ("N-003", {"apps/helper/HelperService.cpp": '#include "holonight_packages_backends/arch_news_fetcher.h"\n'}),
+    "n003-network-in-transaction": ("N-003", {"src/transaction/CMakeLists.txt": "target_link_libraries(t Qt6::Network)\nQNetworkReply\n"}),
+    "n004-test-fetches-live-feed": ("N-004", {
+        "tests/news/leak_test.cpp": 'ArchNewsOptions options{.url = QUrl(QStringLiteral("https://archlinux.org/feeds/news/"))};\n'}),
+    "n004-test-uses-the-default-url": ("N-004", {"tests/packaged/packaged_news_test.cpp": "options.url = QUrl(QString::fromLatin1(kArchNewsUrl));\n"}),
     # One comparison loop.
     "f007-second-vercmp": ("F-007", {"src/backends/src/other.cpp": "if (alpm_pkg_vercmp(a, b) > 0) {}\n"}),
 }

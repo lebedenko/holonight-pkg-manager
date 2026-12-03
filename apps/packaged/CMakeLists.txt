@@ -1,6 +1,8 @@
 find_package(Qt6 REQUIRED COMPONENTS DBus)
 
 add_library(holonight_packaged_service STATIC
+  ArchNewsService.h
+  ArchNewsService.cpp
   PackagedConfig.h
   PackagedConfig.cpp
   UpdateCheckAdaptor.h
@@ -12,7 +14,8 @@ add_library(holonight_packaged_service STATIC
 )
 target_include_directories(holonight_packaged_service PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(holonight_packaged_service PUBLIC
-  holonight_packages_application HoloNight::Config Qt6::Core Qt6::DBus)
+  holonight_packages_application HoloNight::Config Qt6::Core Qt6::DBus
+  holonight_packages_news_fetcher holonight_packages_news_cache)
 target_compile_features(holonight_packaged_service PUBLIC cxx_std_23)
 target_compile_definitions(holonight_packaged_service PUBLIC
   HOLONIGHT_PACKAGED_DBUS_XML="${CMAKE_CURRENT_SOURCE_DIR}/dbus/org.holonight.Packages1.Updates.xml")

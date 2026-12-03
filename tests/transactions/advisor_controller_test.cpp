@@ -6,17 +6,23 @@
 #include "fake_transaction_service.h"
 
 #include <QClipboard>
+#include <QDateTime>
 #include <QGuiApplication>
+#include <QLocale>
 #include <QTest>
+#include <QUrl>
 
+#include <chrono>
 #include <gmock/gmock.h>
 #include <gtest/gtest.h>
+#include <vector>
 
 namespace {
 
 using namespace holonight_packages_domain;  // NOLINT(google-build-using-namespace)
 using holonight_advisor_testing::FakeAdvisorPort;
 using holonight_advisor_testing::reportWith;
+using holonight_advisor_testing::withNews;
 using holonight_packages_advisor::Level;
 using holonight_packages_testing::FakePackageListRefresh;
 using holonight_packages_testing::FakeTransactionService;
@@ -87,6 +93,40 @@ TEST(AdvisorReportView, AnalysingShowsTheAnalysingHeadline) {
   EXPECT_TRUE(view.cardVisible());
   EXPECT_EQ(view.headline(), QStringLiteral("Analysing…"));
   EXPECT_EQ(view.detailRows().size(), 0);
+}
+
+// arch-news-matching REQ-F-035..037: a news finding carries its local date and an https link only.
+TEST(AdvisorReportView, ANewsFindingCarriesItsDateAndItsHttpsLink) {
+  using namespace std::chrono;  // NOLINT(google-build-using-namespace)
+  const sys_seconds published{sys_days{year{2026} / 11 / 20} + hours{12}};
+  AdvisorReportView view(true);
+  view.setReport(withNews(reportWith({{"N1", Level::ManualIntervention}}), "https://archlinux.org/news/x/", published));
+  const auto finding = view.detailRows().at(1).toMap();
+  ASSERT_EQ(finding.value(QStringLiteral("kind")).toString(), QStringLiteral("finding"));
+  EXPECT_EQ(finding.value(QStringLiteral("link")).toString(), QStringLiteral("https://archlinux.org/news/x/"));
+  const QDateTime local = QDateTime::fromSecsSinceEpoch(published.time_since_epoch().count()).toLocalTime();
+  EXPECT_EQ(finding.value(QStringLiteral("published")).toString(),
+            QLocale().toString(local.date(), QLocale::ShortFormat));
+}
+
+TEST(AdvisorReportView, ANonHttpsNewsLinkIsNotOffered) {
+  for (const char* link :
+       {"http://archlinux.org/news/x/", "javascript:alert(1)", "file:///etc/passwd", "https://", "not a url", ""}) {
+    AdvisorReportView view(true);
+    view.setReport(withNews(reportWith({{"N1", Level::ManualIntervention}}), link, std::chrono::sys_seconds{}));
+    const auto finding = view.detailRows().at(1).toMap();
+    EXPECT_TRUE(finding.value(QStringLiteral("link")).toString().isEmpty()) << link;
+    EXPECT_FALSE(finding.value(QStringLiteral("published")).toString().isEmpty()) << link;
+  }
+  EXPECT_TRUE(AdvisorReportView::isOfferableLink(QStringLiteral("https://archlinux.org/news/x/")));
+}
+
+TEST(AdvisorReportView, AFindingWithoutNewsHasNoNewsKeys) {
+  AdvisorReportView view(true);
+  view.setReport(reportWith({{"K1", Level::RebootRecommended}}));
+  const auto finding = view.detailRows().at(1).toMap();
+  EXPECT_FALSE(finding.contains(QStringLiteral("published")));
+  EXPECT_FALSE(finding.contains(QStringLiteral("link")));
 }
 
 // ---- AdvisorController with the dialog ----
@@ -216,6 +256,18 @@ TEST_F(AdvisorHookup, AManualInterventionPreReportLeavesApplyEnabled) {
   toPreviewed();
   ASSERT_TRUE(port.releasePre(reportWith({{"News", Level::ManualIntervention}})));
   EXPECT_TRUE(controller.confirmEnabled());
+}
+
+// arch-news-matching REQ-F-036: the link goes to the desktop opener, never anywhere else; a bad link is dropped.
+TEST_F(AdvisorHookup, OpenNewsLinkHandsOnlyAnHttpsLinkToTheOpener) {
+  std::vector<QUrl> opened;
+  advisor.setUrlOpener([&opened](const QUrl& url) { opened.push_back(url); });
+  advisor.openNewsLink(QStringLiteral("https://archlinux.org/news/x/"));
+  advisor.openNewsLink(QStringLiteral("http://archlinux.org/news/x/"));
+  advisor.openNewsLink(QStringLiteral("file:///etc/passwd"));
+  ASSERT_EQ(opened.size(), 1U);
+  EXPECT_EQ(opened.front(), QUrl(QStringLiteral("https://archlinux.org/news/x/")));
+  EXPECT_TRUE(port.baseline_requests.empty());  // opening an article touches no transaction
 }
 
 TEST_F(AdvisorHookup, CopyTextPutsTheTextOnTheClipboard) {

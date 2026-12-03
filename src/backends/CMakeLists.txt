@@ -43,3 +43,15 @@ target_link_libraries(holonight_packages_backends
   PRIVATE PkgConfig::Alpm holonight_packages_persistence holonight_packages_snapshot_store
 )
 target_compile_features(holonight_packages_backends PUBLIC cxx_std_23)
+
+# arch-news-matching (DESIGN D-2): the libalpm-free Arch News parser and fetcher. Only holonight-packaged and tests
+# link it, so the GUI binary carries no news network code (policy N-001, CTest news_fetcher_not_in_gui).
+add_library(holonight_packages_news_fetcher STATIC
+  include/holonight_packages_backends/arch_news_fetcher.h
+  src/arch_news_fetcher.cpp
+  src/arch_news_parser.cpp
+)
+set_target_properties(holonight_packages_news_fetcher PROPERTIES AUTOMOC ON)
+target_include_directories(holonight_packages_news_fetcher PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
+target_link_libraries(holonight_packages_news_fetcher PUBLIC holonight_packages_domain Qt6::Core Qt6::Network)
+target_compile_features(holonight_packages_news_fetcher PUBLIC cxx_std_23)

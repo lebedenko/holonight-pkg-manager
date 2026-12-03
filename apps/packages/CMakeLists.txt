@@ -99,6 +99,7 @@ target_link_libraries(holonight-packages PRIVATE
   holonight_packages_advisor
   holonight_packages_persistence
   holonight_packages_snapshot_store
+  holonight_packages_news_cache
   holonight_packages_platform
   Qt6::Core Qt6::Gui Qt6::Quick Qt6::Qml Qt6::Concurrent Qt6::DBus
 )

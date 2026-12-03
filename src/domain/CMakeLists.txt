@@ -1,7 +1,9 @@
 add_library(holonight_packages_domain STATIC
+  src/arch_news.cpp
   src/explore_source.cpp
   src/history_source.cpp
   src/local_package_facts.cpp
+  src/news_cache_store.cpp
   src/package_source.cpp
   src/update_checker.cpp
   src/update_snapshot_store.cpp

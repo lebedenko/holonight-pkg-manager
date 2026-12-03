@@ -1,8 +1,11 @@
 #include "holonight_packages_application/advisor_service.h"
 
 #include "holonight_packages_advisor/advisor.h"
+#include "holonight_packages_application/arch_news_input.h"
 
+#include <chrono>
 #include <utility>
+#include <vector>
 
 namespace holonight_packages_application {
 
@@ -11,10 +14,27 @@ using holonight_packages_platform::CollectPurpose;
 
 AdvisorPort::~AdvisorPort() = default;
 
+namespace {
+
+// arch-news-matching (DESIGN 5.5): the Arch News rule for one report, read from the cache inside the worker job,
+// once per report (D-9). No store: no rule, so the 5a behaviour is unchanged.
+std::vector<advisor::ExtraRule> newsRules(const AdvisorNewsSource& news) {
+  if (news.store == nullptr || news.clock == nullptr) {
+    return {};
+  }
+  const auto now = std::chrono::floor<std::chrono::seconds>(news.clock->now());
+  return {advisor::makeArchNewsRule(buildNewsInput(*news.store, now))};
+}
+
+}  // namespace
+
 AdvisorService::AdvisorService(WorkRunner& runner,
                                std::shared_ptr<const holonight_packages_platform::HostFactsCollector> collector,
-                               holonight_packages_platform::HookFileReader hook_reader)
-    : runner_(&runner), collector_(std::move(collector)), hook_reader_(std::move(hook_reader)) {}
+                               holonight_packages_platform::HookFileReader hook_reader, AdvisorNewsSource news)
+    : runner_(&runner),
+      collector_(std::move(collector)),
+      hook_reader_(std::move(hook_reader)),
+      news_(std::move(news)) {}
 
 AdvisorService::~AdvisorService() {
   *alive_ = false;
@@ -37,9 +57,10 @@ void AdvisorService::startPreReport(ChangeSet changes, ReportDone done) {
   };
   auto job = std::make_shared<Job>(Job{.changes = std::move(changes), .report = {}});
   runner_->run(
-      [job, collector = collector_, stop = pre_.stop.get_token()] {
+      [job, collector = collector_, news = news_, stop = pre_.stop.get_token()] {
         const auto host = collector->collect(CollectPurpose::PreReport, job->changes, stop);
-        job->report = advisor::advise(advisor::Phase::Pre, job->changes, host);
+        const auto extra = newsRules(news);
+        job->report = advisor::advise(advisor::Phase::Pre, job->changes, host, nullptr, nullptr, extra);
       },
       [this, alive = std::weak_ptr<bool>(alive_), generation = pre_.generation, job, done = std::move(done)] {
         if (alive.expired() || generation != pre_.generation) {
@@ -98,11 +119,12 @@ void AdvisorService::startPostReport(ChangeSet changes, holonight_packages_domai
       .report = {},
   });
   runner_->run(
-      [job, collector = collector_, reader = hook_reader_, stop = post_.stop.get_token()] {
+      [job, collector = collector_, reader = hook_reader_, news = news_, stop = post_.stop.get_token()] {
         const auto host = collector->collect(CollectPurpose::PostReport, job->changes, stop);
         holonight_packages_platform::classifyFailedHooks(job->facts, reader);
+        const auto extra = newsRules(news);
         job->report = advisor::advise(advisor::Phase::Post, job->changes, host,
-                                      job->baseline ? &*job->baseline : nullptr, &job->facts);
+                                      job->baseline ? &*job->baseline : nullptr, &job->facts, extra);
       },
       [this, alive = std::weak_ptr<bool>(alive_), generation = post_.generation, job, done = std::move(done)] {
         if (alive.expired() || generation != post_.generation) {

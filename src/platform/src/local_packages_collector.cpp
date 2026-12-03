@@ -35,6 +35,7 @@ advisor::PackageFacts toAdvisor(domain::LocalPackageFacts facts) {
       .depends = {},
       .provides = std::move(facts.provides),
       .dkms_trees = {},
+      .install_date = facts.install_date,
   };
   for (auto& dependency : facts.depends) {
     package.depends.push_back({

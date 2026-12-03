@@ -129,6 +129,7 @@ void UpdateCheckService::beginCheck(CheckOrigin origin) {
     }
     return worker;
   }));
+  emit checkStarted(origin);
 }
 
 void UpdateCheckService::onWorkerFinished() {

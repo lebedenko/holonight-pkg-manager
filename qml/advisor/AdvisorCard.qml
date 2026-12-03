@@ -9,7 +9,8 @@ import HolonightPackages
 
 // The advisor's report (deterministic-advisor REQ-F-049..054). Collapsed: the level, the headline, one reason and
 // "+N more". Expanded: the findings grouped by level, then the tasks with a copy action, then the coverage notes in
-// muted text. It offers no other action: the advisor only reports, and Apply never reads it.
+// muted text. Besides copying, it offers only "Open article" on an Arch News finding (arch-news-matching G-2): the
+// advisor only reports, and Apply never reads it.
 Rectangle {
     id: root
 
@@ -189,6 +190,34 @@ Rectangle {
                             wrapMode: Text.Wrap
                             color: HoloniightPalette.textSecondary
                             Layout.fillWidth: true
+                        }
+
+                        // arch-news-matching REQ-F-035..037: an Arch News finding's date and article link. The
+                        // link only opens the article in the browser; it never touches the transaction.
+                        RowLayout {
+                            id: newsRow
+
+                            readonly property string published: row.modelData.published ?? ""
+                            readonly property string link: row.modelData.link ?? ""
+
+                            visible: newsRow.published.length > 0
+                            spacing: 8
+                            Layout.fillWidth: true
+
+                            HnLabel {
+                                objectName: "advisorNewsDate"
+                                role: HnTypographyRole.Caption
+                                rawText: qsTr("Published %1").arg(newsRow.published)
+                                color: HoloniightPalette.textMuted
+                                Layout.fillWidth: true
+                            }
+
+                            Controls.Button {
+                                objectName: "advisorNewsLink"
+                                visible: newsRow.link.length > 0 && root.advisor !== null
+                                text: qsTr("Open article")
+                                onClicked: root.advisor.openNewsLink(newsRow.link)
+                            }
                         }
                     }
                 }

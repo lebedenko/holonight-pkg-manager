@@ -225,3 +225,32 @@ The release gate of `docs/sdd/deterministic-advisor/` (REQ-C-011), recorded here
   - Found on the way, not part of the advisor: the first attempt ended in `UpgradePartiallyApplied` (`keyring`, nothing
     installed) because `[hn-gate]` had no live database before the run (fixed 2026-12-03, see `docs/tech-debt.md`). Hook failures are
     covered by the user-namespace fixture tests only (REQ-F-030).
+
+## Manual verification of Arch News matching (disposable Arch VM)
+
+The release gate of `docs/sdd/arch-news-matching/` (REQ-C-011, OQ-N12), recorded here with its date and result.
+
+- [x] (passed 2026-12-03) A real system upgrade shows a fixture Arch News item that names a package of the plan at
+  Manual intervention required before the upgrade and at Info after it. VM `hn-transactions-sdd` reverted to
+  `upgrade-gates-ready-2026-11-27` (the previous state saved as `post-advisor-gate-2026-12-03`), providers and
+  helper, `holonight-packaged` and GUI `0.1.0 (38264240dd1c+dirty.24d58b1c4a450ddd)` built in the VM with the release
+  configuration and installed, Plasma session. A user drop-in for `holonight-packaged.service` set
+  `HOLONIGHT_PACKAGED_NEWS_URL=file:///home/andrii/upgrade-gates/feed.xml`, a feed with the item "openssh update
+  requires manual intervention (gate fixture)" (published 2026-12-02 10:00 UTC, after the `openssh` install date
+  2026-11-27) and one unrelated item; fetching stayed enabled, and `arch-news.json` was pre-seeded with the openssh
+  item. No request went to `archlinux.org`.
+  - Fetch: `CheckNow` on `org.holonight.Packages1.UpdateCheck` logged "Arch News feed overridden for testing" and
+    "Arch News fetch: updated"; the cache then held both items once each (merged by guid with the seeded one), new
+    `checkedAt`/`fetchedAt` and no `lastError`.
+  - Before: the upgrade held 396 packages, `openssh` 10.6p1-2 → 10.6p2-1 among them. The card read "Manual
+    intervention required" with "Expected: openssh update requires manual intervention (gate fixture)", the
+    manual-intervention explanation, "Published 12/2/26", an "Open article" button and "Packages: openssh", followed
+    by "Reboot recommended" (K1). The unrelated item was not shown. Update stayed enabled.
+  - After: the upgrade succeeded (keyring step first). The card read "Reboot recommended" (P5: the modules of
+    `7.2.11-arch1-1` are gone; U1 `pipewire.service`; replaced files of running processes), and under "Information"
+    "Detected: openssh update requires manual intervention (gate fixture)" with the reminder explanation, "Published
+    12/2/26", "Open article" and "Packages: openssh": matched against the baseline install date although `openssh`
+    was reinstalled at 23:15. `holonight-packaged` restarted after the upgrade and fetched again with the override.
+  - Found on the way: the fetch outcome log line ended in a space when there was no failure text (fixed after the
+    run in `apps/packaged/ArchNewsService.cpp`). The findings area stays cramped (the 5a follow-up): the Information
+    group is reached only by scrolling.

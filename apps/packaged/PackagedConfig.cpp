@@ -80,4 +80,28 @@ Settings load(const std::optional<std::filesystem::path>& path,
   return settings;
 }
 
+bool archNewsEnabled(const std::optional<std::filesystem::path>& path, std::string* warning) {
+  if (!path.has_value()) {
+    return true;
+  }
+  const auto document = HoloNight::Config::readDocument(*path);
+  if (!document) {
+    if (warning != nullptr) {
+      *warning = "Cannot read " + path->string() + "; Arch News stays enabled.";
+    }
+    return true;
+  }
+  const auto value = document.value->value({"updates", "arch_news"});
+  if (!value.has_value()) {
+    return true;
+  }
+  if (const auto* enabled = std::get_if<bool>(&*value)) {
+    return *enabled;
+  }
+  if (warning != nullptr) {
+    *warning = "[updates] arch_news in " + path->string() + " must be true or false; Arch News stays enabled.";
+  }
+  return true;
+}
+
 }  // namespace packaged_config

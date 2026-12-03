@@ -15,6 +15,7 @@
 //
 //   [updates]
 //   check_interval_minutes = 360
+//   arch_news = true            # fetch Arch News with each update check (arch-news-matching)
 namespace packaged_config {
 
 using EnvLookup = std::function<std::optional<std::string>(std::string_view name)>;
@@ -37,5 +38,10 @@ struct Settings {
 [[nodiscard]] Settings load(const std::optional<std::filesystem::path>& path,
                             const std::optional<std::string>& cliCheckIntervalMinutes,
                             const holonight_packages_application::UpdateCheckPolicy& policy);
+
+// arch-news-matching (DESIGN 5.6, D-4): `[updates] arch_news`. A missing file or key is true; a present non-bool value,
+// or a file that cannot be read, is true with a warning in `warning`. Read from the file on every call, so an edit
+// applies at the next update check without a restart.
+[[nodiscard]] bool archNewsEnabled(const std::optional<std::filesystem::path>& path, std::string* warning = nullptr);
 
 }  // namespace packaged_config

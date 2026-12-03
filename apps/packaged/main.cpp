@@ -1,3 +1,4 @@
+#include "ArchNewsService.h"
 #include "BuildIdentity.h"
 #include "PackagedConfig.h"
 #include "SignalHandler.h"
@@ -11,6 +12,7 @@
 #include "holonight_packages_backends/backend_capabilities_alpm.h"
 #include "holonight_packages_backends/pacman_defaults.h"
 #include "holonight_packages_persistence/cache_locations.h"
+#include "holonight_packages_persistence/json_news_cache_store.h"
 #include "holonight_packages_persistence/json_update_snapshot_store.h"
 
 #include <QCommandLineParser>
@@ -142,6 +144,41 @@ int main(int argc, char* argv[]) {
   QObject::connect(&check_service, &holonight_packages_application::UpdateCheckService::snapshotAdopted, &monitor,
                    &holonight_packages_application::UpdateMonitor::adoptOnline);
   UpdateStatusService service(&monitor, &check_service);
+
+  // Arch News (arch-news-matching DESIGN 5.6): one fetch per started check, on its own thread, into arch-news.json
+  // next to the snapshot. Without a cache directory there are no checks, so there is no news service either.
+  std::unique_ptr<ArchNewsService> news;
+  if (cache_dir.has_value()) {
+    const auto config_path = packaged_config::configPath(packaged_config::processEnvironment());
+    const auto feed = holonight_packages_backends::resolveFeedUrl(packaged_config::processEnvironment());
+    if (!feed.url.isEmpty() && feed.url.scheme() != QStringLiteral("https")) {
+      qWarning().noquote() << "holonight-packaged: Arch News feed overridden for testing:" << feed.url.toString();
+    }
+    auto last_warning = std::make_shared<std::string>();
+    news = std::make_unique<ArchNewsService>(holonight_packages_backends::ArchNewsOptions{
+        .url = feed.url,
+        .url_rejection = feed.rejection,
+        .timeout = holonight_packages_backends::kArchNewsTimeout,
+        .now =
+            [clock = std::make_shared<holonight_packages_application::SystemClock>()] {
+              return std::chrono::floor<std::chrono::seconds>(clock->now());
+            },
+        .enabled =
+            [config_path, last_warning] {
+              std::string warning;
+              const bool enabled = packaged_config::archNewsEnabled(config_path, &warning);
+              if (!warning.empty() && warning != *last_warning) {  // once per distinct text, not per check
+                qWarning().noquote() << "holonight-packaged:" << QString::fromStdString(warning);
+              }
+              *last_warning = warning;
+              return enabled;
+            },
+        .store = std::make_shared<holonight_packages_persistence::JsonNewsCacheStore>(
+            *cache_dir / std::string(holonight_packages_persistence::kNewsCacheFileName)),
+    });
+    QObject::connect(&check_service, &holonight_packages_application::UpdateCheckService::checkStarted, news.get(),
+                     &ArchNewsService::onCheckStarted);
+  }
 
   QDBusConnection bus = QDBusConnection::sessionBus();
   if (!bus.isConnected()) {

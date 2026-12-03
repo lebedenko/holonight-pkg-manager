@@ -75,6 +75,28 @@ TEST_F(PackagedConfigTest, InvalidTomlWarnsAndUsesTheDefault) {
   EXPECT_EQ(settings.warnings.size(), 1U);
 }
 
+// arch-news-matching REQ-F-017, REQ-F-018.
+TEST_F(PackagedConfigTest, ArchNewsDefaultsToTrue) {
+  std::string warning;
+  EXPECT_TRUE(packaged_config::archNewsEnabled(std::nullopt, &warning));
+  EXPECT_TRUE(packaged_config::archNewsEnabled(root_ / "absent.toml", &warning));
+  EXPECT_TRUE(packaged_config::archNewsEnabled(write("[updates]\ncheck_interval_minutes = 120\n"), &warning));
+  EXPECT_TRUE(warning.empty());
+}
+
+TEST_F(PackagedConfigTest, ArchNewsFalseDisablesAndTrueEnables) {
+  EXPECT_FALSE(packaged_config::archNewsEnabled(write("[updates]\narch_news = false\n")));
+  EXPECT_TRUE(packaged_config::archNewsEnabled(write("[updates]\narch_news = true\n")));
+}
+
+TEST_F(PackagedConfigTest, ArchNewsNonBoolOrBrokenFileStaysEnabledWithOneWarning) {
+  for (const char* contents : {"[updates]\narch_news = \"no\"\n", "[updates]\narch_news = 0\n", "[updates\nbroken"}) {
+    std::string warning;
+    EXPECT_TRUE(packaged_config::archNewsEnabled(write(contents), &warning)) << contents;
+    EXPECT_FALSE(warning.empty()) << contents;
+  }
+}
+
 TEST_F(PackagedConfigTest, DefaultPathFollowsXdgThenHomeAndTheOverride) {
   const auto env = [](std::map<std::string, std::string> values) {
     return [values = std::move(values)](std::string_view name) -> std::optional<std::string> {

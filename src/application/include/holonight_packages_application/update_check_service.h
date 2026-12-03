@@ -56,6 +56,9 @@ class UpdateCheckService : public QObject {
 
  signals:
   void statusChanged(const holonight_packages_application::UpdateCheckStatus& status);
+  // Exactly once per started check, after the status says checking; a joined or cooled-down request starts no check
+  // and emits nothing (arch-news-matching D-3: the Arch News fetch follows this signal).
+  void checkStarted(holonight_packages_application::CheckOrigin origin);
   // Exactly once per completed check, after the status has been updated.
   void checkCompleted(const holonight_packages_application::UpdateCheckOutcome& outcome);
   // A successful check, or the valid snapshot loaded at start.

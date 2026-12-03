@@ -1,6 +1,7 @@
 // deterministic-advisor REQ-F-002, 035, 042, 044, REQ-C-003: the advisor's inputs and use case.
 #include "holonight_packages_application/advisor_service.h"
 
+#include "fake_clock.h"
 #include "holonight_packages_application/advisor_inputs.h"
 #include "manual_work_runner.h"
 
@@ -270,6 +271,114 @@ TEST(AdvisorService, BuildingReportsWritesNoFile) {
   QDir::setCurrent(directory.path());
   ManualWorkRunner runner;
   AdvisorService service(runner, collectorWith(nullptr, nullptr), {});
+  service.startPreReport(kChanges, [](const advisor::AdvisorReport&) {});
+  service.captureBaseline(kChanges, [] {});
+  service.startPostReport(kChanges, {}, [](const advisor::AdvisorReport&) {});
+  QDir::setCurrent(previous);
+  QDirIterator entries(directory.path(), QDir::AllEntries | QDir::NoDotAndDotDot | QDir::Hidden,
+                       QDirIterator::Subdirectories);
+  EXPECT_FALSE(entries.hasNext());
+}
+
+// ---- arch-news-matching (DESIGN 5.5) ----
+
+class FakeNewsStore final : public domain::NewsCacheStore {
+ public:
+  std::expected<domain::NewsCacheLoad, domain::NewsStoreError> loaded = domain::NewsCacheLoad{};
+  mutable int loads = 0;
+  [[nodiscard]] std::expected<domain::NewsCacheLoad, domain::NewsStoreError> load() const override {
+    ++loads;
+    return loaded;
+  }
+  [[nodiscard]] std::expected<void, domain::NewsStoreError> save(const domain::NewsCache& /*cache*/) override {
+    ADD_FAILURE() << "the GUI side never writes the news cache";
+    return {};
+  }
+};
+
+constexpr std::chrono::sys_seconds kNewsNow{std::chrono::sys_days{std::chrono::year{2026} / 12 / 3}};
+
+std::shared_ptr<FakeNewsStore> newsStoreWith(std::vector<domain::NewsItem> items) {
+  auto store = std::make_shared<FakeNewsStore>();
+  domain::NewsCache cache;
+  cache.checked_at = kNewsNow;
+  cache.items = std::move(items);
+  store->loaded = domain::NewsCacheLoad{.cache = cache, .state = domain::NewsFileState::Valid};
+  return store;
+}
+
+AdvisorNewsSource newsSource(std::shared_ptr<FakeNewsStore> store) {
+  return {.store = std::move(store),
+          .clock = std::make_shared<holonight_packages_testing::FakeClock>(
+              std::chrono::system_clock::time_point{kNewsNow.time_since_epoch()})};
+}
+
+std::size_t newsFindingCount(const advisor::AdvisorReport& report) {
+  return static_cast<std::size_t>(std::ranges::count(report.findings, std::string("N1"), &advisor::Finding::rule_id));
+}
+
+TEST(AdvisorService, TheNewsRuleRunsInThePreAndThePostReport) {
+  ManualWorkRunner runner;
+  advisor::HostFacts script;
+  advisor::PackageFacts linux_package = {
+      .name = "linux", .version = "1", .files = {}, .depends = {}, .provides = {}, .dkms_trees = {}, .install_date = 0};
+  linux_package.install_date = (kNewsNow - std::chrono::days{10}).time_since_epoch().count();
+  script.packages = {linux_package};
+  auto store = newsStoreWith({{.guid = "g",
+                               .title = "linux requires manual intervention",
+                               .link = "https://archlinux.org/news/g/",
+                               .published = kNewsNow - std::chrono::days{1}}});
+  AdvisorService service(runner, collectorWith(nullptr, &script), {}, newsSource(store));
+
+  std::optional<advisor::AdvisorReport> pre;
+  service.startPreReport(kChanges, [&](advisor::AdvisorReport report) { pre = std::move(report); });
+  ASSERT_TRUE(pre.has_value());
+  EXPECT_EQ(newsFindingCount(*pre), 1U);
+  EXPECT_EQ(pre->overall, advisor::Level::ManualIntervention);
+
+  service.captureBaseline(kChanges, [] {});
+  std::optional<advisor::AdvisorReport> post;
+  service.startPostReport(kChanges, {}, [&](advisor::AdvisorReport report) { post = std::move(report); });
+  ASSERT_TRUE(post.has_value());
+  EXPECT_EQ(newsFindingCount(*post), 1U);
+  EXPECT_EQ(store->loads, 2);  // once per report (D-9)
+}
+
+TEST(AdvisorService, BaselineCarriesInstallDates) {
+  ManualWorkRunner runner;
+  advisor::HostFacts script;
+  script.packages = {{.name = "linux",
+                      .version = "1",
+                      .files = {},
+                      .depends = {},
+                      .provides = {},
+                      .dkms_trees = {},
+                      .install_date = 1764720000}};
+  AdvisorService service(runner, collectorWith(nullptr, &script), {});
+  service.captureBaseline(kChanges, [] {});
+  ASSERT_TRUE(service.baseline().has_value());
+  EXPECT_EQ(service.baseline()->old_packages->at(0).install_date, 1764720000);
+}
+
+TEST(AdvisorService, WithoutANewsStoreThereIsNoNewsRule) {
+  ManualWorkRunner runner;
+  AdvisorService service(runner, collectorWith(nullptr, nullptr), {});
+  std::optional<advisor::AdvisorReport> pre;
+  service.startPreReport(kChanges, [&](advisor::AdvisorReport report) { pre = std::move(report); });
+  ASSERT_TRUE(pre.has_value());
+  for (const auto& note : pre->coverage) {
+    EXPECT_NE(note.source, "news");
+  }
+}
+
+// REQ-C-005: reading the news cache for a report writes nothing.
+TEST(AdvisorService, NewsRuleWritesNothing) {
+  QTemporaryDir directory;
+  ASSERT_TRUE(directory.isValid());
+  const QString previous = QDir::currentPath();
+  QDir::setCurrent(directory.path());
+  ManualWorkRunner runner;
+  AdvisorService service(runner, collectorWith(nullptr, nullptr), {}, newsSource(newsStoreWith({})));
   service.startPreReport(kChanges, [](const advisor::AdvisorReport&) {});
   service.captureBaseline(kChanges, [] {});
   service.startPostReport(kChanges, {}, [](const advisor::AdvisorReport&) {});

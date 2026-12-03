@@ -26,6 +26,7 @@ struct LocalPackageFacts {
   std::vector<std::string> files;  // relative to the root, without a leading '/'; directories omitted
   std::vector<LocalDependency> depends;
   std::vector<std::string> provides;  // names only
+  std::int64_t install_date = 0;      // Unix seconds (%INSTALLDATE%); 0 = unknown (arch-news-matching D-8)
 
   bool operator==(const LocalPackageFacts&) const = default;
 };

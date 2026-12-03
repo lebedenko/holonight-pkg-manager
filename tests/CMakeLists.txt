@@ -3,6 +3,7 @@ include(GoogleTest)
 # Libalpm-free, Qt Quick-free checks executable (REQ-NF-007). Keep it fast: every test has a 10 s TIMEOUT.
 add_executable(test_holonight_packages_checks
   checks_main.cpp
+  domain/arch_news_test.cpp
   domain/history_source_test.cpp
   domain/update_checker_test.cpp
   domain/transaction_error_test.cpp
@@ -11,6 +12,7 @@ add_executable(test_holonight_packages_checks
   domain/transaction_service_test.cpp
   domain/execution_facts_test.cpp
   application/advisor_service_test.cpp
+  application/arch_news_input_test.cpp
   application/fake_clock_test.cpp
   application/history_presentation_test.cpp
   application/transaction_ports_test.cpp
@@ -25,6 +27,7 @@ add_executable(test_holonight_packages_checks
   application/update_age_format_test.cpp
   application/update_monitor_adopt_test.cpp
   persistence/json_update_snapshot_store_test.cpp
+  persistence/json_news_cache_store_test.cpp
   persistence/check_history_test.cpp
   application/update_check_policy_test.cpp
   application/update_check_scheduler_test.cpp
@@ -40,6 +43,7 @@ target_link_libraries(test_holonight_packages_checks PRIVATE
   GTest::gtest GTest::gmock Qt6::Core Qt6::Test Qt6::Concurrent
   holonight_packages_application
   holonight_packages_snapshot_store
+  holonight_packages_news_cache
   holonight_packages_domain
 )
 gtest_discover_tests(test_holonight_packages_checks
@@ -49,6 +53,7 @@ gtest_discover_tests(test_holonight_packages_checks
 # deterministic-advisor: the pure engine. It links nothing but the advisor and GTest (REQ-F-001, REQ-C-001).
 add_executable(test_holonight_packages_advisor
   advisor/advisor_engine_test.cpp
+  advisor/advisor_news_test.cpp
   advisor/advisor_pre_rules_test.cpp
   advisor/advisor_post_rules_test.cpp
 )
@@ -60,6 +65,24 @@ gtest_discover_tests(test_holonight_packages_advisor
   TEST_PREFIX "holonight_packages_advisor."
   DISCOVERY_MODE PRE_TEST
   PROPERTIES TIMEOUT 10)
+# arch-news-matching: the Arch News parser and fetcher (DESIGN 11.1). No live network: loopback and file:// only.
+add_executable(test_holonight_packages_news
+  checks_main.cpp
+  news/arch_news_fetcher_test.cpp
+  news/arch_news_parser_test.cpp
+)
+target_include_directories(test_holonight_packages_news PRIVATE
+  ${CMAKE_CURRENT_SOURCE_DIR}/support ${PROJECT_SOURCE_DIR}/src/backends/src)
+target_compile_definitions(test_holonight_packages_news PRIVATE
+  HOLONIGHT_TEST_FIXTURES_DIR="${CMAKE_CURRENT_SOURCE_DIR}/fixtures")
+set_target_properties(test_holonight_packages_news PROPERTIES AUTOMOC ON)
+target_compile_features(test_holonight_packages_news PRIVATE cxx_std_23)
+target_link_libraries(test_holonight_packages_news PRIVATE GTest::gtest GTest::gmock Qt6::Core Qt6::Network Qt6::Test
+  holonight_packages_news_fetcher holonight_packages_news_cache)
+gtest_discover_tests(test_holonight_packages_news
+  TEST_PREFIX "holonight_packages_news."
+  DISCOVERY_MODE PRE_TEST
+  PROPERTIES TIMEOUT 20)
 # deterministic-advisor: the collectors over fixture trees (REQ-C-004).
 add_executable(test_holonight_packages_platform platform/collectors_test.cpp)
 target_include_directories(test_holonight_packages_platform PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/support)
@@ -110,6 +133,7 @@ add_executable(test_holonight_packages
   application/update_status_test.cpp
   application/update_summary_test.cpp
   packaged/packaged_config_test.cpp
+  packaged/packaged_news_test.cpp
   packaged/packaged_dbus_test.cpp
   packaged/packaged_process_test.cpp
   packaged/packaged_update_check_dbus_test.cpp
@@ -232,6 +256,11 @@ add_test(NAME layering_policy
   COMMAND python3 "${PROJECT_SOURCE_DIR}/scripts/check-layering.py" --root "${PROJECT_SOURCE_DIR}")
 add_test(NAME layering_policy_fixtures
   COMMAND python3 "${CMAKE_CURRENT_SOURCE_DIR}/policy/test_layering_policy.py")
+# arch-news-matching REQ-F-008 (DESIGN 11.1): N-001 covers the GUI sources; this covers the link. The fetcher's moc
+# class name and the feed URL must be absent from the GUI binary and present in the service, so the check is not vacuous.
+add_test(NAME news_fetcher_not_in_gui
+  COMMAND python3 -c "import sys; m=(b'ArchNewsFetcher', b'feeds/news'); gui=open(sys.argv[1],'rb').read(); svc=open(sys.argv[2],'rb').read(); bad=[x for x in m if x in gui]; sys.exit(('GUI binary contains %r' % bad) if bad else 0 if all(x in svc for x in m) else 'service binary lacks the fetcher markers')"
+    "$<TARGET_FILE:holonight-packages>" "$<TARGET_FILE:holonight-packaged>")
 add_test(NAME runtime_qml_import_policy_fixtures
   COMMAND python3 "${CMAKE_CURRENT_SOURCE_DIR}/runtime/test_import_policy.py")
 
@@ -294,7 +323,8 @@ target_include_directories(test_runtime_controls PRIVATE
 target_link_libraries(test_runtime_controls PRIVATE
   holonight_package_icons
   GTest::gtest GTest::gmock Qt6::Quick Qt6::Qml Qt6::QmlPrivate Qt6::Test Qt6::Concurrent
-  holonight_packages_application holonight_packages_snapshot_store holonight_packages_domain)
+  holonight_packages_application holonight_packages_snapshot_store holonight_packages_domain
+  holonight_packages_news_cache)
 target_compile_definitions(test_runtime_controls PRIVATE
   HOLONIGHT_COMPILED_QML_ACCEPTANCE
   HOLONIGHT_QML_IMPORT_PATH="${HOLONIGHT_QML_IMPORT_PATH}")
@@ -583,7 +613,8 @@ target_include_directories(test_holonight_advisor_bench PRIVATE ${PROJECT_SOURCE
 target_compile_features(test_holonight_advisor_bench PRIVATE cxx_std_23)
 target_link_libraries(test_holonight_advisor_bench PRIVATE
   GTest::gtest Qt6::Core Qt6::DBus Qt6::Concurrent Qt6::Test
-  holonight_packages_application holonight_packages_platform holonight_packages_backends)
+  holonight_packages_application holonight_packages_platform holonight_packages_backends
+  holonight_packages_news_cache)
 # Not a CTest: it reads the host's /proc, /sys and session, so only `task bench:advisor` runs it (REQ-C-004).
 if(CMAKE_BUILD_TYPE STREQUAL "Release")
   add_test(NAME holonight_history_bench COMMAND test_holonight_history_bench)

@@ -27,6 +27,7 @@
 #include "holonight_packages_backends/pacman_defaults.h"
 #include "holonight_packages_backends/pacman_log_history_source.h"
 #include "holonight_packages_persistence/cache_locations.h"
+#include "holonight_packages_persistence/json_news_cache_store.h"
 #include "holonight_packages_persistence/json_update_snapshot_store.h"
 
 #include <QDBusConnection>
@@ -137,7 +138,15 @@ PackagesApplication::PackagesApplication(int& argc, char** argv) : QGuiApplicati
               holonight_packages_backends::kDefaultPacmanRoot, holonight_packages_backends::kDefaultPacmanDatabasePath),
           .systemd = std::make_shared<DBusSystemdPort>(),
       }),
-      &holonight_packages_platform::readHookFile);
+      &holonight_packages_platform::readHookFile,
+      // arch-news-matching (DESIGN 5.8): the GUI only reads arch-news.json, which holonight-packaged writes. Without
+      // a cache directory the store points nowhere and reports say "Arch News has not been checked yet".
+      holonight_packages_application::AdvisorNewsSource{
+          .store = std::make_shared<const holonight_packages_persistence::JsonNewsCacheStore>(
+              cache_dir.has_value() ? *cache_dir / std::string(holonight_packages_persistence::kNewsCacheFileName)
+                                    : std::filesystem::path()),
+          .clock = std::make_shared<holonight_packages_application::SystemClock>(),
+      });
   advisor_controller_ = std::make_unique<AdvisorController>(*advisor_service_);
   transaction_controller_->setAdvisor(advisor_controller_.get());
 

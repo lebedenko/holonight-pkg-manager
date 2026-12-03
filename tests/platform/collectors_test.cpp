@@ -376,6 +376,7 @@ TEST(SystemCollector, AFullCollectionOverTheFourRootsProducesTheExpectedFacts) {
           .files = {"usr/lib/libnvidia.so", "usr/lib/systemd/system/nvidia-persistenced.service"},
           .depends = {},
           .provides = {},
+          .install_date = 1764720000,
       },
   };
   source->result.pinners = {
@@ -406,6 +407,8 @@ TEST(SystemCollector, AFullCollectionOverTheFourRootsProducesTheExpectedFacts) {
   EXPECT_EQ(host.module_versions.at("nvidia"), "620.73.04");
   ASSERT_EQ(host.packages.size(), 2U);
   EXPECT_EQ(host.packages[1].depends[0].op, holonight_packages_advisor::DependencyOp::Equal);
+  EXPECT_EQ(host.packages[0].install_date, 1764720000);  // arch-news-matching D-8: copied to the advisor
+  EXPECT_EQ(host.packages[1].install_date, 0);
   EXPECT_EQ(host.processes.processes.size(), 1U);
   EXPECT_EQ(host.systemd.units.size(), 1U);
   EXPECT_THAT(source->asked, ElementsAre(ElementsAre("nvidia-utils")));

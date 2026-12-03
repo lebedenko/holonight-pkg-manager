@@ -2,7 +2,9 @@
 
 #include "holonight_packages_application/advisor_port.h"
 
+#include <chrono>
 #include <optional>
+#include <string>
 #include <utility>
 #include <vector>
 
@@ -105,6 +107,14 @@ inline holonight_packages_advisor::AdvisorReport reportWith(
   } else {
     report.headline = report.coverage.empty() ? "No action needed" : "No action detected";
   }
+  return report;
+}
+
+// arch-news-matching: attaches an Arch News reference to the report's first finding.
+inline holonight_packages_advisor::AdvisorReport withNews(holonight_packages_advisor::AdvisorReport report,
+                                                          std::string link, std::chrono::sys_seconds published) {
+  report.findings.front().news =
+      holonight_packages_advisor::NewsRef{.link = std::move(link), .published = published, .packages = {"glibc"}};
   return report;
 }
 

@@ -32,6 +32,7 @@ struct PackageFacts {
   std::vector<Dependency> depends;
   std::vector<std::string> provides;
   std::vector<DkmsTree> dkms_trees;
+  std::int64_t install_date = 0;  // Unix seconds from the local database; 0 = unknown (arch-news-matching D-8)
 };
 
 enum class ModuleDirectoryState : std::uint8_t { Unknown, Present, Missing };

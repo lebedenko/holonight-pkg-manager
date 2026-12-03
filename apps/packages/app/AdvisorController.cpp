@@ -1,6 +1,7 @@
 #include "AdvisorController.h"
 
 #include <QClipboard>
+#include <QDesktopServices>
 #include <QGuiApplication>
 
 AdvisorController::AdvisorController(holonight_packages_application::AdvisorPort& port, QObject* parent)
@@ -15,6 +16,18 @@ AdvisorController::AdvisorController(holonight_packages_application::AdvisorPort
     port_->abandonBaseline();  // a late baseline is dropped; the post-report notes it is missing
     proceedOnce();
   });
+}
+
+void AdvisorController::openNewsLink(const QString& link) const {
+  if (!AdvisorReportView::isOfferableLink(link)) {
+    return;
+  }
+  const QUrl url(link, QUrl::StrictMode);
+  if (url_opener_) {
+    url_opener_(url);
+  } else {
+    QDesktopServices::openUrl(url);
+  }
 }
 
 // NOLINTNEXTLINE(readability-convert-member-functions-to-static): QML invokes it on the instance

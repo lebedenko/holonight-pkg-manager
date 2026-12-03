@@ -220,6 +220,32 @@ TEST_F(UpdateCheckServiceTest, OnDemandCooldownIgnoresRequestsInsideTenSeconds) 
   EXPECT_EQ(checker_->callCount(), 2);
 }
 
+// arch-news-matching D-3, REQ-F-001: one checkStarted per started check; joined and cooled-down requests emit none.
+TEST_F(UpdateCheckServiceTest, CheckStartedIsEmittedOncePerStartedCheckOnly) {
+  std::vector<CheckOrigin> started;
+  QObject::connect(service_.get(), &UpdateCheckService::checkStarted,
+                   [&started](CheckOrigin origin) { started.push_back(origin); });
+  runCheck();
+  ASSERT_EQ(started.size(), 1U);
+  EXPECT_EQ(started[0], CheckOrigin::Automatic);
+
+  clock_->advance(seconds{9});
+  service_->requestCheck(CheckOrigin::OnDemand);  // inside the cooldown: not a check
+  QTest::qWait(30);
+  EXPECT_EQ(started.size(), 1U);
+
+  checker_->setBlocking(true);
+  clock_->advance(seconds{2});
+  service_->requestCheck(CheckOrigin::OnDemand);
+  ASSERT_TRUE(holonight_packages_testing::pumpUntil([this] { return checker_->callCount() == 2; }));
+  service_->requestCheck(CheckOrigin::Automatic);  // joins the running check
+  QTest::qWait(30);
+  checker_->release();
+  ASSERT_TRUE(waitIdle(*service_));
+  ASSERT_EQ(started.size(), 2U);
+  EXPECT_EQ(started[1], CheckOrigin::OnDemand);
+}
+
 TEST_F(UpdateCheckServiceTest, AutomaticRequestsIgnoreTheCooldown) {
   runCheck();
   runCheck();

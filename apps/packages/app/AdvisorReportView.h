@@ -55,6 +55,9 @@ class AdvisorReportView : public QObject {
   [[nodiscard]] int taskCount() const noexcept { return static_cast<int>(report_.tasks.size()); }
   [[nodiscard]] const holonight_packages_advisor::AdvisorReport& report() const noexcept { return report_; }
 
+  // arch-news-matching REQ-F-037: only a valid https URL with a host is offered as a link.
+  [[nodiscard]] static bool isOfferableLink(const QString& link);
+
   // The status role of a level: neutral, notice, warning or error (REQ-F-052).
   [[nodiscard]] static QString statusKindOf(holonight_packages_advisor::Level level, bool info = false);
 

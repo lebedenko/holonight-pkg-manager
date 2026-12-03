@@ -206,6 +206,24 @@ RULES: list[Rule] = [
     Rule("A-109", "advisor and collector tests never use the host's roots (REQ-C-004)",
          rx(r'"/(?:proc|sys)/?"|"/usr/lib/modules/?"|"/usr/src/?"'),
          include=("tests/advisor", "tests/platform", "tests/support/advisor_fixtures.h", "tests/support/proc_tree.h")),
+    # arch-news-matching (DESIGN section 11.3).
+    Rule("N-001", "only holonight-packaged fetches Arch News: no network or feed code in the GUI side (REQ-F-008)",
+         rx(r"QNetwork|news_fetcher\b|\bArchNewsFetcher\b|feeds/news|"
+            r"HOLONIGHT_PACKAGED_NEWS_URL"),
+         include=("apps/packages", "src/application", "src/advisor", "src/platform", "qml"),
+         suffixes=(".h", ".hpp", ".cpp", ".cc", ".qml", ".txt")),
+    Rule("N-002", "the news rule reads no settings, files, XML or network (REQ-C-003)",
+         rx(r"\bQSettings\b|\bQFile\b|\bQXmlStreamReader\b|QNetwork"),
+         include=("src/advisor",)),
+    Rule("N-003", "the privileged side has no news or network code (REQ-C-004)",
+         rx(r"arch-news|arch_news|QNetwork"),
+         include=("apps/helper", "src/transaction", "src/helper_protocol"),
+         suffixes=(".h", ".hpp", ".cpp", ".cc", ".txt")),
+    # The live endpoint may appear in a test only inside an assertion about the default URL (REQ-F-047); every
+    # fetching test points at a loopback server or a file:// fixture.
+    Rule("N-004", "tests never point the news fetcher at archlinux.org (REQ-C-007)",
+         rx(r"^(?!\s*(?:EXPECT|ASSERT)_\w+\().*(?:archlinux\.org/feeds|\bkArchNewsUrl\b)"),
+         include=("tests",), exclude=("tests/policy", "tests/fixtures")),
     Rule("F-007", "the installed-versus-available comparison exists once",
          rx(r"\balpm_pkg_vercmp\b"),
          include=("src", "apps"),

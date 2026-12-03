@@ -2,6 +2,8 @@
 
 #include "holonight_packages_advisor/level.h"
 
+#include <chrono>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -14,6 +16,15 @@ struct EvidenceRow {
   bool operator==(const EvidenceRow&) const = default;
 };
 
+// The structured part of an Arch News finding (arch-news-matching D-10): the card formats the date and offers the link.
+struct NewsRef {
+  std::string link;  // as stored; the view decides whether to offer it (REQ-F-037)
+  std::chrono::sys_seconds published;
+  std::vector<std::string> packages;  // the matched package names, in transaction order
+
+  bool operator==(const NewsRef&) const = default;
+};
+
 struct Finding {
   std::string rule_id;  // "K1", "G1", "P3", ...: stable, for tests and logs
   Severity severity = Severity::Action;
@@ -21,6 +32,7 @@ struct Finding {
   std::string title;          // the engine prefixes "Expected: " or "Detected: "
   std::string explanation;
   std::vector<EvidenceRow> evidence;
+  std::optional<NewsRef> news;  // set only by the Arch News rule
 };
 
 // Something the user may need to do; never raises the level (REQ-F-005).

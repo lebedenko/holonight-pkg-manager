@@ -88,6 +88,8 @@ The code is a modular monolith with dependency direction toward the domain:
 | `holonight_packages_backends` | Native package-manager adapters (`AlpmPackageSource`, `AlpmUpdateSource`, `AlpmExploreSource` via libalpm; `PacmanLogHistorySource` reads the pacman log) |
 | `holonight_packages_snapshot_store` | libalpm-free JSON store for the last online update snapshot (`update-snapshot.json` under the XDG cache) |
 | `holonight_packages_advisor` | The deterministic update advisor: pure C++ rules and the evidence-linked report model; links no other target |
+| `holonight_packages_news_fetcher` | The Arch News feed fetch and RSS parser (Qt Network); linked only by `holonight-packaged` and tests, never by the GUI |
+| `holonight_packages_news_cache` | libalpm-free JSON store for the Arch News cache (`arch-news.json` next to the update snapshot) |
 | `holonight_packages_persistence` | Cache (e.g. `AlpmConnectionCache`) and settings |
 | `holonight_packages_platform` | The advisor's read-only fact collectors (`/proc`, `/sys`, kernel modules, DKMS, the `SystemdPort` interface); plain C++, no Qt |
 | `holonight_packages_helper_protocol` | Qt D-Bus wire types and codecs shared by the GUI and privileged helper |
@@ -124,7 +126,30 @@ check_interval_minutes = 360   # minimum 15; a missing key uses the default
 ```
 
 The GUI's **Check now** calls `org.holonight.Packages1.UpdateCheck.CheckNow()` (bus-activating the service) and reads the
-resulting list from the snapshot file. Tests may sync only fixture repositories under a temp dir via `file://`; run
+resulting list from the snapshot file.
+
+### Arch News
+
+With every update check, periodic or **Check now**, `holonight-packaged` also fetches the Arch Linux news feed from
+`https://archlinux.org/feeds/news/`: one conditional HTTPS GET (15 s timeout, 1 MiB limit, no retry), so an unchanged
+feed costs a `304 Not Modified`. The news fetch never delays or changes the update check result. Items are kept in
+`arch-news.json` next to the update snapshot (`$XDG_CACHE_HOME/holonight-packages/`), merged by guid and pruned after
+one year, so the history covers at most one year, counted from the first run; the file stays well under 100 KiB.
+Only the service contacts archlinux.org; the GUI reads the cache file and makes no request.
+
+To stop the request, turn it off in `packages.toml`; the change applies at the next check, without a restart:
+
+```toml
+[updates]
+arch_news = false   # default true; any other value keeps it on with a warning in the journal
+```
+
+The advisor card matches the cached items by **title only**: an item counts when a whole word of its title is the name
+of a package the transaction installs, upgrades, removes or replaces, and it was published after that package was
+installed (or in the last 30 days for a new package). A title that says "manual intervention" raises the confirmation's
+card to *Manual intervention required*; other matches are information. Silence is not "no news": a news item that
+names a package only in its body, or names it differently, is not matched, and the card says when the cache is
+missing, older than 24 h, failed to refresh, or disabled. Read the news yourself before a large upgrade. Tests may sync only fixture repositories under a temp dir via `file://`; run
 `task layering-check` for the policy checks.
 
 ## Installed application

@@ -17,16 +17,25 @@
 #include "fake_transaction_service.h"
 #include "fake_update_check_client.h"
 #include "fake_update_source.h"
+#include "holonight_packages_application/advisor_service.h"
+#include "holonight_packages_persistence/json_news_cache_store.h"
+#include "manual_work_runner.h"
 #include "mock_package_source.h"
 
 #include <QClipboard>
+#include <QDateTime>
 #include <QGuiApplication>
+#include <QLocale>
 #include <QQmlEngine>
 #include <QQmlError>
 #include <QQuickItem>
 #include <QQuickView>
+#include <QSet>
 #include <QSignalSpy>
+#include <QTemporaryDir>
 #include <QTest>
+#include <QTimeZone>
+#include <QUrl>
 
 #include <gmock/gmock.h>
 #include <gtest/gtest.h>
@@ -774,6 +783,176 @@ TEST_F(RuntimeAdvisorCard, TheExpandedCardListsFindingsByLevelThenTasksThenNotes
   ASSERT_NE(note, nullptr);
   EXPECT_GT(note->mapToScene({0, 0}).y(), copy->mapToScene({0, 0}).y());
 }
+
+// arch-news-matching REQ-F-035..037, G-2; deterministic-advisor REQ-F-053: an Arch News finding shows its date and
+// "Open article", which only hands the https link to the opener. Every control in the expanded card is one of three
+// kinds (expand, copy, open article), and none of them reaches the transaction.
+TEST_F(RuntimeAdvisorCard, ANewsFindingShowsItsDateAndOpensOnlyItsArticle) {
+  std::vector<QUrl> opened;
+  advisor_->setUrlOpener([&opened](const QUrl& url) { opened.push_back(url); });
+  openPreview(installPlan(), false);
+  auto report = holonight_advisor_testing::withNews(
+      reportWith({{"N1", Level::ManualIntervention}}), "https://archlinux.org/news/x/",
+      std::chrono::sys_seconds{std::chrono::sys_days{std::chrono::year{2026} / 11 / 20}});
+  report.tasks = {{.kind = "pacnew", .text = "Review /etc/a.pacnew", .copy_text = "/etc/a.pacnew"}};
+  ASSERT_TRUE(port_.releasePre(report));
+  settle();
+  expand("advisorPreCard");
+  ASSERT_TRUE(QTest::qWaitFor([&] { return inCard("advisorPreCard", "advisorNewsLink") != nullptr; }, 2000));
+  EXPECT_TRUE(cardText("advisorPreCard", "advisorNewsDate").startsWith(QStringLiteral("Published ")));
+  auto* link = inCard("advisorPreCard", "advisorNewsLink");
+  EXPECT_TRUE(link->isVisible());
+  EXPECT_EQ(link->property("text").toString(), QStringLiteral("Open article"));
+
+  const auto calls_before = service_.calls().size();
+  ASSERT_TRUE(QMetaObject::invokeMethod(link, "clicked"));
+  settle();
+  ASSERT_EQ(opened.size(), 1U);
+  EXPECT_EQ(opened.front(), QUrl(QStringLiteral("https://archlinux.org/news/x/")));
+  EXPECT_EQ(service_.calls().size(), calls_before);
+  EXPECT_TRUE(port_.baseline_requests.empty());
+  EXPECT_TRUE(enabled("transactionConfirmButton"));
+
+  // The control enumeration: every button inside the card is one of the three allowed kinds.
+  auto* list = inCard("advisorPreCard", "advisorDetailsList");
+  ASSERT_NE(list, nullptr);
+  ASSERT_TRUE(QMetaObject::invokeMethod(list, "positionViewAtEnd"));
+  ASSERT_TRUE(QTest::qWaitFor([&] { return inCard("advisorPreCard", "advisorCopyButton") != nullptr; }, 2000));
+  QSet<QString> kinds;
+  const auto collect = [&kinds](const auto& self, QQuickItem* item) -> void {
+    if (item->inherits("QQuickAbstractButton")) {
+      kinds.insert(item->objectName());
+    }
+    for (auto* child : item->childItems()) {
+      self(self, child);
+    }
+  };
+  collect(collect, find("advisorPreCard"));
+  const QSet<QString> allowed{QStringLiteral("advisorExpandButton"), QStringLiteral("advisorCopyButton"),
+                              QStringLiteral("advisorNewsLink")};
+  EXPECT_TRUE(kinds.contains(QStringLiteral("advisorCopyButton")));
+  EXPECT_TRUE(allowed.contains(kinds)) << kinds.values().join(u',').toStdString();
+}
+
+TEST_F(RuntimeAdvisorCard, ANewsFindingWithANonHttpsLinkShowsTheDateWithoutTheButton) {
+  openPreview(installPlan(), false);
+  ASSERT_TRUE(port_.releasePre(holonight_advisor_testing::withNews(
+      reportWith({{"N1", Level::ManualIntervention}}), "http://archlinux.org/news/x/", std::chrono::sys_seconds{})));
+  settle();
+  expand("advisorPreCard");
+  ASSERT_TRUE(QTest::qWaitFor([&] { return inCard("advisorPreCard", "advisorNewsDate") != nullptr; }, 2000));
+  EXPECT_TRUE(inCard("advisorPreCard", "advisorNewsDate")->isVisible());
+  const auto* link = inCard("advisorPreCard", "advisorNewsLink");
+  EXPECT_TRUE(link == nullptr || !link->isVisible());
+}
+
+namespace platform = holonight_packages_platform;
+
+constexpr NewsTime kPublished{std::chrono::sys_days{std::chrono::year{2026} / 11 / 20}};
+constexpr NewsTime kNewsNow = kPublished + std::chrono::days{1};
+
+class RuntimeNewsFacts final : public platform::FactCollector {
+ public:
+  [[nodiscard]] std::string_view id() const noexcept override { return "runtime fixture"; }
+  [[nodiscard]] bool wanted(platform::CollectPurpose /*purpose*/) const noexcept override { return true; }
+  [[nodiscard]] std::expected<void, platform::CollectorError> collect(platform::CollectContext& context) override {
+    context.host->packages = {{.name = "vim",
+                               .version = "9.1-1",
+                               .files = {},
+                               .depends = {},
+                               .provides = {},
+                               .dkms_trees = {},
+                               .install_date = (kPublished - std::chrono::days{1}).time_since_epoch().count()}};
+    return {};
+  }
+};
+
+class RuntimeCachedNewsCard : public RuntimeAdvisorCard, public testing::WithParamInterface<const char*> {
+ public:
+  void SetUp() override {
+    RuntimeTransactions::SetUp();
+    ASSERT_TRUE(directory_.isValid());
+    auto store = std::make_shared<holonight_packages_persistence::JsonNewsCacheStore>(
+        directory_.filePath(QStringLiteral("arch-news.json")).toStdString());
+    NewsCache cache;
+    cache.checked_at = kNewsNow;
+    cache.items.push_back({.guid = "runtime-news",
+                           .title = "vim and gpm require manual intervention",
+                           .link = GetParam(),
+                           .published = kPublished});
+    ASSERT_TRUE(store->save(cache).has_value());
+
+    std::vector<std::unique_ptr<platform::FactCollector>> facts;
+    facts.push_back(std::make_unique<RuntimeNewsFacts>());
+    runner_.deferred = true;
+    advisor_service_ = std::make_unique<holonight_packages_application::AdvisorService>(
+        runner_, std::make_shared<platform::HostFactsCollector>(std::move(facts)), platform::HookFileReader{},
+        holonight_packages_application::AdvisorNewsSource{
+            .store = store, .clock = std::make_shared<holonight_packages_testing::FakeClock>(kNewsNow)});
+    advisor_ = std::make_unique<AdvisorController>(*advisor_service_);
+    controller_->setAdvisor(advisor_.get());
+  }
+
+  void TearDown() override {
+    RuntimeAdvisorCard::TearDown();
+    advisor_.reset();
+  }
+
+ protected:
+  holonight_packages_testing::ManualWorkRunner runner_;
+
+ private:
+  QTemporaryDir directory_;
+  std::unique_ptr<holonight_packages_application::AdvisorService> advisor_service_;
+};
+
+TEST_P(RuntimeCachedNewsCard, MatchesCachedNewsAndShowsTheLocalDateAndAllowedLink) {
+  constexpr auto* card = "advisorPreCard";
+  const QUrl article(QString::fromLatin1(GetParam()));
+  std::vector<QUrl> opened;
+  advisor_->setUrlOpener([&opened](const QUrl& url) { opened.push_back(url); });
+  auto plan = installPlan();
+  plan.changes.front().old_version = "9.1-1";
+  plan.changes.front().new_version = "9.1-2";
+  openPreview(plan, false);
+  ASSERT_TRUE(runner_.pending());
+  runner_.runPending();
+  settle();
+  ASSERT_TRUE(cardVisible(card));
+  expand(card);
+  ASSERT_TRUE(QTest::qWaitFor([&] { return inCard(card, "advisorNewsDate") != nullptr; }, 2000));
+  EXPECT_EQ(cardText(card, "advisorFindingTitle"), QStringLiteral("Expected: vim and gpm require manual intervention"));
+  const auto midnight = QDateTime(QDate(2026, 11, 20), QTime(0, 0), QTimeZone::UTC);
+  const auto local_date = midnight.toTimeZone(QTimeZone::systemTimeZone()).date();
+  EXPECT_EQ(cardText(card, "advisorNewsDate"),
+            QStringLiteral("Published %1").arg(QLocale().toString(local_date, QLocale::ShortFormat)));
+  ASSERT_TRUE(QTest::qWaitFor([&] { return inCard(card, "advisorEvidenceValue") != nullptr; }, 2000));
+  EXPECT_EQ(cardText(card, "advisorEvidenceValue"), QStringLiteral("vim, gpm"));
+
+  const auto before = service_.calls().size();
+  auto* link = inCard(card, "advisorNewsLink");
+  if (article.scheme() == u"https") {
+    ASSERT_NE(link, nullptr);
+    ASSERT_TRUE(link->isVisible());
+    ASSERT_TRUE(QMetaObject::invokeMethod(link, "clicked"));
+    EXPECT_THAT(opened, testing::ElementsAre(article));
+  } else {
+    EXPECT_TRUE(link == nullptr || !link->isVisible());
+    EXPECT_TRUE(opened.empty());
+  }
+  EXPECT_EQ(service_.calls().size(), before);
+  ASSERT_TRUE(enabled("transactionConfirmButton"));
+  ASSERT_TRUE(QMetaObject::invokeMethod(find("transactionConfirmButton"), "clicked"));
+  ASSERT_TRUE(runner_.pending());
+  runner_.runPending();
+  settle();
+  ASSERT_EQ(service_.calls().size(), before + 1);
+  EXPECT_EQ(service_.calls().back().kind, FakeTransactionService::Call::Kind::Execute);
+}
+
+INSTANTIATE_TEST_SUITE_P(ArticleSchemes, RuntimeCachedNewsCard,
+                         testing::Values("https://archlinux.org/news/runtime/", "file:///tmp/runtime-news",
+                                         "javascript:alert(1)"));
 
 TEST_F(RuntimeAdvisorCard, ApplyDoesNotWaitForTheAnalysisAndManualInterventionKeepsItEnabled) {
   openPreview(installPlan(), false);

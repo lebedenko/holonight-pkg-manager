@@ -29,7 +29,9 @@ Concurrent for `UpdateMonitor`); `holonight_packages_snapshot_store` is a libalp
 snapshot store); `advisor` is the pure deterministic
 update advisor (links no target) and `platform` holds its Qt-free fact collectors (see `docs/sdd/deterministic-advisor/`). `src/transaction` is a Qt-free static library (`holonight_packages_transaction`) that links libalpm and
 runs install/remove and system-upgrade plans; `holonight_packages_pacman_config` is the libalpm-free `pacman.conf` parser it shares with
-`backends`. Preserve the current ownership and dependency direction.
+`backends`. `holonight_packages_news_fetcher` (Qt Network Arch News fetch and parser) is linked only by
+`holonight-packaged` and tests, never by the GUI; `holonight_packages_news_cache` is the libalpm-free JSON store of
+`arch-news.json`, which the GUI only reads (see `docs/sdd/arch-news-matching/`). Preserve the current ownership and dependency direction.
 
 Application QML imports `QtQuick.Controls as Controls` and qualifies instances, enums and attached properties.
 Keep Core/composite imports and semantic painting. Use public composite enums; HnSelectableDelegate is internal.

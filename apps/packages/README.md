@@ -75,6 +75,13 @@ and back in, reboot recommended, reboot strongly recommended, and manual interve
   popup takes keyboard focus and keeps Close visible while the details scroll. In a narrow window the action moves
   to the right of a second toolbar row.
 
+**Arch News** (`docs/sdd/arch-news-matching/`). Both cards also match the Arch News items that `holonight-packaged`
+caches (see the root README, "Arch News") against the changed packages, by title only. Before the change, a news title
+saying "manual intervention" is a *Manual intervention required* finding; any other match, and every match after the
+change, is information. A news finding shows its publication date and an **Open article** button that opens the
+`https` link in the desktop browser; the GUI itself sends no request. Coverage notes say when the cache is missing,
+stale, failed to refresh, or disabled: silence is not "no news".
+
 The card offers no reboot, log-out, restart or merge action. The rules, their evidence and the three fixed name lists
 are described in `docs/sdd/deterministic-advisor/DESIGN.md` section 8.
 
@@ -87,6 +94,8 @@ are described in `docs/sdd/deterministic-advisor/DESIGN.md` section 8.
 | Helper's execution facts (`ExecutionFacts` signal) | `src/transaction/src/execution_facts_*`, `apps/helper/` |
 | View-model and systemd D-Bus adapter | `apps/packages/app/Advisor*`, `DBusSystemdPort.*` |
 | Card and dialog | `qml/advisor/` |
+| Arch News rule and tokenizer (pure C++) | `src/advisor/src/arch_news_rule.cpp`, `news_tokenizer.cpp` |
+| Arch News fetch, parser and cache (service side) | `src/backends/src/arch_news_*`, `src/persistence/src/json_news_cache_store.cpp`, `apps/packaged/ArchNewsService.*` |
 
 ## The History page
 

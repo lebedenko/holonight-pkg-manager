@@ -8,6 +8,7 @@
 #include "holonight_packages_application/update_monitor.h"
 #include "holonight_packages_backends/alpm_update_checker.h"
 #include "holonight_packages_backends/backend_capabilities_alpm.h"
+#include "holonight_packages_persistence/json_news_cache_store.h"
 #include "private_bus.h"
 
 #include <QDBusConnection>
@@ -23,8 +24,10 @@
 #include <QSet>
 #include <QTemporaryDir>
 #include <QTest>
+#include <QUrl>
 #include <QXmlStreamReader>
 
+#include <algorithm>
 #include <chrono>
 #include <filesystem>
 #include <fstream>
@@ -377,6 +380,9 @@ TEST(PackagedUpdateCheckActivationTest, CheckNowStartsPackagedFromTheActivationF
   environment.insert(QStringLiteral("XDG_DATA_HOME"), dataHome);
   environment.insert(QStringLiteral("XDG_CONFIG_HOME"), home.filePath(QStringLiteral("config")));
   environment.insert(QStringLiteral("XDG_CACHE_HOME"), QString::fromStdString(fixture.cacheHome().string()));
+  environment.insert(QStringLiteral("HOLONIGHT_PACKAGED_NEWS_URL"),
+                     QUrl::fromLocalFile(QStringLiteral(HOLONIGHT_TEST_FIXTURES_DIR "/arch-news/real-feed.xml"))
+                         .toString(QUrl::FullyEncoded));
   environment.remove(QStringLiteral("XDG_DATA_DIRS"));
   PrivateBus bus;
   bus.setProcessEnvironment(environment);
@@ -404,6 +410,18 @@ TEST(PackagedUpdateCheckActivationTest, CheckNowStartsPackagedFromTheActivationF
                value.arguments().first().value<QDBusVariant>().variant().toLongLong() != 0;
       },
       20000));
+  const holonight_packages_persistence::JsonNewsCacheStore newsStore(snapshotFile.parent_path() / "arch-news.json");
+  EXPECT_TRUE(QTest::qWaitFor(
+      [&] {
+        const auto loaded = newsStore.load();
+        return loaded && loaded->state == holonight_packages_domain::NewsFileState::Valid && loaded->cache &&
+               std::ranges::any_of(loaded->cache->items, [](const auto& item) {
+                 return item.guid ==
+                        "tag:archlinux.org,2026-09-22:/news/"
+                        "mkinitcpio-42-requires-manual-intervention-for-tpm2-based-unlocking-of-luks-devices/";
+               });
+      },
+      5000));
   QDBusConnection::disconnectFromBus(QStringLiteral("activation-client"));
 }
 

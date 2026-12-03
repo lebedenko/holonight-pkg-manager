@@ -18,6 +18,7 @@ using EnvLookup = std::function<std::optional<std::string>(std::string_view name
 [[nodiscard]] EnvLookup processEnvironment();
 
 inline constexpr std::string_view kSnapshotFileName = "update-snapshot.json";
+inline constexpr std::string_view kNewsCacheFileName = "arch-news.json";  // arch-news-matching REQ-F-009
 inline constexpr std::string_view kScratchDirectoryName = "checkdb";
 
 }  // namespace holonight_packages_persistence
