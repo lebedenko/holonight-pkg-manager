@@ -40,12 +40,13 @@ class UpgradeDriver {
   void observe(std::string_view stage) const;
   [[nodiscard]] int fault(std::string_view stage) const;
   void emit(holonight_packages_domain::ProgressPhase phase, std::uint32_t current, std::uint32_t total) const;
-  [[nodiscard]] std::optional<Result> recheckAndResolveBeforeFetch(AlpmSession& scratch);
+  [[nodiscard]] std::optional<Result> resolveAndCompareApprovedPlan(AlpmSession& scratch);
   [[nodiscard]] std::optional<Result> estimateSpace(const AlpmSession& scratch) const;
   [[nodiscard]] std::optional<Result> fetch(AlpmSession& scratch);
   [[nodiscard]] std::optional<Result> fetchOnce(AlpmSession& scratch, bool& retry);
   [[nodiscard]] std::optional<Result> verifyCached(AlpmSession& scratch, bool& retry);
   [[nodiscard]] std::optional<Result> lockGuardAndCompare(AlpmSession& live, AlpmSession& scratch);
+  [[nodiscard]] std::optional<Result> reopenAfterPromotion(std::unique_ptr<AlpmSession>& live);
   [[nodiscard]] std::optional<Result> keyringStep(AlpmSession& live);
   [[nodiscard]] std::optional<Result> mainStep(AlpmSession& live);
   [[nodiscard]] Result commitStep(AlpmSession& live, const char* step, std::size_t installs, std::size_t removals,

@@ -223,5 +223,5 @@ The release gate of `docs/sdd/deterministic-advisor/` (REQ-C-011), recorded here
   - Found on the way and fixed after the run: the post-report listed "7 processes not inspected." twice (the baseline
     scan and the post-scan); baseline notes now read "Before the update: …".
   - Found on the way, not part of the advisor: the first attempt ended in `UpgradePartiallyApplied` (`keyring`, nothing
-    installed) because `[hn-gate]` had no live database before the run. See `docs/tech-debt.md`. Hook failures are
+    installed) because `[hn-gate]` had no live database before the run (fixed 2026-12-03, see `docs/tech-debt.md`). Hook failures are
     covered by the user-namespace fixture tests only (REQ-F-030).

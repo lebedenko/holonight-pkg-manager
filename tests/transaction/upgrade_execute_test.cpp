@@ -491,6 +491,89 @@ TEST_F(UpgradeExecuteTest, AKeyThatTheKeyringStepDoesNotBringFailsTheMainStepAft
   EXPECT_EQ(world_.installedVersions().at("app"), "1.0-1");
 }
 
+// A configured repository that was never synced has no live database until promotion writes it; both commit steps
+// must see it afterwards (tech-debt: "System upgrade fails its keyring step when a repository has no live database").
+class UpgradeWithoutLiveDatabaseTest : public UpgradeExecuteTest {
+ public:
+  void dropLiveExtraDatabase() const {
+    fs::remove(world_.syncDbPath() / "extra.db");
+    fs::remove(world_.syncDbPath() / "extra.db.sig");
+    ASSERT_FALSE(fs::exists(world_.syncDbPath() / "extra.db"));
+  }
+};
+
+TEST_F(UpgradeWithoutLiveDatabaseTest, AKeyringUpgradeCompletesWhenARepositoryHadNoLiveDatabase) {
+  SKIP_UNLESS_FRESH_GPGME();
+  keyringAndApp();
+  extra_.add(pkg("newcomer"));
+  extra_.publish();
+  publishServer();
+  dropLiveExtraDatabase();
+  const auto plan = prepared();
+  ASSERT_THAT(plan.plan.upgrade->keyring_packages, ElementsAre("archlinux-keyring"));
+  const auto result = execute(plan);
+  ASSERT_EQ(result.outcome, ExecutionOutcome::Succeeded) << codeName(result.failure.code);
+  EXPECT_EQ(world_.installedVersions(),
+            (std::map<std::string, std::string>{{"app", "2.0-1"}, {"archlinux-keyring", "2.0-1"}}));
+  EXPECT_TRUE(fs::exists(world_.syncDbPath() / "extra.db"));
+}
+
+TEST_F(UpgradeWithoutLiveDatabaseTest, AnUpgradeWithoutKeyringCompletesWhenARepositoryHadNoLiveDatabase) {
+  SKIP_UNLESS_FRESH_GPGME();
+  threeUpgrades();
+  extra_.add(pkg("newcomer"));
+  extra_.publish();
+  publishServer();
+  dropLiveExtraDatabase();
+  const auto result = execute(prepared());
+  ASSERT_EQ(result.outcome, ExecutionOutcome::Succeeded) << codeName(result.failure.code);
+  EXPECT_EQ(world_.installedVersions(),
+            (std::map<std::string, std::string>{{"app", "2.0-1"}, {"lib", "2.0-1"}, {"tool", "2.0-1"}}));
+}
+
+TEST_F(UpgradeWithoutLiveDatabaseTest, ALockTakenWhileTheDatabasesAreRegisteredAgainStopsBeforeAnyChange) {
+  SKIP_UNLESS_FRESH_GPGME();
+  keyringAndApp();
+  publishServer();
+  dropLiveExtraDatabase();
+  const auto plan = prepared();
+  onStage = [this](std::string_view stage) {
+    if (stage == "repositories-reloading") {
+      std::ofstream(world_.lockPath()) << "";
+    }
+  };
+  const auto result = execute(plan);
+  ASSERT_EQ(result.outcome, ExecutionOutcome::Failed);
+  EXPECT_EQ(result.failure.code, TransactionErrorCode::UpgradePartiallyApplied) << codeName(result.failure.code);
+  EXPECT_THAT(result.failure.names, ElementsAre("keyring"));
+  EXPECT_THAT(result.changed, IsEmpty());
+  EXPECT_EQ(world_.installedVersions(),
+            (std::map<std::string, std::string>{{"app", "1.0-1"}, {"archlinux-keyring", "1.0-1"}}));
+  EXPECT_TRUE(fs::exists(world_.lockPath()));
+}
+
+TEST_F(UpgradeWithoutLiveDatabaseTest, AKeyringUpgradeCompletedDuringTheLockGapIsPreserved) {
+  SKIP_UNLESS_FRESH_GPGME();
+  keyringAndApp();
+  dropLiveExtraDatabase();
+  const auto plan = prepared();
+  onStage = [this](std::string_view stage) {
+    if (stage == "repositories-reloading") {
+      EXPECT_FALSE(fs::exists(world_.lockPath()));
+      world_.installPackage(pkg("archlinux-keyring", "3.0-1"));
+      fs::remove_all(world_.localDbPath() / "archlinux-keyring-1.0-1");
+    }
+  };
+  const auto result = execute(plan);
+  ASSERT_EQ(result.outcome, ExecutionOutcome::Failed);
+  EXPECT_EQ(result.failure.code, TransactionErrorCode::UpgradePartiallyApplied) << codeName(result.failure.code);
+  EXPECT_THAT(result.failure.names, ElementsAre("keyring"));
+  EXPECT_THAT(result.changed, IsEmpty());
+  EXPECT_EQ(world_.installedVersions(),
+            (std::map<std::string, std::string>{{"app", "1.0-1"}, {"archlinux-keyring", "3.0-1"}}));
+  EXPECT_FALSE(fs::exists(world_.lockPath()));
+}
+
 // A downloader that damages the first `corrupt` copies of package files.
 class CorruptingFetch {
  public:

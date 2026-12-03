@@ -201,6 +201,16 @@ std::optional<fs::path> cachedFile(alpm_handle_t* handle, const char* file_name)
   return std::nullopt;
 }
 
+// Whether a repository of the live handle had no database file when it was registered. Checked under the lock after
+// the guard matched, so a file absent now was absent at registration too: had it appeared in between, the guard would
+// have failed. libalpm keeps such a repository as missing on that handle even after promotion writes the file.
+bool anyLiveDatabaseMissing(const AlpmSession& live, const fs::path& syncDirectory) {
+  return std::ranges::any_of(live.repositories(), [&syncDirectory](const AlpmSession::Repository& repository) {
+    std::error_code error;
+    return !fs::exists(syncDirectory / (repository.name + ".db"), error);
+  });
+}
+
 }  // namespace
 
 UpgradeDriver::UpgradeDriver(const TransactionConfig& config, LogSink journal, const TransactionSeams& seams,
@@ -261,7 +271,7 @@ ExecutionResult UpgradeDriver::runPhases() {
     }
     installFetchSeam((*scratch)->handle(), *seams_);
     observe("opened");
-    if (auto stop = recheckAndResolveBeforeFetch(**scratch)) {
+    if (auto stop = resolveAndCompareApprovedPlan(**scratch)) {
       return std::move(*stop);
     }
     if (auto stop = estimateSpace(**scratch)) {  // phase 3
@@ -298,6 +308,7 @@ ExecutionResult UpgradeDriver::runPhases() {
     (*live)->releaseTransaction();
     return ExecutionResult::cancelled();
   }
+  const bool reload = anyLiveDatabaseMissing(**live, config_->database_path / "sync");
   emit(ProgressPhase::Promoting, 0, 0);
   observe("promotion-starting");
   SyncPromotion promotion(scratch_.sync(), config_->database_path / "sync", scratch_.rollback(), *seams_, journal_);
@@ -306,6 +317,11 @@ ExecutionResult UpgradeDriver::runPhases() {
     return failed(TransactionErrorCode::InternalError);
   }
   observe("promotion-done");
+  if (reload) {
+    if (auto stop = reopenAfterPromotion(*live)) {
+      return std::move(*stop);
+    }
+  }
 
   if (approved_->upgrade->keyring()) {  // phase 12
     if (auto stop = keyringStep(**live)) {
@@ -321,7 +337,7 @@ ExecutionResult UpgradeDriver::runPhases() {
   return result;
 }
 
-std::optional<ExecutionResult> UpgradeDriver::recheckAndResolveBeforeFetch(AlpmSession& scratch) {
+std::optional<ExecutionResult> UpgradeDriver::resolveAndCompareApprovedPlan(AlpmSession& scratch) {
   if (gate_.cancelRequested()) {
     return ExecutionResult::cancelled();
   }
@@ -536,6 +552,49 @@ std::optional<ExecutionResult> UpgradeDriver::lockGuardAndCompare(AlpmSession& l
   if (!holonight_packages_domain::samePlan(*approved_, resolved)) {
     return release(failed(TransactionErrorCode::PlanChanged));
   }
+  return std::nullopt;
+}
+
+// A fresh handle sees the promoted databases. Recheck both the promoted files and the full plan because another
+// package manager can finish a transaction while the lock is free.
+std::optional<ExecutionResult> UpgradeDriver::reopenAfterPromotion(std::unique_ptr<AlpmSession>& live) {
+  const char* step = approved_->upgrade->keyring() ? "keyring" : "main";
+  const fs::path syncDirectory = config_->database_path / "sync";
+  const auto promoted = snapshotSyncFiles(syncDirectory);
+  if (!promoted) {
+    if (journal_) {
+      journal_(LogLevel::Error, "the promoted sync databases could not be recorded");
+    }
+    return partial(step);
+  }
+
+  live.reset();
+  observe("repositories-reloading");
+  auto reopened =
+      AlpmSession::openUpgrade(*config_, AlpmSession::UpgradeRole::Live, config_->database_path, seams_, journal_);
+  if (!reopened || !(*reopened)->beginTransaction(0)) {
+    if (journal_) {
+      journal_(LogLevel::Error, "the live transaction could not be reopened after promotion");
+    }
+    return partial(step);
+  }
+  const auto current = snapshotSyncFiles(syncDirectory);
+  if (!current || *current != *promoted) {
+    if (journal_) {
+      journal_(LogLevel::Error, "the promoted sync databases changed before the lock was reacquired");
+    }
+    return partial(step);
+  }
+
+  auto preview =
+      AlpmSession::openUpgrade(*config_, AlpmSession::UpgradeRole::Live, config_->database_path, seams_, journal_);
+  if (!preview || resolveAndCompareApprovedPlan(**preview)) {
+    if (journal_) {
+      journal_(LogLevel::Error, "the upgrade no longer matches the approved plan after the lock was reacquired");
+    }
+    return partial(step);
+  }
+  live = std::move(*reopened);
   return std::nullopt;
 }
 
