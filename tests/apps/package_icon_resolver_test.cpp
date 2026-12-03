@@ -393,6 +393,48 @@ TEST(PackageIconResolver, CatalogUsesExactPackageAssociationsAndStableComponentO
   EXPECT_TRUE(resolver.icon(QStringLiteral("sample-git")).source.isEmpty());
 }
 
+TEST(PackageIconResolver, CatalogTriesAddonsAfterDesktopCandidatesForOfficialRepositories) {
+  QTemporaryDir directory;
+  const auto addon = imageFile(directory.path(), "addon", qRgb(255, 0, 0));
+  const auto desktop = imageFile(directory.path(), "desktop", qRgb(0, 255, 0));
+  writeFile(directory.filePath("broken.png"), "invalid image");
+  writeFile(directory.filePath("catalog.xml"),
+            QStringLiteral("<components version='1.0' origin='fixture'>"
+                           "<component type='addon'><id>a</id><name>Broken add-on</name><summary>Fixture</summary>"
+                           "<extends>z.desktop</extends><pkgname>sample</pkgname>"
+                           "<icon type='local'>%1/broken.png</icon></component>"
+                           "<component type='addon'><id>b</id><name>Add-on</name><summary>Fixture</summary>"
+                           "<extends>z.desktop</extends><pkgname>sample</pkgname><pkgname>parent</pkgname>"
+                           "<icon type='local'>%2</icon></component>"
+                           "<component type='desktop-application'><id>z.desktop</id><name>Desktop</name>"
+                           "<summary>Fixture</summary><pkgname>parent</pkgname>"
+                           "<icon type='local'>%3</icon></component></components>")
+                .arg(directory.path(), addon, desktop)
+                .toUtf8());
+
+  PackageIconResolver resolver(nullptr, directory.path());
+  QSignalSpy changed(&resolver, &PackageIconResolver::iconsChanged);
+  ASSERT_TRUE(changed.wait(5000));
+  EXPECT_EQ(resolver.icon("sample").source, publishedSource(addon));
+  EXPECT_EQ(resolver.icon("parent").source, publishedSource(desktop));
+
+  auto source = std::make_shared<holonight_packages_testing::FakeExploreSource>();
+  holonight_packages_domain::ExploreSnapshot sync;
+  sync.packages = {{.name = "sample", .repository = "extra"}, {.name = "sample", .repository = "custom"}};
+  source->enqueue(sync);
+  ExploreModel explore(source, nullptr, &std::chrono::system_clock::now, std::chrono::milliseconds(0));
+  explore.setIconResolver(&resolver);
+  explore.setSearchText(QStringLiteral("sample"));
+  QTRY_COMPARE(explore.rowCount(), 2);
+  for (int row = 0; row < explore.rowCount(); ++row) {
+    explore.setCurrentRow(row);
+    const auto selected = explore.currentPackage();
+    const auto expected =
+        selected.value("repository").toString() == QStringLiteral("extra") ? publishedSource(addon) : QUrl();
+    EXPECT_EQ(selected.value("iconSource").toUrl(), expected);
+  }
+}
+
 TEST(PackageIconResolver, CatalogFindsCachedIconsInOriginDirectory) {
   QTemporaryDir directory;
   ASSERT_TRUE(QDir().mkpath(directory.path() + "/icons/fixture/64x64"));
@@ -510,6 +552,7 @@ TEST(PackageIconResolver, SharedModelRolesSurviveFilteringSelectionAndInstalledR
   ASSERT_TRUE(changed.wait(5000));
   EXPECT_TRUE(update.data(update.index(0), UpdatesModel::IconSourceRole).toUrl().isEmpty());
   EXPECT_EQ(explore.currentRow(), 0);
+  EXPECT_TRUE(explore.currentPackage().value("iconSource").toUrl().isEmpty());
   EXPECT_EQ(filter.currentRow(), 0);
   EXPECT_TRUE(explore.data(explore.index(0), ExploreModel::IconSourceRole).toUrl().isEmpty());
 }

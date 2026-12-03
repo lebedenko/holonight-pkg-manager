@@ -13,6 +13,7 @@ ColumnLayout {
     required property string name
     required property string sourceLabel
     required property string repository
+    property url iconSource
     property bool showActions: true
     property bool showInstalledIndicator: true
     // "remove" (Installed page) or "install" (Explore page): exactly one transaction control per page (REQ-C-003).
@@ -31,19 +32,15 @@ ColumnLayout {
         spacing: 12
         Layout.fillWidth: true
 
-        Rectangle {
+        PackageIcon {
+            objectName: "packageDetailIcon"
+            packageName: root.name
+            iconSource: root.iconSource
+            fallbackRole: HnTypographyRole.Title
+            fallbackRadius: 10
             Layout.preferredWidth: 40
             Layout.preferredHeight: 40
             Layout.alignment: Qt.AlignTop
-            radius: 10
-            color: HoloniightPalette.surfaceElevated
-
-            HnLabel {
-                anchors.centerIn: parent
-                role: HnTypographyRole.Title
-                rawText: root.name.length > 0 ? root.name.charAt(0).toUpperCase() : "?"
-                color: HoloniightPalette.textSecondary
-            }
         }
 
         ColumnLayout {

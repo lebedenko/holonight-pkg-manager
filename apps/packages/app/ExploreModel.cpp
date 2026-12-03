@@ -384,6 +384,13 @@ void ExploreModel::setIconResolver(PackageIconResolver* resolver) {
   icon_resolver_ = resolver;
   if (resolver != nullptr) {
     connect(resolver, &PackageIconResolver::iconsChanged, this, [this] {
+      if (current_row_ >= 0) {
+        auto package = packageMap(current_row_);
+        if (package != current_package_) {
+          current_package_ = std::move(package);
+          emit currentPackageChanged();
+        }
+      }
       if (rowCount() > 0) {
         emit dataChanged(index(0), index(rowCount() - 1), {IconNameRole, IconSourceRole});
       }

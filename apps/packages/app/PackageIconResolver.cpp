@@ -125,24 +125,31 @@ Candidates catalogIcons(const QString& catalogDirectory) {
   pool.load();
   auto components = pool.components().toList();
   std::ranges::sort(components, [](const auto& left, const auto& right) {
+    const bool left_desktop = left.kind() == AppStream::Component::KindDesktopApp;
+    const bool right_desktop = right.kind() == AppStream::Component::KindDesktopApp;
+    if (left_desktop != right_desktop) {
+      return left_desktop;
+    }
     return left.id() == right.id() ? left.dataId() < right.dataId() : left.id() < right.id();
   });
   for (const auto& component : components) {
-    if (component.kind() != AppStream::Component::KindDesktopApp) {
+    const auto package_names = component.packageNames();
+    const auto component_icons = component.icons();
+    if (package_names.isEmpty() || component_icons.isEmpty()) {
       continue;
     }
     QList<PackageIcon> icons;
-    for (const auto& candidate : component.icons()) {
+    for (const auto& candidate : component_icons) {
       if (candidate.kind() == AppStream::Icon::KindStock) {
         icons.append({.name = candidate.name(), .source = {}});
       }
     }
-    for (const auto& candidate : component.icons()) {
+    for (const auto& candidate : component_icons) {
       if (candidate.kind() == AppStream::Icon::KindCached || candidate.kind() == AppStream::Icon::KindLocal) {
         icons.append({.name = {}, .source = readableImage(candidate.filename())});
       }
     }
-    for (const auto& name : component.packageNames()) {
+    for (const auto& name : package_names) {
       result[name].append(icons);
     }
   }

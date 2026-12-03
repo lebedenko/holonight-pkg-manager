@@ -19,7 +19,7 @@ PackageDetailFrame {
     detailContent: detailContentComponent
     // A fully-keyed fallback so bindings never see `undefined` while the Loader deactivates.
     readonly property var emptyPackage: ({
-        name: "", availableVersion: "", repository: "", description: "", downloadSizeLabel: "",
+        name: "", iconSource: "", availableVersion: "", repository: "", description: "", downloadSizeLabel: "",
         isInstalled: false, installedSizeLabel: "", url: "", licenses: [], dependencies: [], optionalDependencies: [],
     })
     readonly property var currentPackage: root.hasSelection ? root.exploreModel.currentPackage : root.emptyPackage
@@ -36,6 +36,7 @@ PackageDetailFrame {
 
         PackageDetailContent {
             name: root.currentPackage.name
+            iconSource: root.currentPackage.iconSource
             sourceLabel: "repository"
             repository: root.currentPackage.repository
             metadataRows: root.metadataRows

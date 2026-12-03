@@ -43,8 +43,10 @@ manual verification checklist.
 ## Package icons
 
 Installed, Updates and Explore use local application icons, preserving their original colors. Installed icons come
-from package-owned visible desktop entries, followed by NoDisplay entries (Hidden entries are excluded). Exact AppStream package associations provide icons for uninstalled official
-applications. Libraries, command-line tools and unmatched packages retain initial-letter tiles; detail panels are unchanged.
+from package-owned visible desktop entries, followed by NoDisplay entries (Hidden entries are excluded). Explore also
+uses exact AppStream package associations for official repositories, trying desktop applications before other component
+types such as add-ons. Explore details show the selected package's icon when available. Unresolved packages retain
+initial-letter tiles.
 Candidates are tried in deterministic order until decoded pixels are available. Local files use bounded
 HolonightImages decoding; all successful images are cached as PNG data URLs with a 64px bound.
 No icons or catalogs are downloaded by the GUI.

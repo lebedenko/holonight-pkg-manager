@@ -13,6 +13,7 @@ ColumnLayout {
     required property string repository
     required property var metadataRows
     required property string description
+    property url iconSource
     property bool showActions: true
     property bool showInstalledIndicator: true
     property string actionKind: "remove"
@@ -25,6 +26,7 @@ ColumnLayout {
 
     PackageDetailHeader {
         name: root.name
+        iconSource: root.iconSource
         sourceLabel: root.sourceLabel
         repository: root.repository
         showActions: root.showActions

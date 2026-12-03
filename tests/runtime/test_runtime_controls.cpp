@@ -1,6 +1,7 @@
 #include "ExploreModel.h"
 #include "InstalledPackagesFilterModel.h"
 #include "InstalledPackagesModel.h"
+#include "PackageIconResolver.h"
 #include "SnapshotFileReader.h"
 #include "UpdateCheckModel.h"
 #include "UpdateStatusPresentation.h"
@@ -14,12 +15,14 @@
 
 #include <QColor>
 #include <QFile>
+#include <QImage>
 #include <QQmlEngine>
 #include <QQmlError>
 #include <QQmlExpression>
 #include <QQuickItem>
 #include <QQuickView>
 #include <QSignalSpy>
+#include <QTemporaryDir>
 #include <QTest>
 #include <QtQml/private/qqmlcontextdata_p.h>
 #include <QtQml/private/qqmldata_p.h>
@@ -116,7 +119,7 @@ class RuntimeControls : public testing::Test {
  protected:
   void SetUp() override { loadWorkspace({}); }
 
-  void loadWorkspace(QVariantMap initial_properties) {
+  void loadWorkspace(QVariantMap initial_properties, holonight_packages_domain::ExploreSnapshot explore_snapshot = {}) {
     source_ = std::make_shared<MockPackageSource>();
     EXPECT_CALL(*source_, enumerateInstalledPackages()).WillOnce(Return(manyPackages()));
     model_ = std::make_unique<InstalledPackagesModel>(std::make_shared<PackageListUseCase>(source_));
@@ -133,7 +136,9 @@ class RuntimeControls : public testing::Test {
     view_.setResizeMode(QQuickView::SizeRootObjectToView);
     updates_model_ = std::make_unique<UpdatesModel>(std::make_shared<holonight_packages_testing::FakeUpdateSource>());
     ASSERT_TRUE(QTest::qWaitFor([this] { return !updates_model_->loading(); }, 2000));
-    explore_model_ = std::make_unique<ExploreModel>(std::make_shared<holonight_packages_testing::FakeExploreSource>());
+    auto explore_source = std::make_shared<holonight_packages_testing::FakeExploreSource>();
+    explore_source->enqueue(std::move(explore_snapshot));
+    explore_model_ = std::make_unique<ExploreModel>(explore_source);
     ASSERT_TRUE(QTest::qWaitFor([this] { return !explore_model_->loading(); }, 2000));
     check_reader_ =
         std::make_unique<SnapshotFileReader>(check_store_, std::filesystem::path("/nonexistent/snapshot.json"));
@@ -179,6 +184,7 @@ class RuntimeControls : public testing::Test {
   QQuickView* view() { return &view_; }
   holonight_packages_testing::FakeUpdateCheckClient& checkClient() { return check_client_; }
   auto& checkStore() { return *check_store_; }
+  ExploreModel& exploreModel() { return *explore_model_; }
   auto& updatesModel() { return *updates_model_; }
   holonight_packages_testing::FakeClock& checkClock() { return check_clock_; }
   UpdateCheckModel* updateCheckModel() { return update_check_model_.get(); }
@@ -204,6 +210,58 @@ class RuntimeControls : public testing::Test {
   QQuickView view_;
   InstalledPackagesFilterModel* filter_ = nullptr;
 };
+
+class ExploreStartup : public RuntimeControls {
+ protected:
+  void SetUp() override {
+    holonight_packages_domain::ExploreSnapshot snapshot;
+    snapshot.packages = {{.name = "fixture-app", .repository = "extra"},
+                         {.name = "tool", .repository = "extra", .description = "fixture"}};
+    loadWorkspace({{QStringLiteral("currentPage"), QStringLiteral("explore")}}, std::move(snapshot));
+  }
+};
+
+TEST_F(ExploreStartup, SelectedDetailShowsPublishedIconAndRestoresInitialForUnresolvedResult) {
+  QTemporaryDir directory;
+  ASSERT_TRUE(directory.isValid());
+  const QString icon_path = directory.filePath("icon.png");
+  QImage image(24, 24, QImage::Format_RGB32);
+  image.fill(Qt::green);
+  ASSERT_TRUE(image.save(icon_path));
+  const QString desktop_path = directory.filePath("fixture-app.desktop");
+  QFile desktop(desktop_path);
+  ASSERT_TRUE(desktop.open(QIODevice::WriteOnly));
+  ASSERT_GT(desktop.write("[Desktop Entry]\nType=Application\nName=Fixture\nIcon=" + icon_path.toUtf8() + '\n'), 0);
+  desktop.close();
+
+  auto& model = exploreModel();
+  model.setSearchText(QStringLiteral("fixture"));
+  QTRY_COMPARE(model.rowCount(), 2);
+  model.setCurrentRow(0);
+  auto* page = qobject_cast<QQuickItem*>(object("explorePage"));
+  ASSERT_NE(page, nullptr);
+  auto* icon = visualObject(*page, QStringLiteral("packageDetailIcon"));
+  ASSERT_NE(icon, nullptr);
+  EXPECT_EQ(icon->property("packageName").toString(), QStringLiteral("fixture-app"));
+  auto* initial = labelForText(*icon, QStringLiteral("F"));
+  ASSERT_NE(initial, nullptr);
+  EXPECT_TRUE(initial->isVisible());
+  EXPECT_TRUE(icon->property("iconSource").toUrl().isEmpty());
+
+  PackageIconResolver resolver(nullptr, directory.path());
+  model.setIconResolver(&resolver);
+  resolver.setInstalledPackages({Package{.name = "fixture-app", .desktopEntryPaths = {desktop_path.toStdString()}}});
+  QTRY_VERIFY(!initial->isVisible());
+  EXPECT_EQ(model.currentRow(), 0);
+  EXPECT_EQ(icon->property("iconSource").toUrl(), resolver.icon(QStringLiteral("fixture-app")).source);
+
+  model.setCurrentRow(1);
+  EXPECT_EQ(icon->property("packageName").toString(), QStringLiteral("tool"));
+  EXPECT_TRUE(icon->property("iconSource").toUrl().isEmpty());
+  auto* unresolved_initial = labelForText(*icon, QStringLiteral("T"));
+  ASSERT_NE(unresolved_initial, nullptr);
+  EXPECT_TRUE(unresolved_initial->isVisible());
+}
 
 class UpdatesStartup : public RuntimeControls {
  protected:
