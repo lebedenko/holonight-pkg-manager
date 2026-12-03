@@ -129,7 +129,8 @@ resulting list from the snapshot file. Tests may sync only fixture repositories 
 
 ## Installed application
 
-The application menu entry **HoloNight Packages** launches `holonight-packages` directly.
+The application menu entry **HoloNight Packages** opens the **Installed** page.
+Run `holonight-packages --updates` to open **Updates** directly. The shell’s package-update counter uses this flag.
 CMake installs `org.holonight.Packages.desktop` and the `holonight-pkg-manager` SVG into the hicolor fallback theme.
 
 Build provenance is available without starting the GUI or reading package databases:

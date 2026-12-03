@@ -114,7 +114,9 @@ class FakeUpdateStatus : public UpdateStatusPresentation {
 
 class RuntimeControls : public testing::Test {
  protected:
-  void SetUp() override {
+  void SetUp() override { loadWorkspace({}); }
+
+  void loadWorkspace(QVariantMap initial_properties) {
     source_ = std::make_shared<MockPackageSource>();
     EXPECT_CALL(*source_, enumerateInstalledPackages()).WillOnce(Return(manyPackages()));
     model_ = std::make_unique<InstalledPackagesModel>(std::make_shared<PackageListUseCase>(source_));
@@ -138,13 +140,14 @@ class RuntimeControls : public testing::Test {
     update_check_model_ = std::make_unique<UpdateCheckModel>(
         &check_client_, check_reader_.get(), updates_model_.get(), [this] { return check_clock_.now(); },
         check_clock_.makeTimer());
-    view_.setInitialProperties({
+    initial_properties.insert(QVariantMap{
         {QStringLiteral("installedPackagesModel"), QVariant::fromValue(model_.get())},
         {QStringLiteral("updatesModel"), QVariant::fromValue(updates_model_.get())},
         {QStringLiteral("exploreModel"), QVariant::fromValue(explore_model_.get())},
         {QStringLiteral("updateCheckModel"), QVariant::fromValue(update_check_model_.get())},
         {QStringLiteral("updateStatusClient"), QVariant::fromValue(static_cast<UpdateStatusPresentation*>(&status_))},
     });
+    view_.setInitialProperties(initial_properties);
     view_.setSource(QUrl(QStringLiteral("qrc:/HolonightPackages/workspace/WorkspaceWindow.qml")));
     ASSERT_EQ(view_.status(), QQuickView::Ready);
     view_.show();
@@ -202,7 +205,36 @@ class RuntimeControls : public testing::Test {
   InstalledPackagesFilterModel* filter_ = nullptr;
 };
 
+class UpdatesStartup : public RuntimeControls {
+ protected:
+  void SetUp() override { loadWorkspace({{QStringLiteral("currentPage"), QStringLiteral("updates")}}); }
+};
+
+TEST_F(UpdatesStartup, StartsOnUpdatesAndNavigatesToInstalled) {
+  auto* updates = object("sidebarUpdatesNav");
+  auto* installed = object("sidebarInstalledNav");
+  auto* updates_page = object("updatesPage");
+  auto* installed_page = object("installedPage");
+  ASSERT_NE(updates, nullptr);
+  ASSERT_NE(installed, nullptr);
+  ASSERT_NE(updates_page, nullptr);
+  ASSERT_NE(installed_page, nullptr);
+
+  EXPECT_TRUE(updates->property("checked").toBool());
+  EXPECT_FALSE(installed->property("checked").toBool());
+  EXPECT_TRUE(updates_page->property("active").toBool());
+  EXPECT_TRUE(updates_page->property("visible").toBool());
+
+  ASSERT_TRUE(QMetaObject::invokeMethod(installed, "clicked"));
+  QTRY_VERIFY(installed_page->property("visible").toBool());
+  EXPECT_TRUE(installed->property("checked").toBool());
+  EXPECT_FALSE(updates->property("checked").toBool());
+  EXPECT_FALSE(updates_page->property("active").toBool());
+}
+
 TEST_F(RuntimeControls, ControlsUseSelectedImplementationsAndPreserveCoreComposites) {
+  EXPECT_TRUE(object("sidebarInstalledNav")->property("checked").toBool());
+  EXPECT_TRUE(object("installedPage")->property("visible").toBool());
   const auto style = qEnvironmentVariable("QT_QUICK_CONTROLS_STYLE");
   const auto prefix =
       style == QStringLiteral("Fusion") ? QStringLiteral("/QtQuick/Controls/Fusion/") : QStringLiteral("/Holonight/");

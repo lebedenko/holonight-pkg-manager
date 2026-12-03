@@ -156,7 +156,7 @@ PackagesApplication::PackagesApplication(int& argc, char** argv) : QGuiApplicati
   }
   view_->resize(initial_size.expandedTo(view_->minimumSize()));
   view_->setResizeMode(QQuickView::SizeRootObjectToView);
-  view_->setInitialProperties({
+  QVariantMap initial_properties{
       {QStringLiteral("installedPackagesModel"), QVariant::fromValue(installed_packages_model_.get())},
       {QStringLiteral("updatesModel"), QVariant::fromValue(updates_model_.get())},
       {QStringLiteral("exploreModel"), QVariant::fromValue(explore_model_.get())},
@@ -164,7 +164,11 @@ PackagesApplication::PackagesApplication(int& argc, char** argv) : QGuiApplicati
       {QStringLiteral("updateStatusClient"), QVariant::fromValue(update_status_client_.get())},
       {QStringLiteral("updateCheckModel"), QVariant::fromValue(update_check_model_.get())},
       {QStringLiteral("transactionController"), QVariant::fromValue(transaction_controller_.get())},
-  });
+  };
+  if (arguments().contains(QStringLiteral("--updates"))) {
+    initial_properties.insert(QStringLiteral("currentPage"), QStringLiteral("updates"));
+  }
+  view_->setInitialProperties(initial_properties);
   view_->setSource(QUrl(QStringLiteral("qrc:/HolonightPackages/workspace/WorkspaceWindow.qml")));
   if (view_->status() == QQuickView::Error) {
     for (const QQmlError& error : view_->errors()) {
