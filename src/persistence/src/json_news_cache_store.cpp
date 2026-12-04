@@ -1,6 +1,6 @@
 #include "holonight_packages_persistence/json_news_cache_store.h"
 
-#include "atomic_file.h"
+#include "holonight_packages_persistence/atomic_file.h"
 
 #include <QByteArray>
 #include <QDateTime>

@@ -6,7 +6,6 @@
 #include <QByteArray>
 #include <QMetaType>
 #include <QObject>
-#include <QPointer>
 #include <QUrl>
 
 #include <chrono>
@@ -18,11 +17,10 @@
 #include <string>
 #include <string_view>
 
-class QNetworkAccessManager;
-class QNetworkReply;
-class QTimer;
-
 namespace holonight_packages_backends {
+
+class HardenedHttpGet;
+struct HttpResult;
 
 // arch-news-matching (DESIGN 5.2): one conditional fetch of the Arch News feed into arch-news.json.
 inline constexpr std::string_view kArchNewsUrl = "https://archlinux.org/feeds/news/";         // REQ-F-047
@@ -88,12 +86,7 @@ class ArchNewsFetcher : public QObject {
   [[nodiscard]] Loaded loadCache() const;
   void startNext();
   void startRequest();
-  void readFileUrl();
-  void onReadyRead();
-  void onMetaDataChanged();
-  void onRedirected(const QUrl& target);
-  void onFinished();
-  void abortWith(std::string reason);
+  void onHttpFinished(const HttpResult& result);
   void completeWithFeed(const QByteArray& body, std::string etag, std::string last_modified);
   void completeNotModified();
   void completeWithFailure(std::string message);
@@ -101,11 +94,7 @@ class ArchNewsFetcher : public QObject {
   [[nodiscard]] bool save(const holonight_packages_domain::NewsCache& cache, NewsFetchResult& result);
 
   ArchNewsOptions options_;
-  QNetworkAccessManager* network_ = nullptr;  // lazy, child of this
-  QPointer<QNetworkReply> reply_;
-  QTimer* deadline_ = nullptr;
-  QByteArray body_;
-  std::string abort_reason_;
+  HardenedHttpGet* http_ = nullptr;  // lazy, child of this (external-sources-aur D-2)
   bool conditional_sent_ = false;
   bool busy_ = false;
   std::size_t pending_ = 0;

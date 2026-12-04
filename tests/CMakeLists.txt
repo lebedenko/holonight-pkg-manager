@@ -83,6 +83,23 @@ gtest_discover_tests(test_holonight_packages_news
   TEST_PREFIX "holonight_packages_news."
   DISCOVERY_MODE PRE_TEST
   PROPERTIES TIMEOUT 20)
+# external-sources-aur (DESIGN 11.1): the shared hardened GET, the AUR client and source. No live network.
+add_executable(test_holonight_packages_aur
+  checks_main.cpp
+  aur/hardened_http_get_test.cpp
+)
+target_include_directories(test_holonight_packages_aur PRIVATE
+  ${CMAKE_CURRENT_SOURCE_DIR}/support ${PROJECT_SOURCE_DIR}/src/backends/src)
+target_compile_definitions(test_holonight_packages_aur PRIVATE
+  HOLONIGHT_TEST_FIXTURES_DIR="${CMAKE_CURRENT_SOURCE_DIR}/fixtures")
+set_target_properties(test_holonight_packages_aur PROPERTIES AUTOMOC ON)
+target_compile_features(test_holonight_packages_aur PRIVATE cxx_std_23)
+target_link_libraries(test_holonight_packages_aur PRIVATE GTest::gtest GTest::gmock Qt6::Core Qt6::Network Qt6::Test
+  holonight_packages_http_fetch)
+gtest_discover_tests(test_holonight_packages_aur
+  TEST_PREFIX "holonight_packages_aur."
+  DISCOVERY_MODE PRE_TEST
+  PROPERTIES TIMEOUT 20)
 # deterministic-advisor: the collectors over fixture trees (REQ-C-004).
 add_executable(test_holonight_packages_platform platform/collectors_test.cpp)
 target_include_directories(test_holonight_packages_platform PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/support)

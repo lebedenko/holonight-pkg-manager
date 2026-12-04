@@ -2,15 +2,11 @@
 
 #include "arch_news_reply.h"
 #include "holonight_packages_backends/arch_news_parser.h"
+#include "holonight_packages_backends/hardened_http_get.h"
+#include "holonight_packages_backends/url_override.h"
 
-#include <QFile>
 #include <QMetaObject>
-#include <QNetworkAccessManager>
-#include <QNetworkReply>
-#include <QNetworkRequest>
-#include <QString>
 #include <QThread>
-#include <QTimer>
 
 #include <span>
 #include <utility>
@@ -21,40 +17,14 @@ namespace {
 using holonight_packages_domain::NewsCache;
 using holonight_packages_domain::NewsFileState;
 
-constexpr int kMaxRedirects = 3;
-constexpr std::size_t kMaxDetailBytes = 160;
-
-// Control characters removed and the length bounded: the text is stored and shown (DESIGN 8).
-std::string sanitized(const QString& text) {
-  std::string clean;
-  for (const char character : text.toStdString()) {
-    if (static_cast<unsigned char>(character) >= 0x20 && character != 0x7F) {
-      clean.push_back(character);
-    }
-    if (clean.size() == kMaxDetailBytes) {
-      break;
-    }
-  }
-  return clean;
-}
-
-bool isLoopbackHttp(const QUrl& url) {
-  return url.scheme() == u"http" && (url.host() == u"127.0.0.1" || url.host() == u"localhost");
-}
-
 }  // namespace
 
 FeedUrl resolveFeedUrl(const NewsEnvLookup& env) {
-  const std::optional<std::string> value = env ? env(kArchNewsOverrideVariable) : std::nullopt;
-  if (!value.has_value() || value->empty()) {
-    return {.url = QUrl(QString::fromUtf8(kArchNewsUrl.data(), static_cast<qsizetype>(kArchNewsUrl.size()))),
-            .rejection = {}};
+  const ResolvedUrl resolved = resolveUrlOverride(env, kArchNewsOverrideVariable, kArchNewsUrl);
+  if (resolved.rejected) {
+    return {.url = {}, .rejection = std::string(news_failure::kOverride)};
   }
-  const QUrl url(QString::fromStdString(*value), QUrl::StrictMode);
-  if (url.isValid() && ((url.isLocalFile() && !url.toLocalFile().isEmpty()) || isLoopbackHttp(url))) {
-    return {.url = url, .rejection = {}};
-  }
-  return {.url = {}, .rejection = std::string(news_failure::kOverride)};
+  return {.url = resolved.url, .rejection = {}};
 }
 
 ArchNewsFetcher::ArchNewsFetcher(ArchNewsOptions options, QObject* parent)
@@ -62,12 +32,7 @@ ArchNewsFetcher::ArchNewsFetcher(ArchNewsOptions options, QObject* parent)
   qRegisterMetaType<NewsFetchResult>();
 }
 
-ArchNewsFetcher::~ArchNewsFetcher() {
-  if (reply_ != nullptr) {
-    reply_->disconnect(this);
-    reply_->abort();
-  }
-}
+ArchNewsFetcher::~ArchNewsFetcher() = default;
 
 ArchNewsFetcher::Loaded ArchNewsFetcher::loadCache() const {
   const auto loaded = options_.store->load();
@@ -106,127 +71,64 @@ void ArchNewsFetcher::startNext() {
     completeWithFailure(options_.url_rejection);
     return;
   }
-  if (options_.url.isLocalFile()) {
-    readFileUrl();
-    return;
-  }
   startRequest();
 }
 
-void ArchNewsFetcher::readFileUrl() {
-  QFile file(options_.url.toLocalFile());
-  if (!file.open(QIODevice::ReadOnly)) {
-    completeWithFailure("network error: " + sanitized(file.errorString()));
-    return;
-  }
-  const QByteArray body = file.read(static_cast<qint64>(kArchNewsMaxBytes) + 1);
-  if (std::cmp_greater(body.size(), kArchNewsMaxBytes)) {
-    completeWithFailure(std::string(news_failure::kTooLarge));
-    return;
-  }
-  completeWithFeed(body, {}, {});
-}
-
 void ArchNewsFetcher::startRequest() {
-  if (network_ == nullptr) {
-    network_ = new QNetworkAccessManager(this);  // NOLINT(cppcoreguidelines-owning-memory): Qt parent owns it
+  if (http_ == nullptr) {
+    http_ = new HardenedHttpGet(this);  // NOLINT(cppcoreguidelines-owning-memory): Qt parent owns it
+    connect(http_, &HardenedHttpGet::finished, this, &ArchNewsFetcher::onHttpFinished);
   }
-  QNetworkRequest request(options_.url);
-  // REQ-F-050: a generic client; no package, host or user data. Identity encoding keeps the 1 MiB cap on real bytes.
-  request.setHeader(QNetworkRequest::UserAgentHeader,
-                    QString::fromUtf8(kArchNewsUserAgent.data(), static_cast<qsizetype>(kArchNewsUserAgent.size())));
-  request.setRawHeader("Accept", "application/rss+xml, application/xml;q=0.9");
-  request.setRawHeader("Accept-Encoding", "identity");
-  request.setRawHeader("Accept-Language", "en");  // instead of Qt's locale-derived default
+  HttpGetOptions request{
+      .url = options_.url,
+      .timeout = options_.timeout,     // REQ-F-007
+      .max_bytes = kArchNewsMaxBytes,  // REQ-F-043
+      // REQ-F-047, REQ-F-048: a redirect is part of this fetch, not a retry, and must stay on https.
+      .redirect_allowed = [](const QUrl& target) { return target.scheme() == u"https"; },
+      .extra_headers = {},
+      .accept = "application/rss+xml, application/xml;q=0.9",
+  };
   conditional_sent_ = false;
   if (!loaded_.cache.etag.empty()) {  // REQ-F-002
-    request.setRawHeader("If-None-Match", QByteArray::fromStdString(loaded_.cache.etag));
+    request.extra_headers.emplace_back("If-None-Match", QByteArray::fromStdString(loaded_.cache.etag));
     conditional_sent_ = true;
   }
   if (!loaded_.cache.last_modified.empty()) {
-    request.setRawHeader("If-Modified-Since", QByteArray::fromStdString(loaded_.cache.last_modified));
+    request.extra_headers.emplace_back("If-Modified-Since", QByteArray::fromStdString(loaded_.cache.last_modified));
     conditional_sent_ = true;
   }
-  // No QAbstractNetworkCache is installed, so nothing is cached; AlwaysNetwork would add Cache-Control and Pragma.
-  request.setAttribute(QNetworkRequest::CookieLoadControlAttribute, QNetworkRequest::Manual);
-  request.setAttribute(QNetworkRequest::CookieSaveControlAttribute, QNetworkRequest::Manual);
-  request.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::UserVerifiedRedirectPolicy);
-  request.setMaximumRedirectsAllowed(kMaxRedirects);
-
-  body_.clear();
-  abort_reason_.clear();
-  reply_ = network_->get(request);
-  connect(reply_, &QNetworkReply::readyRead, this, &ArchNewsFetcher::onReadyRead);
-  connect(reply_, &QNetworkReply::metaDataChanged, this, &ArchNewsFetcher::onMetaDataChanged);
-  connect(reply_, &QNetworkReply::redirected, this, &ArchNewsFetcher::onRedirected);
-  connect(reply_, &QNetworkReply::finished, this, &ArchNewsFetcher::onFinished);
-
-  // One overall deadline from the start of the request (REQ-F-007); Qt's transfer timeout is inactivity-based.
-  if (deadline_ == nullptr) {
-    deadline_ = new QTimer(this);  // NOLINT(cppcoreguidelines-owning-memory): Qt parent owns it
-    deadline_->setSingleShot(true);
-    connect(deadline_, &QTimer::timeout, this, [this] { abortWith(std::string(news_failure::kTimeout)); });
-  }
-  deadline_->start(options_.timeout);
+  http_->start(std::move(request));
 }
 
-void ArchNewsFetcher::abortWith(std::string reason) {
-  if (reply_ == nullptr || !abort_reason_.empty()) {
-    return;
+void ArchNewsFetcher::onHttpFinished(const HttpResult& result) {
+  switch (result.failure) {
+    case HttpFailure::Timeout:
+      completeWithFailure(std::string(news_failure::kTimeout));
+      return;
+    case HttpFailure::TooLarge:
+      completeWithFailure(std::string(news_failure::kTooLarge));
+      return;
+    case HttpFailure::RedirectRejected:
+      completeWithFailure(std::string(news_failure::kRedirect));
+      return;
+    case HttpFailure::Network:
+      completeWithFailure("network error: " + result.detail);
+      return;
+    case HttpFailure::None:
+      break;
   }
-  abort_reason_ = std::move(reason);
-  reply_->abort();  // emits finished
-}
-
-void ArchNewsFetcher::onMetaDataChanged() {
-  const QVariant length = reply_->header(QNetworkRequest::ContentLengthHeader);
-  if (length.isValid() && length.toULongLong() > kArchNewsMaxBytes) {  // REQ-F-043
-    abortWith(std::string(news_failure::kTooLarge));
-  }
-}
-
-void ArchNewsFetcher::onReadyRead() {
-  body_.append(reply_->readAll());
-  if (std::cmp_greater(body_.size(), kArchNewsMaxBytes)) {  // chunked bodies have no Content-Length
-    abortWith(std::string(news_failure::kTooLarge));
-  }
-}
-
-void ArchNewsFetcher::onRedirected(const QUrl& target) {
-  if (target.scheme() == u"https") {  // REQ-F-047, REQ-F-048: a redirect is part of this fetch, not a retry
-    emit reply_->redirectAllowed();
-    return;
-  }
-  abortWith(std::string(news_failure::kRedirect));
-}
-
-void ArchNewsFetcher::onFinished() {
-  deadline_->stop();
-  QNetworkReply* reply = reply_;
-  reply_ = nullptr;
-  reply->deleteLater();
-  if (!abort_reason_.empty()) {
-    completeWithFailure(std::exchange(abort_reason_, {}));
-    return;
-  }
-  const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
-  switch (detail::classifyNewsReply(status, reply->error(), conditional_sent_)) {
+  // A file:// URL is never conditional: it always carries the feed (status 200).
+  const bool conditional = conditional_sent_ && !options_.url.isLocalFile();
+  switch (detail::newsReplyForStatus(result.status, conditional)) {
     case detail::NewsReply::NotModified:
       completeNotModified();
       return;
     case detail::NewsReply::Feed:
-      body_.append(reply->readAll());
-      if (std::cmp_greater(body_.size(), kArchNewsMaxBytes)) {
-        completeWithFailure(std::string(news_failure::kTooLarge));
-        return;
-      }
-      completeWithFeed(body_, reply->rawHeader("ETag").toStdString(), reply->rawHeader("Last-Modified").toStdString());
+      completeWithFeed(result.body, result.etag.toStdString(), result.last_modified.toStdString());
       return;
     case detail::NewsReply::HttpFailure:
-      completeWithFailure("HTTP " + std::to_string(status));
-      return;
     case detail::NewsReply::NetworkFailure:
-      completeWithFailure("network error: " + sanitized(reply->errorString()));
+      completeWithFailure("HTTP " + std::to_string(result.status));
       return;
   }
 }

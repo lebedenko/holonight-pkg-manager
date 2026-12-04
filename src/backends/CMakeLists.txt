@@ -44,6 +44,20 @@ target_link_libraries(holonight_packages_backends
 )
 target_compile_features(holonight_packages_backends PUBLIC cxx_std_23)
 
+# external-sources-aur (DESIGN D-2): the hardened HTTP GET shared by the Arch News fetcher and the AUR client. Qt Core
+# and Qt Network only: no libalpm, no domain. Only holonight-packaged and tests link it, never the GUI.
+add_library(holonight_packages_http_fetch STATIC
+  include/holonight_packages_backends/hardened_http_get.h
+  include/holonight_packages_backends/url_override.h
+  src/hardened_http_get.cpp
+  src/http_reply.h
+  src/url_override.cpp
+)
+set_target_properties(holonight_packages_http_fetch PROPERTIES AUTOMOC ON)
+target_include_directories(holonight_packages_http_fetch PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
+target_link_libraries(holonight_packages_http_fetch PUBLIC Qt6::Core Qt6::Network)
+target_compile_features(holonight_packages_http_fetch PUBLIC cxx_std_23)
+
 # arch-news-matching (DESIGN D-2): the libalpm-free Arch News parser and fetcher. Only holonight-packaged and tests
 # link it, so the GUI binary carries no news network code (policy N-001, CTest news_fetcher_not_in_gui).
 add_library(holonight_packages_news_fetcher STATIC
@@ -53,5 +67,7 @@ add_library(holonight_packages_news_fetcher STATIC
 )
 set_target_properties(holonight_packages_news_fetcher PROPERTIES AUTOMOC ON)
 target_include_directories(holonight_packages_news_fetcher PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
-target_link_libraries(holonight_packages_news_fetcher PUBLIC holonight_packages_domain Qt6::Core Qt6::Network)
+target_link_libraries(holonight_packages_news_fetcher
+  PUBLIC holonight_packages_domain Qt6::Core Qt6::Network
+  PRIVATE holonight_packages_http_fetch)
 target_compile_features(holonight_packages_news_fetcher PUBLIC cxx_std_23)

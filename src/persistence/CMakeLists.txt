@@ -19,15 +19,20 @@ target_include_directories(holonight_packages_snapshot_store PUBLIC ${CMAKE_CURR
 target_link_libraries(holonight_packages_snapshot_store PUBLIC holonight_packages_domain Qt6::Core)
 target_compile_features(holonight_packages_snapshot_store PUBLIC cxx_std_23)
 
+# external-sources-aur (DESIGN 3.2): the atomic write shared by the news cache and the AUR status store, one copy.
+add_library(holonight_packages_atomic_file STATIC
+  include/holonight_packages_persistence/atomic_file.h
+  src/atomic_file.cpp
+)
+target_include_directories(holonight_packages_atomic_file PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
+target_compile_features(holonight_packages_atomic_file PUBLIC cxx_std_23)
+
 # arch-news-matching (DESIGN 3.2): the libalpm-free Arch News cache store. holonight-packaged writes it; the GUI reads.
 add_library(holonight_packages_news_cache STATIC
-  src/atomic_file.h
-  src/atomic_file.cpp
   src/json_news_cache_store.cpp
 )
-target_include_directories(holonight_packages_news_cache
-  PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include
-  PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
+target_include_directories(holonight_packages_news_cache PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
 target_link_libraries(holonight_packages_news_cache
-  PUBLIC holonight_packages_domain holonight_packages_snapshot_store Qt6::Core)
+  PUBLIC holonight_packages_domain holonight_packages_snapshot_store Qt6::Core
+  PRIVATE holonight_packages_atomic_file)
 target_compile_features(holonight_packages_news_cache PUBLIC cxx_std_23)
