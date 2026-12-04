@@ -1,6 +1,32 @@
 #include "holonight_packages_advisor/unit_files.h"
 
 namespace holonight_packages_advisor {
+
+bool isLiteralServiceUnit(std::string_view unit) {
+  constexpr std::string_view suffix = ".service";
+  if (unit.size() <= suffix.size() || unit.size() > 255 || !unit.ends_with(suffix)) {
+    return false;
+  }
+  const auto name = unit.substr(0, unit.size() - suffix.size());
+  bool instance = false;
+  for (std::size_t i = 0; i < name.size(); ++i) {
+    const char character = name[i];
+    if (character == '@' && !instance && i > 0 && i + 1 < name.size()) {
+      instance = true;
+      continue;
+    }
+    if (character == '\\' && i + 3 < name.size() && name[i + 1] == 'x' &&
+        std::string_view("0123456789abcdefABCDEF").contains(name[i + 2]) &&
+        std::string_view("0123456789abcdefABCDEF").contains(name[i + 3])) {
+      i += 3;
+      continue;
+    }
+    if (!std::string_view("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789:_.-").contains(character)) {
+      return false;
+    }
+  }
+  return true;
+}
 namespace {
 
 constexpr std::string_view kSystemUnits = "usr/lib/systemd/system/";

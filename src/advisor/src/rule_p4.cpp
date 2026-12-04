@@ -56,6 +56,12 @@ void ruleP4(const RuleContext& context, RuleOutput& out) {
         continue;
       }
       ++affected;
+      out.affectedProcesses().push_back({
+          .pid = process.pid,
+          .start_ticks = process.start_ticks,
+          .name = process.name,
+          .file = "/" + table.paths[path_id],
+      });
       if (rows.size() < kEvidenceRows) {
         rows.push_back({.label = "Process", .value = process.name + " (" + std::to_string(process.pid) + ")"});
         rows.push_back({.label = "Replaced file", .value = "/" + table.paths[path_id]});
@@ -70,8 +76,8 @@ void ruleP4(const RuleContext& context, RuleOutput& out) {
       .rule_id = "P4",
       .severity = Severity::Action,
       .level = Level::RestartApplication,
-      .title = std::to_string(affected) + " running application(s) still use replaced files",
-      .explanation = "These applications run code from files the update replaced. Restart them.",
+      .title = std::to_string(affected) + " process(es) still use replaced files",
+      .explanation = "These processes still use files the update replaced.",
       .evidence = std::move(rows),
   });
 }

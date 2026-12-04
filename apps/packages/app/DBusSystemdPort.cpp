@@ -1,11 +1,25 @@
 #include "DBusSystemdPort.h"
 
+#include "holonight_packages_advisor/unit_files.h"
+#include "holonight_packages_platform/host_facts_collector.h"
+
 #include <QAtomicInteger>
 #include <QDBusArgument>
 #include <QDBusError>
 #include <QDBusMessage>
 #include <QDBusMetaType>
+#include <QDeadlineTimer>
+#include <QDir>
+#include <QDirIterator>
+#include <QFile>
 #include <QList>
+#include <QLocale>
+#include <QRegularExpression>
+#include <QSet>
+#include <QStandardPaths>
+#include <QVariantMap>
+
+#include <algorithm>
 
 namespace {
 
@@ -64,6 +78,216 @@ QStringList toQStringList(std::span<const std::string> values) {
     list.push_back(QString::fromStdString(value));
   }
   return list;
+}
+
+namespace advisor = holonight_packages_advisor;
+
+class WorkerBus {
+ public:
+  WorkerBus(const DBusSystemdPort::ConnectionFactory& connect, SystemdScope scope)
+      : name_(QStringLiteral("holonight-advisor-pid-%1").arg(counter_.fetchAndAddRelaxed(1))),
+        connection_(connect(scope, name_)) {}
+  ~WorkerBus() { QDBusConnection::disconnectFromBus(name_); }
+  WorkerBus(const WorkerBus&) = delete;
+  WorkerBus& operator=(const WorkerBus&) = delete;
+  WorkerBus(WorkerBus&&) = delete;
+  WorkerBus& operator=(WorkerBus&&) = delete;
+
+  QVariant call(const QString& path, const QString& interface, const QString& method, const QVariantList& args,
+                QDeadlineTimer& deadline) const {
+    if (!connection_.isConnected() || deadline.hasExpired()) {
+      return {};
+    }
+    auto message = QDBusMessage::createMethodCall(QLatin1String(kSystemdService), path, interface, method);
+    message.setArguments(args);
+    message.setAutoStartService(false);
+    const auto reply = connection_.call(message, QDBus::Block, static_cast<int>(deadline.remainingTime()));
+    if (reply.errorName() == QLatin1String("org.freedesktop.DBus.Error.NoReply") ||
+        reply.errorName() == QLatin1String("org.freedesktop.DBus.Error.Timeout")) {
+      deadline.setRemainingTime(0);
+    }
+    return reply.type() == QDBusMessage::ReplyMessage && reply.arguments().size() == 1 ? reply.arguments().front()
+                                                                                       : QVariant{};
+  }
+
+ private:
+  inline static QAtomicInteger<quint64> counter_;
+  QString name_;
+  QDBusConnection connection_;
+};
+
+QStringList desktopIds(const QStringList& names) {
+  static const QRegularExpression application(QStringLiteral(
+      R"(^app-([A-Za-z0-9_.\\-]+)(?:@[A-Za-z0-9]+)?\.service$|^app-([A-Za-z0-9_.\\-]+)-[A-Za-z0-9]+\.scope$)"));
+  static const QRegularExpression idPattern(QStringLiteral(R"(^[A-Za-z0-9_][A-Za-z0-9_.-]*$)"));
+  QStringList ids;
+  for (const auto& name : names) {
+    const auto match = application.match(name);
+    if (!match.hasMatch()) {
+      continue;
+    }
+    const auto body = match.captured(1).isEmpty() ? match.captured(2) : match.captured(1);
+    const auto add = [&ids](QString candidate) {
+      candidate.replace(QStringLiteral("\\x2d"), QStringLiteral("-"), Qt::CaseInsensitive);
+      if (idPattern.match(candidate).hasMatch()) {
+        ids.push_back(candidate + QStringLiteral(".desktop"));
+      }
+    };
+    add(body);
+    if (const auto separator = body.indexOf(u'-'); separator > 0) {
+      add(body.mid(separator + 1));
+    }
+  }
+  ids.removeDuplicates();
+  return ids;
+}
+
+QString desktopName(const QString& path) {
+  QFile file(path);
+  if (!file.open(QIODevice::ReadOnly) || file.size() > 256 * 1024) {
+    return {};
+  }
+  QMap<QString, QString> fields;
+  bool in_entry = false;
+  const auto lines = QString::fromUtf8(file.readAll()).split(u'\n');
+  for (const auto& raw : lines) {
+    const auto line = raw.trimmed();
+    if (line.startsWith(u'[')) {
+      if (in_entry) {
+        break;
+      }
+      in_entry = line == QLatin1String("[Desktop Entry]");
+    }
+    if (in_entry && !line.startsWith(u'#')) {
+      if (const auto equals = line.indexOf(u'='); equals > 0) {
+        fields.insert(line.left(equals), line.mid(equals + 1));
+      }
+    }
+  }
+  const auto try_exec = fields.value(QStringLiteral("TryExec"));
+  if (fields.value(QStringLiteral("Type")) != QLatin1String("Application") ||
+      fields.value(QStringLiteral("Hidden")) == QLatin1String("true") ||
+      (fields.value(QStringLiteral("Exec")).isEmpty() &&
+       fields.value(QStringLiteral("DBusActivatable")) != QLatin1String("true")) ||
+      (!try_exec.isEmpty() && QStandardPaths::findExecutable(try_exec).isEmpty())) {
+    return {};
+  }
+  QStringList locales = QLocale().uiLanguages();
+  locales.prepend(QLocale().name());
+  for (auto locale : locales) {
+    locale.replace(u'-', u'_');
+    const auto localized = fields.value(QStringLiteral("Name[%1]").arg(locale));
+    if (!localized.isEmpty()) {
+      return localized;
+    }
+  }
+  return fields.value(QStringLiteral("Name"));
+}
+
+std::optional<advisor::DesktopTarget> desktopTarget(const QStringList& ids, const QStringList& directories,
+                                                    const QDeadlineTimer& deadline) {
+  QMap<QString, QString> paths;
+  for (const auto& directory : directories) {
+    QSet<QString> found;
+    QDirIterator entries(directory, {QStringLiteral("*.desktop")}, QDir::Files, QDirIterator::Subdirectories);
+    while (entries.hasNext() && !deadline.hasExpired()) {
+      const auto path = entries.next();
+      auto desktop_id = QDir(directory).relativeFilePath(path);
+      desktop_id.replace(u'/', u'-');
+      if (ids.contains(desktop_id)) {
+        if (found.contains(desktop_id)) {
+          return std::nullopt;
+        }
+        found.insert(desktop_id);
+        if (!paths.contains(desktop_id)) {
+          paths.insert(desktop_id, path);
+        }
+      }
+    }
+  }
+  if (deadline.hasExpired() || paths.size() != 1) {
+    return std::nullopt;
+  }
+  const auto name = desktopName(paths.first());
+  return name.isEmpty() ? std::nullopt
+                        : std::make_optional(
+                              advisor::DesktopTarget{.id = paths.firstKey().toStdString(), .name = name.toStdString()});
+}
+
+struct UnitProperties {
+  advisor::Scope scope;
+  QString name;
+  QStringList aliases;
+};
+
+QVariantMap unitProperties(const WorkerBus& bus, std::int32_t pid, QDeadlineTimer& deadline) {
+  const auto path = bus.call(QLatin1String(kSystemdPath), QLatin1String(kManagerInterface),
+                             QStringLiteral("GetUnitByPID"), {static_cast<uint>(pid)}, deadline)
+                        .value<QDBusObjectPath>()
+                        .path();
+  if (path.isEmpty() || path == QLatin1String("/")) {
+    return {};
+  }
+  return qdbus_cast<QVariantMap>(bus.call(path, QStringLiteral("org.freedesktop.DBus.Properties"),
+                                          QStringLiteral("GetAll"), {QStringLiteral("org.freedesktop.systemd1.Unit")},
+                                          deadline));
+}
+
+std::optional<UnitProperties> processUnit(const advisor::ProcessTarget& process, const std::filesystem::path& proc_root,
+                                          std::uint32_t uid, const std::stop_token& stop, QDeadlineTimer& deadline,
+                                          const DBusSystemdPort::ConnectionFactory& connect,
+                                          std::optional<WorkerBus>& user, std::optional<WorkerBus>& system) {
+  for (const auto scope : {advisor::Scope::User, advisor::Scope::System}) {
+    if (stop.stop_requested() || deadline.hasExpired() ||
+        !holonight_packages_platform::matchesProcess(proc_root, uid, process)) {
+      break;
+    }
+    const bool user_manager = scope == advisor::Scope::User;
+    auto& bus = user_manager ? user : system;
+    if (!bus) {
+      bus.emplace(connect, user_manager ? SystemdScope::User : SystemdScope::System);
+    }
+    const auto properties = unitProperties(*bus, process.pid, deadline);
+    auto unit = properties.value(QStringLiteral("Id")).toString();
+    if (deadline.hasExpired() || !holonight_packages_platform::matchesProcess(proc_root, uid, process)) {
+      break;
+    }
+    if (!unit.isEmpty()) {
+      return UnitProperties{
+          .scope = scope,
+          .name = std::move(unit),
+          .aliases = properties.value(QStringLiteral("Names")).toStringList(),
+      };
+    }
+  }
+  return std::nullopt;
+}
+
+bool addUnitTarget(advisor::AdvisorReport& report, advisor::Scope scope, const QString& unit, QStringList names,
+                   const QStringList& application_dirs, const QDeadlineTimer& deadline) {
+  names.push_back(unit);
+  const bool user_manager = scope == advisor::Scope::User;
+  if (user_manager &&
+      std::ranges::any_of(names, [](const QString& name) { return name.startsWith(QLatin1String("app-")); })) {
+    const auto ids = desktopIds(names);
+    if (ids.isEmpty()) {
+      return false;
+    }
+    auto app = desktopTarget(ids, application_dirs, deadline);
+    if (!app) {
+      return false;
+    }
+    if (std::ranges::find(report.reopen_apps, app->id, &advisor::DesktopTarget::id) == report.reopen_apps.end()) {
+      report.reopen_apps.push_back(std::move(*app));
+    }
+    return true;
+  }
+  auto name = unit.toStdString();
+  if (!advisor::isLiteralServiceUnit(name) || (!user_manager && name.starts_with("user@"))) {
+    return false;
+  }
+  report.restart_services.push_back({.scope = scope, .unit = std::move(name)});
+  return true;
 }
 
 }  // namespace
@@ -127,4 +351,24 @@ std::expected<std::vector<SystemdUnit>, SystemdError> DBusSystemdPort::listUnits
   }
   QDBusConnection::disconnectFromBus(name);
   return result;
+}
+
+void DBusSystemdPort::resolvePostTargets(advisor::AdvisorReport& report, const std::filesystem::path& proc_root,
+                                         std::uint32_t uid, const std::stop_token& stop,
+                                         const QStringList& application_dirs) {
+  if (report.affected_processes.empty()) {
+    return;
+  }
+  QDeadlineTimer deadline(1000, Qt::PreciseTimer);
+  std::optional<WorkerBus> user;
+  std::optional<WorkerBus> system;
+  for (auto& process : report.affected_processes) {
+    if (stop.stop_requested() || deadline.hasExpired()) {
+      break;
+    }
+    if (auto unit = processUnit(process, proc_root, uid, stop, deadline, connect_, user, system)) {
+      process.resolved =
+          addUnitTarget(report, unit->scope, unit->name, std::move(unit->aliases), application_dirs, deadline);
+    }
+  }
 }

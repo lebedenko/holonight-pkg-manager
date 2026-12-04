@@ -87,7 +87,7 @@ Rectangle {
                     objectName: "advisorReason"
                     role: HnTypographyRole.Body
                     rawText: root.report !== null ? root.report.reasonLine : ""
-                    visible: !root.expanded && rawText.length > 0
+                    visible: (root.report !== null && root.report.postReport || !root.expanded) && rawText.length > 0
                     wrapMode: Text.Wrap
                     color: HoloniightPalette.textSecondary
                     Layout.fillWidth: true
@@ -105,9 +105,38 @@ Rectangle {
             Controls.Button {
                 objectName: "advisorExpandButton"
                 visible: root.hasDetails
-                text: root.expanded ? qsTr("Hide details") : qsTr("Details")
+                text: root.expanded ? qsTr("Hide details")
+                                    : root.report !== null && root.report.postReport ? qsTr("Detection details") : qsTr("Details")
                 onClicked: root.expanded = !root.expanded
                 Layout.alignment: Qt.AlignTop
+            }
+        }
+
+        Repeater {
+            model: root.ready ? root.report.actionRows : []
+
+            delegate: RowLayout {
+                id: actionRow
+
+                required property var modelData
+
+                Layout.fillWidth: true
+
+                HnLabel {
+                    objectName: "advisorActionText"
+                    role: actionRow.modelData.heading ? HnTypographyRole.Heading : HnTypographyRole.Body
+                    rawText: actionRow.modelData.text
+                    wrapMode: Text.WrapAnywhere
+                    Layout.fillWidth: true
+                    Layout.minimumWidth: 0
+                }
+
+                Controls.Button {
+                    objectName: actionRow.modelData.command.length > 0 ? "advisorCopyCommandButton" : ""
+                    visible: actionRow.modelData.command.length > 0 && root.advisor !== null
+                    text: qsTr("Copy command")
+                    onClicked: root.advisor.copyText(actionRow.modelData.command)
+                }
             }
         }
 

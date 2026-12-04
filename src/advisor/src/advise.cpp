@@ -72,6 +72,9 @@ AdvisorReport advise(Phase phase, std::span<const Change> changes, const HostFac
   report.findings = std::move(out.findings());
   report.tasks = std::move(out.tasks());
   report.coverage = host.coverage;
+  report.restart_services = std::move(out.restartServices());
+  report.failed_services = std::move(out.failedServices());
+  report.affected_processes = std::move(out.affectedProcesses());
   if (phase == Phase::Post) {
     if (baseline == nullptr) {
       report.coverage.push_back({.source = "baseline", .text = "The state before the update was not captured."});

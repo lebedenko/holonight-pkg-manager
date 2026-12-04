@@ -1028,11 +1028,56 @@ TEST_F(RuntimeAdvisorCard, ExpandedTransactionReportsKeepActionsAndBothListsReac
   ASSERT_TRUE(service_.completeExecute(ExecutionResult::succeeded(std::move(changed))));
   ASSERT_TRUE(port_.releasePost(longReport(Phase::Post)));
   settle();
+  EXPECT_EQ(find("transactionTitle")->property("rawText").toString(), QStringLiteral("System updated"));
+  EXPECT_TRUE(find("transactionMessage")->property("rawText").toString().contains(QStringLiteral("24 packages")));
+  EXPECT_FALSE(visible("transactionResultList"));
   expand("advisorPostCard");
   expectScrollableReport("advisorPostCard");
+  EXPECT_FALSE(visible("transactionResultList"));
+  ASSERT_TRUE(QMetaObject::invokeMethod(find("transactionChangedPackagesButton"), "clicked"));
+  settle();
+  EXPECT_TRUE(visible("transactionResultList"));
   expectInsideWindow(find("transactionCloseButton"));
   ASSERT_NE(find("transactionResultList"), nullptr);
   EXPECT_GT(find("transactionResultList")->height(), 0);
+}
+
+TEST_F(RuntimeAdvisorCard, PostAndLastReportsShowTheSameCopyableCommands) {
+  using holonight_packages_advisor::Scope;
+  view_.resize(720, 430);
+  view_.rootObject()->setProperty("currentPage", QStringLiteral("updates"));
+  openPreview(installPlan(), false);
+  applyAndRun();
+  ASSERT_TRUE(service_.completeExecute(ExecutionResult::succeeded({})));
+
+  auto report = reportWith({{"U1", Level::RestartServices}}, {}, Phase::Post);
+  report.restart_services = {
+      {.scope = Scope::System, .unit = "libvirtd.service"},
+      {.scope = Scope::System, .unit = "virtlogd.service"},
+      {.scope = Scope::User, .unit = "wireplumber.service"},
+  };
+  ASSERT_TRUE(port_.releasePost(std::move(report)));
+  settle();
+
+  const auto copyFirst = [this](const char* card) {
+    auto* button = inCard(card, "advisorCopyCommandButton");
+    ASSERT_NE(button, nullptr);
+    ASSERT_TRUE(button->isVisible());
+    ASSERT_TRUE(QMetaObject::invokeMethod(button, "clicked"));
+    EXPECT_EQ(QGuiApplication::clipboard()->text(), QStringLiteral("sudo systemctl restart -- libvirtd.service"));
+  };
+
+  EXPECT_FALSE(find("advisorPostCard")->property("expanded").toBool());
+  copyFirst("advisorPostCard");
+  expand("advisorPostCard");
+  expectInsideWindow(find("transactionCloseButton"));
+  controller_->dismiss();
+  settle();
+
+  ASSERT_TRUE(QMetaObject::invokeMethod(find("lastUpdateReportButton"), "clicked"));
+  settle();
+  copyFirst("advisorLastCard");
+  expectInsideWindow(find("advisorReportCloseButton"));
 }
 
 TEST_F(RuntimeAdvisorCard, TheUpdatesPageReopensALongReportWithFocusDuringAnOnlineCheck) {

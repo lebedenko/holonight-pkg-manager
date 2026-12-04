@@ -50,6 +50,9 @@ struct SystemCollectorConfig {
 [[nodiscard]] std::unique_ptr<FactCollector> makeProcessCollector(std::filesystem::path proc_root, std::uint32_t uid);
 [[nodiscard]] std::unique_ptr<FactCollector> makeSystemdCollector(std::shared_ptr<SystemdPort> port);
 
+[[nodiscard]] bool matchesProcess(const std::filesystem::path& proc_root, std::uint32_t uid,
+                                  const holonight_packages_advisor::ProcessTarget& process);
+
 // dkms.conf: the module names a DKMS tree installs (DESIGN D-15).
 [[nodiscard]] std::vector<std::string> dkmsModuleNames(std::string_view text);
 

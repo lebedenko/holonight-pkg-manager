@@ -106,6 +106,7 @@ TEST(AdvisorP3, ANewlyFailedUnitIsAFindingAndAPreExistingOneIsListedSeparately) 
   ASSERT_THAT(ruleIds(report), ElementsAre("P3"));
   EXPECT_EQ(report.findings[0].level, Level::RestartServices);
   EXPECT_EQ(evidence(report.findings[0], "Newly failed"), "b.service (system)");
+  EXPECT_THAT(report.failed_services, ElementsAre(ServiceTarget{.scope = Scope::System, .unit = "b.service"}));
   EXPECT_EQ(evidence(report.findings[0], "Already failed before the update"), "a.service (system)");
 }
 
@@ -154,6 +155,9 @@ TEST(AdvisorP4, OnlyOldFilesOfActuallyChangedPackagesCanMatch) {
   ASSERT_THAT(ruleIds(report), ElementsAre("P4"));
   EXPECT_EQ(evidence(report.findings[0], "Process"), "kate (42)");
   EXPECT_EQ(evidence(report.findings[0], "Replaced file"), "/usr/lib/libfoo.so.1");
+  ASSERT_EQ(report.affected_processes.size(), 1U);
+  EXPECT_EQ(report.affected_processes[0].pid, 42);
+  EXPECT_EQ(report.affected_processes[0].file, "/usr/lib/libfoo.so.1");
   EXPECT_THAT(ruleIds(post({removal("libfoo")}, host, baseline, reported())), ElementsAre("P4"));
 
   baseline.processes = host.processes;
@@ -183,6 +187,7 @@ TEST(AdvisorU1Post, AnActiveUnitAfterTheTransactionIsDetected) {
   const auto report = post({upgrade("example")}, host, Baseline{}, reported());
   ASSERT_THAT(ruleIds(report), ElementsAre("U1"));
   EXPECT_TRUE(report.findings[0].title.starts_with("Detected: "));
+  EXPECT_THAT(report.restart_services, ElementsAre(ServiceTarget{.scope = Scope::System, .unit = "example.service"}));
 }
 
 TEST(AdvisorPostOnly, PreRulesDoNotRunAfterTheTransaction) {

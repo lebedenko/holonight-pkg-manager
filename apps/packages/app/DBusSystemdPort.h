@@ -1,11 +1,14 @@
 #pragma once
 
+#include "holonight_packages_advisor/report.h"
 #include "holonight_packages_platform/systemd_port.h"
 
 #include <QDBusConnection>
 #include <QString>
 
+#include <filesystem>
 #include <functional>
+#include <stop_token>
 
 // The QtDBus implementation of SystemdPort (deterministic-advisor DESIGN 5.4): read-only ListUnitsByPatterns calls to
 // org.freedesktop.systemd1 on the system bus (system manager) and the session bus (user manager). Each call opens its
@@ -26,6 +29,9 @@ class DBusSystemdPort final : public holonight_packages_platform::SystemdPort {
   [[nodiscard]] std::expected<std::vector<holonight_packages_platform::SystemdUnit>,
                               holonight_packages_platform::SystemdError>
   failedUnits(holonight_packages_platform::SystemdScope scope) override;
+
+  void resolvePostTargets(holonight_packages_advisor::AdvisorReport& report, const std::filesystem::path& proc_root,
+                          std::uint32_t uid, const std::stop_token& stop, const QStringList& application_dirs);
 
  private:
   [[nodiscard]] std::expected<std::vector<holonight_packages_platform::SystemdUnit>,

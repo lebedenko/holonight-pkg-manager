@@ -7,11 +7,16 @@
 #include <QDBusMetaType>
 #include <QDBusObjectPath>
 #include <QDBusVirtualObject>
+#include <QDir>
+#include <QFile>
 #include <QRegularExpression>
+#include <QTemporaryDir>
 #include <QThread>
 
+#include <atomic>
 #include <gtest/gtest.h>
 #include <thread>
+#include <unistd.h>
 
 namespace {
 
@@ -45,9 +50,29 @@ class FakeSystemdManager final : public QDBusVirtualObject {
  public:
   QList<FakeUnit> units;
   QList<QVariantList> calls;
+  QString unit = QStringLiteral("wireplumber.service");
+  QStringList aliases;
+  std::function<void()> on_properties;
+  bool suppress_pid_reply = false;
+  QList<uint> pids;
 
   [[nodiscard]] QString introspect(const QString& /*path*/) const override { return {}; }
   bool handleMessage(const QDBusMessage& message, const QDBusConnection& connection) override {
+    if (message.member() == QLatin1String("GetUnitByPID")) {
+      pids.push_back(message.arguments().front().toUInt());
+      if (!suppress_pid_reply) {
+        connection.send(message.createReply(QVariant::fromValue(QDBusObjectPath("/org/freedesktop/systemd1/unit/x"))));
+      }
+      return true;
+    }
+    if (message.member() == QLatin1String("GetAll")) {
+      if (on_properties) {
+        on_properties();
+      }
+      const QVariantMap properties{{QStringLiteral("Id"), unit}, {QStringLiteral("Names"), aliases}};
+      connection.send(message.createReply(QVariant::fromValue(properties)));
+      return true;
+    }
     if (message.member() != QLatin1String("ListUnitsByPatterns")) {
       return false;
     }
@@ -81,7 +106,7 @@ class DBusSystemdPortTest : public holonight_packages_testing::HelperBusFixture 
   void startManager() {
     manager_connection_ = std::make_unique<QDBusConnection>(connect(QStringLiteral("systemd")));
     ASSERT_TRUE(manager_connection_->registerVirtualObject(QStringLiteral("/org/freedesktop/systemd1"), &manager_,
-                                                           QDBusConnection::SingleNode));
+                                                           QDBusConnection::SubPath));
     ASSERT_TRUE(manager_connection_->registerService(QStringLiteral("org.freedesktop.systemd1")));
   }
   DBusSystemdPort port() {
@@ -94,10 +119,39 @@ class DBusSystemdPortTest : public holonight_packages_testing::HelperBusFixture 
   template <typename Call>
   auto onWorker(Call call) {
     std::optional<decltype(call())> result;
-    std::thread worker([&] { result.emplace(call()); });
-    EXPECT_TRUE(QTest::qWaitFor([&result] { return result.has_value(); }, 5000));
+    std::atomic<bool> complete = false;
+    std::thread worker([&] {
+      result.emplace(call());
+      complete.store(true);
+    });
+    EXPECT_TRUE(QTest::qWaitFor([&complete] { return complete.load(); }, 5000));
     worker.join();
     return std::move(*result);
+  }
+
+  static void writeFixture(const QString& path, const QByteArray& content) {
+    QFile file(path);
+    ASSERT_TRUE(file.open(QIODevice::WriteOnly));
+    ASSERT_EQ(file.write(content), content.size());
+  }
+
+  static void setProcess(const QTemporaryDir& root, int ticks) {
+    ASSERT_TRUE(QDir(root.path()).mkpath(QStringLiteral("42")));
+    writeFixture(root.filePath(QStringLiteral("42/status")),
+                 "Name:\twireplumber\nUid:\t" + QByteArray::number(getuid()) + "\n");
+    writeFixture(root.filePath(QStringLiteral("42/stat")),
+                 "42 (process name) S" + QByteArray(" 0").repeated(18) + " " + QByteArray::number(ticks));
+  }
+
+  auto resolve(const QTemporaryDir& root, const QStringList& dirs = {}) {
+    auto adapter = port();
+    return onWorker([&] {
+      holonight_packages_advisor::AdvisorReport report;
+      report.affected_processes.push_back(
+          {.pid = 42, .start_ticks = 123, .name = "wireplumber", .file = "/usr/lib/libpipewire.so"});
+      adapter.resolvePostTargets(report, root.path().toStdString(), getuid(), {}, dirs);
+      return report;
+    });
   }
 
   FakeSystemdManager manager_;
@@ -162,6 +216,73 @@ TEST_F(DBusSystemdPortTest, AMissingManagerIsNotRunningAndAMissingBusIsNoBus) {
   const auto unreachable = no_bus.failedUnits(SystemdScope::System);
   ASSERT_FALSE(unreachable.has_value());
   EXPECT_EQ(unreachable.error().kind, SystemdError::Kind::NoBus);
+}
+
+TEST_F(DBusSystemdPortTest, ResolvesWirePlumberThroughTheUserManager) {
+  startManager();
+  QTemporaryDir root;
+  setProcess(root, 123);
+  const auto report = resolve(root);
+  ASSERT_EQ(report.restart_services.size(), 1U);
+  EXPECT_EQ(report.restart_services[0].scope, holonight_packages_advisor::Scope::User);
+  EXPECT_EQ(report.restart_services[0].unit, "wireplumber.service");
+  EXPECT_TRUE(report.affected_processes[0].resolved);
+  EXPECT_EQ(manager_.pids, QList<uint>{42});
+}
+
+TEST_F(DBusSystemdPortTest, LeavesExitedOrReusedProcessesAsEvidence) {
+  startManager();
+  QTemporaryDir root;
+  EXPECT_FALSE(resolve(root).affected_processes[0].resolved);
+  setProcess(root, 456);
+  EXPECT_FALSE(resolve(root).affected_processes[0].resolved);
+  EXPECT_TRUE(manager_.pids.empty());
+
+  setProcess(root, 123);
+  manager_.on_properties = [&] { setProcess(root, 456); };
+  const auto report = resolve(root);
+  EXPECT_FALSE(report.affected_processes[0].resolved);
+  EXPECT_TRUE(report.restart_services.empty());
+}
+
+TEST_F(DBusSystemdPortTest, LeavesEvidenceWhenManagersAreMissingOrLookupTimesOut) {
+  QTemporaryDir root;
+  setProcess(root, 123);
+  EXPECT_FALSE(resolve(root).affected_processes[0].resolved);
+  DBusSystemdPort no_bus([](SystemdScope, const QString& name) {
+    return QDBusConnection::connectToBus(QStringLiteral("unix:path=/nonexistent/holonight-test-bus"), name);
+  });
+  holonight_packages_advisor::AdvisorReport report;
+  report.affected_processes.push_back(
+      {.pid = 42, .start_ticks = 123, .name = "wireplumber", .file = "/usr/lib/libpipewire.so"});
+  no_bus.resolvePostTargets(report, root.path().toStdString(), getuid(), {}, {});
+  EXPECT_FALSE(report.affected_processes[0].resolved);
+
+  startManager();
+  manager_.suppress_pid_reply = true;
+  EXPECT_FALSE(resolve(root).affected_processes[0].resolved);
+  EXPECT_EQ(manager_.pids, QList<uint>{42});
+}
+
+TEST_F(DBusSystemdPortTest, DesktopAliasesNeedOneLaunchableIdentity) {
+  startManager();
+  QTemporaryDir root;
+  setProcess(root, 123);
+  manager_.unit = QStringLiteral("canonical.scope");
+  manager_.aliases = {QStringLiteral("app-KDE-org.example.Reader-123.scope")};
+  const auto entry = QByteArray("[Desktop Entry]\nType=Application\nName=Reader\nExec=reader\n");
+  writeFixture(root.filePath(QStringLiteral("org.example.Reader.desktop")), entry);
+  const auto confirmed = resolve(root, {root.path()});
+  ASSERT_EQ(confirmed.reopen_apps.size(), 1U);
+  EXPECT_EQ(confirmed.reopen_apps[0].id, "org.example.Reader.desktop");
+  EXPECT_EQ(confirmed.reopen_apps[0].name, "Reader");
+  EXPECT_TRUE(confirmed.affected_processes[0].resolved);
+
+  writeFixture(root.filePath(QStringLiteral("KDE-org.example.Reader.desktop")), entry);
+  const auto ambiguous = resolve(root, {root.path()});
+  EXPECT_TRUE(ambiguous.reopen_apps.empty());
+  EXPECT_FALSE(ambiguous.affected_processes[0].resolved);
+  EXPECT_TRUE(ambiguous.restart_services.empty());
 }
 
 TEST(QtConcurrentWorkRunner, WorkRunsOnAPoolThreadAndDoneOnTheOwnerThread) {

@@ -30,11 +30,13 @@ std::vector<advisor::ExtraRule> newsRules(const AdvisorNewsSource& news) {
 
 AdvisorService::AdvisorService(WorkRunner& runner,
                                std::shared_ptr<const holonight_packages_platform::HostFactsCollector> collector,
-                               holonight_packages_platform::HookFileReader hook_reader, AdvisorNewsSource news)
+                               holonight_packages_platform::HookFileReader hook_reader, AdvisorNewsSource news,
+                               ResolvePostTargets resolve_post_targets)
     : runner_(&runner),
       collector_(std::move(collector)),
       hook_reader_(std::move(hook_reader)),
-      news_(std::move(news)) {}
+      news_(std::move(news)),
+      resolve_post_targets_(std::move(resolve_post_targets)) {}
 
 AdvisorService::~AdvisorService() {
   *alive_ = false;
@@ -119,12 +121,16 @@ void AdvisorService::startPostReport(ChangeSet changes, holonight_packages_domai
       .report = {},
   });
   runner_->run(
-      [job, collector = collector_, reader = hook_reader_, news = news_, stop = post_.stop.get_token()] {
+      [job, collector = collector_, reader = hook_reader_, news = news_, resolve = resolve_post_targets_,
+       stop = post_.stop.get_token()] {
         const auto host = collector->collect(CollectPurpose::PostReport, job->changes, stop);
         holonight_packages_platform::classifyFailedHooks(job->facts, reader);
         const auto extra = newsRules(news);
         job->report = advisor::advise(advisor::Phase::Post, job->changes, host,
                                       job->baseline ? &*job->baseline : nullptr, &job->facts, extra);
+        if (resolve && !stop.stop_requested()) {
+          resolve(job->report, stop);
+        }
       },
       [this, alive = std::weak_ptr<bool>(alive_), generation = post_.generation, job, done = std::move(done)] {
         if (alive.expired() || generation != post_.generation) {

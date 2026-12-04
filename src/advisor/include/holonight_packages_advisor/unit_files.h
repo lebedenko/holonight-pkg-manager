@@ -22,6 +22,8 @@ struct ShippedUnit {
   bool operator==(const ShippedUnit&) const = default;
 };
 
+[[nodiscard]] bool isLiteralServiceUnit(std::string_view unit);
+
 // The .service units a package's file list ships under usr/lib/systemd/{system,user} (DESIGN D-14). Pure.
 [[nodiscard]] std::vector<ShippedUnit> shippedUnits(std::span<const std::string> files);
 

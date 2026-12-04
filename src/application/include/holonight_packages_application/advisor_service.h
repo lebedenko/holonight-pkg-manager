@@ -9,6 +9,7 @@
 #include "holonight_packages_platform/host_facts_collector.h"
 
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <stop_token>
@@ -27,8 +28,11 @@ struct AdvisorNewsSource {
 
 class AdvisorService final : public AdvisorPort {
  public:
+  using ResolvePostTargets = std::function<void(holonight_packages_advisor::AdvisorReport&, const std::stop_token&)>;
+
   AdvisorService(WorkRunner& runner, std::shared_ptr<const holonight_packages_platform::HostFactsCollector> collector,
-                 holonight_packages_platform::HookFileReader hook_reader, AdvisorNewsSource news = {});
+                 holonight_packages_platform::HookFileReader hook_reader, AdvisorNewsSource news = {},
+                 ResolvePostTargets resolve_post_targets = {});
   ~AdvisorService() override;
   AdvisorService(const AdvisorService&) = delete;
   AdvisorService& operator=(const AdvisorService&) = delete;
@@ -58,6 +62,7 @@ class AdvisorService final : public AdvisorPort {
   std::shared_ptr<const holonight_packages_platform::HostFactsCollector> collector_;
   holonight_packages_platform::HookFileReader hook_reader_;
   AdvisorNewsSource news_;
+  ResolvePostTargets resolve_post_targets_;
   Activity pre_;
   Activity baseline_activity_;
   Activity post_;

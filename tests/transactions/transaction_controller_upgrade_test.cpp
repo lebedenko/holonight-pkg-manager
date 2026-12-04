@@ -226,7 +226,8 @@ TEST_F(TransactionControllerUpgrade, ASuccessWithTheKeyringSaysSo) {
           .new_version = "2",
       },
   }));
-  EXPECT_TRUE(controller.message().contains(messages::upgradeText(messages::UpgradeKey::Succeeded)));
+  EXPECT_EQ(controller.title(), QStringLiteral("System updated"));
+  EXPECT_TRUE(controller.message().startsWith(QStringLiteral("1 package")));
   EXPECT_TRUE(controller.message().contains(messages::upgradeText(messages::UpgradeKey::KeyringUpdated)));
   EXPECT_EQ(refresh.upgradeCount(), 1);
 }

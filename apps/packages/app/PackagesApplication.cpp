@@ -38,6 +38,7 @@
 #include <QQmlError>
 #include <QQuickView>
 #include <QScreen>
+#include <QStandardPaths>
 #include <QVariant>
 
 #include <algorithm>
@@ -128,6 +129,7 @@ PackagesApplication::PackagesApplication(int& argc, char** argv) : QGuiApplicati
   const std::string release = ::uname(&host) == 0
                                   ? std::string(std::begin(host.release), std::ranges::find(host.release, '\0'))
                                   : std::string();
+  const auto advisor_systemd = std::make_shared<DBusSystemdPort>();
   advisor_service_ = std::make_unique<holonight_packages_application::AdvisorService>(
       *advisor_runner_,
       holonight_packages_platform::makeSystemCollector({
@@ -136,7 +138,7 @@ PackagesApplication::PackagesApplication(int& argc, char** argv) : QGuiApplicati
           .uid = static_cast<std::uint32_t>(::getuid()),
           .packages = std::make_shared<holonight_packages_backends::AlpmLocalPackageFactsSource>(
               holonight_packages_backends::kDefaultPacmanRoot, holonight_packages_backends::kDefaultPacmanDatabasePath),
-          .systemd = std::make_shared<DBusSystemdPort>(),
+          .systemd = advisor_systemd,
       }),
       &holonight_packages_platform::readHookFile,
       // arch-news-matching (DESIGN 5.8): the GUI only reads arch-news.json, which holonight-packaged writes. Without
@@ -146,6 +148,10 @@ PackagesApplication::PackagesApplication(int& argc, char** argv) : QGuiApplicati
               cache_dir.has_value() ? *cache_dir / std::string(holonight_packages_persistence::kNewsCacheFileName)
                                     : std::filesystem::path()),
           .clock = std::make_shared<holonight_packages_application::SystemClock>(),
+      },
+      [advisor_systemd, uid = static_cast<std::uint32_t>(::getuid())](auto& report, const auto& stop) {
+        advisor_systemd->resolvePostTargets(report, "/proc", uid, stop,
+                                            QStandardPaths::standardLocations(QStandardPaths::ApplicationsLocation));
       });
   advisor_controller_ = std::make_unique<AdvisorController>(*advisor_service_);
   transaction_controller_->setAdvisor(advisor_controller_.get());

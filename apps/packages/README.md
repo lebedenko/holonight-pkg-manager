@@ -66,7 +66,7 @@ and back in, reboot recommended, reboot strongly recommended, and manual interve
 - **After** (`Detected: …`). The result page shows the card below the outcome whenever the change began, also when it
   failed. It adds what the helper saw while the change ran: `.pacnew` and `.pacsave` files (with a "Copy path" action),
   hooks and install scripts that reported an error (a failed initramfs or boot loader hook says "do not reboot until
-  fixed"), units that failed after the change, applications still running replaced files, and a running kernel whose
+  fixed"), units that failed after the change, processes still using replaced files, and a running kernel whose
   modules are gone.
 - **Details** expands a scrollable list of findings and evidence, tasks, and coverage notes. A note names what the
   advisor could not inspect, such as a process memory map or a systemd manager. With partial coverage and no
@@ -81,6 +81,13 @@ saying "manual intervention" is a *Manual intervention required* finding; any ot
 change, is information. A news finding shows its publication date and an **Open article** button that opens the
 `https` link in the desktop browser; the GUI itself sends no request. Coverage notes say when the cache is missing,
 stale, failed to refresh, or disabled: silence is not "no news".
+
+The result and **Last update report** show confirmed system and user services with copyable restart
+commands. Run user service commands from the affected user's session. Confirmed desktop applications
+show **Close and reopen**, and unverified processes appear with their PID and replaced file in
+**Detection details**. Newly failed units prompt you to review their status. Successful system upgrades
+show the actual changed-package count and a **Show changed packages** disclosure.
+See [Actionable post-update reports](../../docs/sdd/post-update-actions/DESIGN.md).
 
 The card offers no reboot, log-out, restart or merge action. The rules, their evidence and the three fixed name lists
 are described in `docs/sdd/deterministic-advisor/DESIGN.md` section 8.

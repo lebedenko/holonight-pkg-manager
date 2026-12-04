@@ -3,6 +3,7 @@
 #include "holonight_packages_advisor/level.h"
 
 #include <chrono>
+#include <cstdint>
 #include <optional>
 #include <string>
 #include <vector>
@@ -50,6 +51,28 @@ struct CoverageNote {
   bool operator==(const CoverageNote&) const = default;
 };
 
+enum class Scope : std::uint8_t { System, User };
+
+struct ServiceTarget {
+  Scope scope;
+  std::string unit;
+
+  auto operator<=>(const ServiceTarget&) const = default;
+};
+
+struct ProcessTarget {
+  std::int32_t pid;
+  std::uint64_t start_ticks;
+  std::string name;
+  std::string file;
+  bool resolved = false;
+};
+
+struct DesktopTarget {
+  std::string id;
+  std::string name;
+};
+
 struct AdvisorReport {
   Phase phase = Phase::Pre;
   Level overall = Level::None;
@@ -57,6 +80,11 @@ struct AdvisorReport {
   std::vector<Finding> findings;  // level descending (info last), then rule order
   std::vector<Task> tasks;
   std::vector<CoverageNote> coverage;
+
+  std::vector<ServiceTarget> restart_services;
+  std::vector<ServiceTarget> failed_services;
+  std::vector<ProcessTarget> affected_processes;
+  std::vector<DesktopTarget> reopen_apps;
 
   [[nodiscard]] bool partial() const noexcept { return !coverage.empty(); }
 };

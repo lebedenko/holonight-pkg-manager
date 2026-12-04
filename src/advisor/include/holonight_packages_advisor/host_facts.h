@@ -60,8 +60,6 @@ struct ProcessTable {
   std::uint32_t not_inspected = 0;
 };
 
-enum class Scope : std::uint8_t { System, User };
-
 struct UnitState {
   std::string name;
   Scope scope = Scope::System;

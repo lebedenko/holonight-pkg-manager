@@ -26,6 +26,9 @@ void ruleU1(const RuleContext& context, RuleOutput& out) {
             (state.active_state != "active" && state.active_state != "reloading")) {
           continue;
         }
+        if (context.phase == Phase::Post) {
+          out.restartServices().push_back({.scope = state.scope, .unit = state.name});
+        }
         finding.evidence.push_back({.label = "Unit", .value = state.name});
         finding.evidence.push_back({.label = "Manager", .value = std::string(scopeName(state.scope))});
         finding.evidence.push_back({.label = "Package", .value = change.name});

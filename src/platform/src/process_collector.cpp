@@ -36,7 +36,10 @@ std::uint64_t startTicks(std::string_view stat) {
   }
   std::istringstream fields{std::string(stat.substr(close + 1))};
   std::string field;
-  for (int number = 3; number <= kStartTimeField && fields >> field; ++number) {
+  for (int number = 3; number <= kStartTimeField; ++number) {
+    if (!(fields >> field)) {
+      return 0;
+    }
   }
   std::uint64_t ticks = 0;
   std::from_chars(field.data(), std::to_address(field.end()), ticks);
@@ -149,14 +152,20 @@ class ProcessCollector final : public FactCollector {
     if (realUid("\n" + *status) != uid_) {
       return;  // another user's process is never inspected
     }
+    const auto start = startTicks(readText(directory / "stat").value_or(""));
     const auto maps = readText(directory / "maps");
     if (!maps) {
       ++table.not_inspected;  // vanished, or not dumpable
       return;
     }
+    const auto end = startTicks(readText(directory / "stat").value_or(""));
+    if (!all_maps && start != end) {
+      ++table.not_inspected;
+      return;
+    }
     ProcessEntry process{
         .pid = pid,
-        .start_ticks = startTicks(readText(directory / "stat").value_or("")),
+        .start_ticks = end,
         .name = std::string(trimmed(readText(directory / "comm").value_or(""))),
         .mapped = {},
         .deleted = {},
@@ -191,6 +200,17 @@ class ProcessCollector final : public FactCollector {
 };
 
 }  // namespace
+
+bool matchesProcess(const std::filesystem::path& proc_root, std::uint32_t uid,
+                    const holonight_packages_advisor::ProcessTarget& process) {
+  if (process.pid <= 0 || process.start_ticks == 0) {
+    return false;
+  }
+  const auto directory = proc_root / std::to_string(process.pid);
+  const auto status = readText(directory / "status");
+  return status && realUid("\n" + *status) == uid &&
+         startTicks(readText(directory / "stat").value_or("")) == process.start_ticks;
+}
 
 std::unique_ptr<FactCollector> makeProcessCollector(std::filesystem::path proc_root, std::uint32_t uid) {
   return std::make_unique<ProcessCollector>(std::move(proc_root), uid);

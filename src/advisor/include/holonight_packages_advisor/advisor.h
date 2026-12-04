@@ -34,7 +34,16 @@ class RuleOutput {
   [[nodiscard]] std::vector<Task>& tasks() noexcept { return tasks_; }
   [[nodiscard]] std::vector<CoverageNote>& coverage() noexcept { return coverage_; }
 
+  [[nodiscard]] std::vector<ServiceTarget>& restartServices() noexcept { return restart_services_; }
+
+  [[nodiscard]] std::vector<ServiceTarget>& failedServices() noexcept { return failed_services_; }
+
+  [[nodiscard]] std::vector<ProcessTarget>& affectedProcesses() noexcept { return affected_processes_; }
+
  private:
+  std::vector<ProcessTarget> affected_processes_;
+  std::vector<ServiceTarget> failed_services_;
+  std::vector<ServiceTarget> restart_services_;
   std::vector<Finding> findings_;
   std::vector<Task> tasks_;
   std::vector<CoverageNote> coverage_;

@@ -76,6 +76,49 @@ TEST(AdvisorReportView, APreReportWithNothingToShowIsHiddenAndPartialCoverageIsS
   EXPECT_EQ(post.headline(), QStringLiteral("No action needed"));
 }
 
+TEST(AdvisorReportView, PostActionsMergeByManagerAndKeepUrgentFindingsFirst) {
+  using holonight_packages_advisor::Phase;
+  using holonight_packages_advisor::Scope;
+  auto report = reportWith({{"P2", Level::ManualIntervention}, {"P3", Level::RestartServices}}, {}, Phase::Post);
+  report.restart_services = {
+      {.scope = Scope::System, .unit = "wireplumber.service"},
+      {.scope = Scope::User, .unit = "wireplumber.service"},
+      {.scope = Scope::User, .unit = "wireplumber.service"},
+      {.scope = Scope::System, .unit = "bad*.service"},
+      {.scope = Scope::System, .unit = "failed.service"},
+      {.scope = Scope::System, .unit = R"(dev-a\x2db.service)"},
+  };
+  report.failed_services = {{.scope = Scope::System, .unit = "failed.service"}};
+  report.affected_processes.push_back(
+      {.pid = 42, .start_ticks = 123, .name = "unverified", .file = "/usr/lib/libfoo.so"});
+
+  AdvisorReportView view(false);
+  view.setReport(report);
+  EXPECT_EQ(view.headline(), QStringLiteral("Manual intervention required"));
+  EXPECT_EQ(view.reasonLine(), QStringLiteral("Detected: P2"));
+  const auto rows = view.actionRows();
+  EXPECT_EQ(rows.first().toMap().value(QStringLiteral("text")).toString(),
+            QStringLiteral("Review status of failed.service (system)"));
+  QStringList commands;
+  for (const auto& row : rows) {
+    const auto command = row.toMap().value(QStringLiteral("command")).toString();
+    if (!command.isEmpty()) {
+      commands.push_back(command);
+    }
+  }
+  EXPECT_THAT(commands, ElementsAre(QStringLiteral(R"(sudo systemctl restart -- 'dev-a\x2db.service')"),
+                                    QStringLiteral("sudo systemctl restart -- wireplumber.service"),
+                                    QStringLiteral("systemctl --user restart -- wireplumber.service")));
+  EXPECT_EQ(rows.last().toMap().value(QStringLiteral("text")).toString(),
+            QStringLiteral("Process still using replaced files"));
+  EXPECT_EQ(view.detailRows().last().toMap().value(QStringLiteral("explanation")).toString(),
+            QStringLiteral("unverified (PID 42) — /usr/lib/libfoo.so"));
+  AdvisorReportView last(false);
+  last.copyFrom(view);
+  EXPECT_EQ(last.actionRows(), rows);
+  EXPECT_EQ(last.detailRows(), view.detailRows());
+}
+
 TEST(AdvisorReportView, EveryLevelHasItsStatusRole) {
   EXPECT_EQ(AdvisorReportView::statusKindOf(Level::None), QStringLiteral("neutral"));
   EXPECT_EQ(AdvisorReportView::statusKindOf(Level::RestartApplication), QStringLiteral("notice"));

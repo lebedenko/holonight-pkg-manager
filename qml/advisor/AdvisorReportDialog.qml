@@ -23,15 +23,28 @@ Controls.Popup {
     contentItem: ColumnLayout {
         spacing: 12
 
-        AdvisorCard {
-            objectName: "advisorLastCard"
-            report: root.advisor !== null ? root.advisor.last : null
-            advisor: root.advisor
-            expanded: true
+        Controls.ScrollView {
+            id: scroll
+
             Layout.fillWidth: true
-            Layout.fillHeight: expanded && hasDetails
-            Layout.minimumHeight: minimumHeight
-            Layout.maximumHeight: implicitHeight
+            Layout.fillHeight: true
+            Layout.minimumHeight: 0
+            Layout.preferredHeight: card.implicitHeight
+            contentWidth: availableWidth
+            contentHeight: card.implicitHeight
+            Controls.ScrollBar.horizontal.policy: Controls.ScrollBar.AlwaysOff
+            clip: true
+
+            AdvisorCard {
+                id: card
+
+                objectName: "advisorLastCard"
+                report: root.advisor !== null ? root.advisor.last : null
+                advisor: root.advisor
+                expanded: true
+                width: scroll.availableWidth
+                height: implicitHeight
+            }
         }
 
         Controls.Button {

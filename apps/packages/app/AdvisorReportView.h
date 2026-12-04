@@ -24,6 +24,8 @@ class AdvisorReportView : public QObject {
   Q_PROPERTY(QString reasonLine READ reasonLine NOTIFY changed)
   Q_PROPERTY(int moreCount READ moreCount NOTIFY changed)
   Q_PROPERTY(bool partial READ partial NOTIFY changed)
+  Q_PROPERTY(bool postReport READ postReport NOTIFY changed)
+  Q_PROPERTY(QVariantList actionRows READ actionRows NOTIFY changed)
   Q_PROPERTY(QVariantList detailRows READ detailRows NOTIFY changed)
   Q_PROPERTY(int findingCount READ findingCount NOTIFY changed)
   Q_PROPERTY(int taskCount READ taskCount NOTIFY changed)
@@ -50,6 +52,8 @@ class AdvisorReportView : public QObject {
   [[nodiscard]] QString reasonLine() const;
   [[nodiscard]] int moreCount() const;
   [[nodiscard]] bool partial() const noexcept { return report_.partial(); }
+  [[nodiscard]] bool postReport() const noexcept { return report_.phase == holonight_packages_advisor::Phase::Post; }
+  [[nodiscard]] QVariantList actionRows() const;
   [[nodiscard]] QVariantList detailRows() const;
   [[nodiscard]] int findingCount() const noexcept { return static_cast<int>(report_.findings.size()); }
   [[nodiscard]] int taskCount() const noexcept { return static_cast<int>(report_.tasks.size()); }

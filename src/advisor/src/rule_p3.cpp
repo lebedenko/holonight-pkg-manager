@@ -30,6 +30,9 @@ void ruleP3(const RuleContext& context, RuleOutput& out) {
     }
     const bool was_failed = std::ranges::any_of(context.baseline->failed_units,
                                                 [&unit](const UnitState& old) { return sameUnit(old, unit); });
+    if (!was_failed) {
+      out.failedServices().push_back({.scope = unit.scope, .unit = unit.name});
+    }
     (was_failed ? before : newly)
         .push_back({.label = was_failed ? "Already failed before the update" : "Newly failed", .value = label(unit)});
   }
@@ -52,7 +55,7 @@ void ruleP3(const RuleContext& context, RuleOutput& out) {
       .severity = Severity::Action,
       .level = Level::RestartServices,
       .title = "units failed after the update",
-      .explanation = "These units were not failed before the update. Check their status and restart them.",
+      .explanation = "These units were not failed before the update. Review their status.",
       .evidence = std::move(newly),
   });
 }

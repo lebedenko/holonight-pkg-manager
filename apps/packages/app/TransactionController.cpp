@@ -174,7 +174,8 @@ QString TransactionController::title() const {
     return {};
   }
   if (flow_.isUpgrade()) {
-    return messages::upgradeText(messages::UpgradeKey::Title);
+    return flow_.state() == FlowState::Succeeded ? tr("System updated")
+                                                 : messages::upgradeText(messages::UpgradeKey::Title);
   }
   const QString name = packageName();
   return flow_.currentRequest().action == PlanAction::Remove ? tr("Remove %1").arg(name) : tr("Install %1").arg(name);
@@ -195,7 +196,9 @@ QString TransactionController::message() const {
     }
     case FlowState::Succeeded:
       if (flow_.isUpgrade()) {
-        return messages::upgradeText(messages::UpgradeKey::Succeeded) + keyringNote;
+        const int count = result_rows_->rowCount();
+        const auto changed = count == 1 ? tr("1 package changed.") : tr("%1 packages changed.").arg(count);
+        return changed + keyringNote;
       }
       return messages::noteText(messages::Note::Succeeded);
     case FlowState::Cancelled:
