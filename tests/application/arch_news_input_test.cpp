@@ -55,10 +55,14 @@ TEST_F(NewsInputTest, AvailableCacheCarriesItemsTimesAndError) {
   NewsCache cache;
   cache.checked_at = kNow - std::chrono::hours{2};
   cache.last_error = "HTTP 503";
-  cache.items = {{.guid = "g",
-                  .title = "glibc news",
-                  .link = "https://archlinux.org/news/g/",
-                  .published = kNow - std::chrono::days{1}}};
+  cache.items = {
+      {
+          .guid = "g",
+          .title = "glibc news",
+          .link = "https://archlinux.org/news/g/",
+          .published = kNow - std::chrono::days{1},
+      },
+  };
   JsonNewsCacheStore store(file());
   ASSERT_TRUE(store.save(cache).has_value());
   const auto input = buildNewsInput(store, kNow);

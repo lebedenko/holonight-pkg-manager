@@ -18,10 +18,12 @@ using std::chrono::hours;
 constexpr NewsTime kNow{std::chrono::sys_days{std::chrono::year{2026} / 12 / 3}};
 
 NewsItem item(const std::string& guid, std::string title, NewsTime published) {
-  return {.guid = guid,
-          .title = std::move(title),
-          .link = "https://archlinux.org/news/" + guid + "/",
-          .published = published};
+  return {
+      .guid = guid,
+      .title = std::move(title),
+      .link = "https://archlinux.org/news/" + guid + "/",
+      .published = published,
+  };
 }
 
 std::vector<std::string> guids(const NewsCache& cache) {

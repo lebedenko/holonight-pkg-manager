@@ -828,8 +828,11 @@ TEST_F(RuntimeAdvisorCard, ANewsFindingShowsItsDateAndOpensOnlyItsArticle) {
     }
   };
   collect(collect, find("advisorPreCard"));
-  const QSet<QString> allowed{QStringLiteral("advisorExpandButton"), QStringLiteral("advisorCopyButton"),
-                              QStringLiteral("advisorNewsLink")};
+  const QSet<QString> allowed{
+      QStringLiteral("advisorExpandButton"),
+      QStringLiteral("advisorCopyButton"),
+      QStringLiteral("advisorNewsLink"),
+  };
   EXPECT_TRUE(kinds.contains(QStringLiteral("advisorCopyButton")));
   EXPECT_TRUE(allowed.contains(kinds)) << kinds.values().join(u',').toStdString();
 }
@@ -856,13 +859,17 @@ class RuntimeNewsFacts final : public platform::FactCollector {
   [[nodiscard]] std::string_view id() const noexcept override { return "runtime fixture"; }
   [[nodiscard]] bool wanted(platform::CollectPurpose /*purpose*/) const noexcept override { return true; }
   [[nodiscard]] std::expected<void, platform::CollectorError> collect(platform::CollectContext& context) override {
-    context.host->packages = {{.name = "vim",
-                               .version = "9.1-1",
-                               .files = {},
-                               .depends = {},
-                               .provides = {},
-                               .dkms_trees = {},
-                               .install_date = (kPublished - std::chrono::days{1}).time_since_epoch().count()}};
+    context.host->packages = {
+        {
+            .name = "vim",
+            .version = "9.1-1",
+            .files = {},
+            .depends = {},
+            .provides = {},
+            .dkms_trees = {},
+            .install_date = (kPublished - std::chrono::days{1}).time_since_epoch().count(),
+        },
+    };
     return {};
   }
 };
@@ -876,10 +883,12 @@ class RuntimeCachedNewsCard : public RuntimeAdvisorCard, public testing::WithPar
         directory_.filePath(QStringLiteral("arch-news.json")).toStdString());
     NewsCache cache;
     cache.checked_at = kNewsNow;
-    cache.items.push_back({.guid = "runtime-news",
-                           .title = "vim and gpm require manual intervention",
-                           .link = GetParam(),
-                           .published = kPublished});
+    cache.items.push_back({
+        .guid = "runtime-news",
+        .title = "vim and gpm require manual intervention",
+        .link = GetParam(),
+        .published = kPublished,
+    });
     ASSERT_TRUE(store->save(cache).has_value());
 
     std::vector<std::unique_ptr<platform::FactCollector>> facts;
@@ -888,7 +897,9 @@ class RuntimeCachedNewsCard : public RuntimeAdvisorCard, public testing::WithPar
     advisor_service_ = std::make_unique<holonight_packages_application::AdvisorService>(
         runner_, std::make_shared<platform::HostFactsCollector>(std::move(facts)), platform::HookFileReader{},
         holonight_packages_application::AdvisorNewsSource{
-            .store = store, .clock = std::make_shared<holonight_packages_testing::FakeClock>(kNewsNow)});
+            .store = store,
+            .clock = std::make_shared<holonight_packages_testing::FakeClock>(kNewsNow),
+        });
     advisor_ = std::make_unique<AdvisorController>(*advisor_service_);
     controller_->setAdvisor(advisor_.get());
   }

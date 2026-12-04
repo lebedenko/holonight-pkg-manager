@@ -189,10 +189,12 @@ domain::NewsCache cacheOf100() {
   for (int i = 0; i < kItems; ++i) {
     std::string title = i % 3 == 0 ? packageName(i) + " update requires manual intervention" : "Unrelated news item";
     title += " " + std::string(static_cast<std::size_t>(120 - std::min<std::size_t>(120, title.size())), 'x');
-    cache.items.push_back({.guid = "tag:archlinux.org,2026:/news/bench-" + std::to_string(i) + "/",
-                           .title = std::move(title),
-                           .link = "https://archlinux.org/news/bench-" + std::to_string(i) + "/",
-                           .published = kNow - days{i * 3}});
+    cache.items.push_back({
+        .guid = "tag:archlinux.org,2026:/news/bench-" + std::to_string(i) + "/",
+        .title = std::move(title),
+        .link = "https://archlinux.org/news/bench-" + std::to_string(i) + "/",
+        .published = kNow - days{i * 3},
+    });
   }
   return cache;
 }
@@ -201,11 +203,13 @@ std::vector<advisor::Change> upgradeOf300() {
   std::vector<advisor::Change> changes;
   changes.reserve(kPackages);
   for (int i = 0; i < kPackages; ++i) {
-    changes.push_back({.name = packageName(i),
-                       .old_version = "1-1",
-                       .new_version = "2-1",
-                       .kind = advisor::ChangeKind::Upgrade,
-                       .replaced_by = {}});
+    changes.push_back({
+        .name = packageName(i),
+        .old_version = "1-1",
+        .new_version = "2-1",
+        .kind = advisor::ChangeKind::Upgrade,
+        .replaced_by = {},
+    });
   }
   return changes;
 }

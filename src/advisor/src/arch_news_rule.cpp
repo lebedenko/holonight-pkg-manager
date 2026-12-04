@@ -138,9 +138,10 @@ Finding findingFor(const NewsItem& item, std::vector<std::string> packages, Phas
 void cacheNotes(const NewsRuleInput& input, RuleOutput& out) {
   if (input.checked_at.has_value() && input.now - *input.checked_at > kStaleAfter) {
     const auto hours = std::chrono::duration_cast<std::chrono::hours>(input.now - *input.checked_at).count();
-    out.coverage(
-        {.source = std::string(kSource),
-         .text = "Arch News matching may be incomplete: the news cache is " + std::to_string(hours) + " hours old."});
+    out.coverage({
+        .source = std::string(kSource),
+        .text = "Arch News matching may be incomplete: the news cache is " + std::to_string(hours) + " hours old.",
+    });
   }
   if (!input.last_error.empty()) {
     out.coverage(
@@ -194,10 +195,11 @@ void runArchNews(const NewsRuleInput& input, const RuleContext& context, RuleOut
     }
   }
   if (unknown > 0) {  // D-8
-    out.coverage({.source = std::string(kSource),
-                  .text = "Install dates were unavailable for " + std::to_string(unknown) +
-                          (unknown == 1 ? " package" : " packages") +
-                          "; the news of the last 30 days was used for them."});
+    out.coverage({
+        .source = std::string(kSource),
+        .text = "Install dates were unavailable for " + std::to_string(unknown) +
+                (unknown == 1 ? " package" : " packages") + "; the news of the last 30 days was used for them.",
+    });
   }
 }
 

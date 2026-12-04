@@ -79,7 +79,11 @@ std::optional<NewsItem> parseItem(const QJsonValue& value) {
     return std::nullopt;
   }
   return NewsItem{
-      .guid = std::move(*guid), .title = std::move(*title), .link = std::move(*link), .published = *published};
+      .guid = std::move(*guid),
+      .title = std::move(*title),
+      .link = std::move(*link),
+      .published = *published,
+  };
 }
 
 // Optional metadata: absent is fine, present must be well-formed.

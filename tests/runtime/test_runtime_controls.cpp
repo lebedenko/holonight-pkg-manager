@@ -215,8 +215,10 @@ class ExploreStartup : public RuntimeControls {
  protected:
   void SetUp() override {
     holonight_packages_domain::ExploreSnapshot snapshot;
-    snapshot.packages = {{.name = "fixture-app", .repository = "extra"},
-                         {.name = "tool", .repository = "extra", .description = "fixture"}};
+    snapshot.packages = {
+        {.name = "fixture-app", .repository = "extra"},
+        {.name = "tool", .repository = "extra", .description = "fixture"},
+    };
     loadWorkspace({{QStringLiteral("currentPage"), QStringLiteral("explore")}}, std::move(snapshot));
   }
 };

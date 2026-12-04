@@ -29,8 +29,12 @@ TEST(ArchNewsReplyTest, OnlyTransportSuccessCanUpdateOrRenewTheCache) {
     EXPECT_EQ(classifyNewsReply(200, QNetworkReply::NoError, conditional), NewsReply::Feed);
     EXPECT_EQ(classifyNewsReply(304, QNetworkReply::NoError, conditional),
               conditional ? NewsReply::NotModified : NewsReply::HttpFailure);
-    for (auto error : {QNetworkReply::RemoteHostClosedError, QNetworkReply::UnknownContentError,
-                       QNetworkReply::ProtocolFailure, QNetworkReply::ServiceUnavailableError}) {
+    for (auto error : {
+             QNetworkReply::RemoteHostClosedError,
+             QNetworkReply::UnknownContentError,
+             QNetworkReply::ProtocolFailure,
+             QNetworkReply::ServiceUnavailableError,
+         }) {
       EXPECT_EQ(classifyNewsReply(200, error, conditional), NewsReply::NetworkFailure);
       EXPECT_EQ(classifyNewsReply(304, error, conditional), NewsReply::NetworkFailure);
     }
@@ -72,12 +76,14 @@ class NewsFetchTest : public ::testing::Test {
 
   // Runs one fetch to completion and returns its result.
   NewsFetchResult run(const QUrl& url, std::chrono::milliseconds timeout = std::chrono::seconds{5}) {
-    ArchNewsFetcher fetcher({.url = url,
-                             .url_rejection = rejection_,
-                             .timeout = timeout,
-                             .now = [this] { return now_; },
-                             .enabled = [this] { return enabled_; },
-                             .store = store_});
+    ArchNewsFetcher fetcher({
+        .url = url,
+        .url_rejection = rejection_,
+        .timeout = timeout,
+        .now = [this] { return now_; },
+        .enabled = [this] { return enabled_; },
+        .store = store_,
+    });
     QSignalSpy spy(&fetcher, &ArchNewsFetcher::finished);
     fetcher.fetch();
     if (spy.isEmpty()) {
@@ -89,8 +95,10 @@ class NewsFetchTest : public ::testing::Test {
   NewsFetchResult run() { return run(server_.url()); }
 
   void seed() {  // a successful first fetch with two items and both validators
-    server_.script({ok(rssFeed(rssItem("a", "A") + rssItem("b", "B")),
-                       {{"ETag", "\"tag-1\""}, {"Last-Modified", "Tue, 02 Dec 2026 08:12:00 GMT"}})});
+    server_.script({
+        ok(rssFeed(rssItem("a", "A") + rssItem("b", "B")),
+           {{"ETag", "\"tag-1\""}, {"Last-Modified", "Tue, 02 Dec 2026 08:12:00 GMT"}}),
+    });
     ASSERT_EQ(run().outcome, NewsFetchOutcome::Updated);
   }
 
@@ -363,12 +371,14 @@ TEST(NewsFetch, CacheIsWrittenNextToTheSnapshotFile) {
   const fs::path snapshot = *cache_dir / holonight_packages_persistence::kSnapshotFileName;
   EXPECT_EQ(news.parent_path(), snapshot.parent_path());
   auto store = std::make_shared<CountingNewsStore>(news);
-  ArchNewsFetcher fetcher({.url = {},
-                           .url_rejection = "x",
-                           .timeout = kArchNewsTimeout,
-                           .now = [] { return kNow; },
-                           .enabled = [] { return true; },
-                           .store = store});
+  ArchNewsFetcher fetcher({
+      .url = {},
+      .url_rejection = "x",
+      .timeout = kArchNewsTimeout,
+      .now = [] { return kNow; },
+      .enabled = [] { return true; },
+      .store = store,
+  });
   QSignalSpy spy(&fetcher, &ArchNewsFetcher::finished);
   fetcher.fetch();
   EXPECT_EQ(spy.size(), 1);
@@ -390,8 +400,13 @@ TEST(NewsOverride, UnsetUsesTheFixedUrl) {
 }
 
 TEST(NewsOverride, RemoteHttpsIsRejectedWithoutARequest) {
-  for (const std::string value : {"https://example.invalid/feeds/news/", "http://192.168.1.10/feed",
-                                  "ftp://127.0.0.1/feed", "not a url", "http://127.0.0.1.evil.example/"}) {
+  for (const std::string value : {
+           "https://example.invalid/feeds/news/",
+           "http://192.168.1.10/feed",
+           "ftp://127.0.0.1/feed",
+           "not a url",
+           "http://127.0.0.1.evil.example/",
+       }) {
     const FeedUrl resolved = resolveFeedUrl(envWith(value));
     EXPECT_TRUE(resolved.url.isEmpty()) << value;
     EXPECT_EQ(resolved.rejection, "feed URL override rejected") << value;

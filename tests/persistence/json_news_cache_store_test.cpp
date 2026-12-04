@@ -61,14 +61,18 @@ NewsCache sample() {
   cache.etag = "\"5f1c\"";
   cache.last_modified = "Tue, 02 Dec 2026 08:12:00 GMT";
   cache.items = {
-      {.guid = "https://archlinux.org/news/b/",
-       .title = "glibc 2.41 corrupting Discord installation",
-       .link = "https://archlinux.org/news/b/",
-       .published = kNow - days{1}},
-      {.guid = "https://archlinux.org/news/a/",
-       .title = "Manual intervention for pacman",
-       .link = "https://archlinux.org/news/a/",
-       .published = kNow - days{20}},
+      {
+          .guid = "https://archlinux.org/news/b/",
+          .title = "glibc 2.41 corrupting Discord installation",
+          .link = "https://archlinux.org/news/b/",
+          .published = kNow - days{1},
+      },
+      {
+          .guid = "https://archlinux.org/news/a/",
+          .title = "Manual intervention for pacman",
+          .link = "https://archlinux.org/news/a/",
+          .published = kNow - days{20},
+      },
   };
   return cache;
 }
@@ -181,10 +185,12 @@ TEST_F(NewsStoreTest, OversizedMergePreservesReadableHistory) {
   NewsCache cache;
   std::vector<NewsItem> incoming;
   for (int index = 0; index < 400; ++index) {
-    NewsItem item{.guid = std::to_string(index),
-                  .title = std::string(JsonNewsCacheStore::kMaxTitleBytes, 't'),
-                  .link = std::string(JsonNewsCacheStore::kMaxLinkBytes, 'l'),
-                  .published = kNow};
+    NewsItem item{
+        .guid = std::to_string(index),
+        .title = std::string(JsonNewsCacheStore::kMaxTitleBytes, 't'),
+        .link = std::string(JsonNewsCacheStore::kMaxLinkBytes, 'l'),
+        .published = kNow,
+    };
     (index < 200 ? cache.items : incoming).push_back(std::move(item));
   }
   JsonNewsCacheStore store(file());

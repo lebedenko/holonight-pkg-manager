@@ -308,9 +308,11 @@ std::shared_ptr<FakeNewsStore> newsStoreWith(std::vector<domain::NewsItem> items
 }
 
 AdvisorNewsSource newsSource(std::shared_ptr<FakeNewsStore> store) {
-  return {.store = std::move(store),
-          .clock = std::make_shared<holonight_packages_testing::FakeClock>(
-              std::chrono::system_clock::time_point{kNewsNow.time_since_epoch()})};
+  return {
+      .store = std::move(store),
+      .clock = std::make_shared<holonight_packages_testing::FakeClock>(
+          std::chrono::system_clock::time_point{kNewsNow.time_since_epoch()}),
+  };
 }
 
 std::size_t newsFindingCount(const advisor::AdvisorReport& report) {
@@ -321,13 +323,24 @@ TEST(AdvisorService, TheNewsRuleRunsInThePreAndThePostReport) {
   ManualWorkRunner runner;
   advisor::HostFacts script;
   advisor::PackageFacts linux_package = {
-      .name = "linux", .version = "1", .files = {}, .depends = {}, .provides = {}, .dkms_trees = {}, .install_date = 0};
+      .name = "linux",
+      .version = "1",
+      .files = {},
+      .depends = {},
+      .provides = {},
+      .dkms_trees = {},
+      .install_date = 0,
+  };
   linux_package.install_date = (kNewsNow - std::chrono::days{10}).time_since_epoch().count();
   script.packages = {linux_package};
-  auto store = newsStoreWith({{.guid = "g",
-                               .title = "linux requires manual intervention",
-                               .link = "https://archlinux.org/news/g/",
-                               .published = kNewsNow - std::chrono::days{1}}});
+  auto store = newsStoreWith({
+      {
+          .guid = "g",
+          .title = "linux requires manual intervention",
+          .link = "https://archlinux.org/news/g/",
+          .published = kNewsNow - std::chrono::days{1},
+      },
+  });
   AdvisorService service(runner, collectorWith(nullptr, &script), {}, newsSource(store));
 
   std::optional<advisor::AdvisorReport> pre;
@@ -347,13 +360,17 @@ TEST(AdvisorService, TheNewsRuleRunsInThePreAndThePostReport) {
 TEST(AdvisorService, BaselineCarriesInstallDates) {
   ManualWorkRunner runner;
   advisor::HostFacts script;
-  script.packages = {{.name = "linux",
-                      .version = "1",
-                      .files = {},
-                      .depends = {},
-                      .provides = {},
-                      .dkms_trees = {},
-                      .install_date = 1764720000}};
+  script.packages = {
+      {
+          .name = "linux",
+          .version = "1",
+          .files = {},
+          .depends = {},
+          .provides = {},
+          .dkms_trees = {},
+          .install_date = 1764720000,
+      },
+  };
   AdvisorService service(runner, collectorWith(nullptr, &script), {});
   service.captureBaseline(kChanges, [] {});
   ASSERT_TRUE(service.baseline().has_value());

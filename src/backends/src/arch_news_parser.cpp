@@ -46,10 +46,12 @@ std::expected<NewsItem, NewsParseError> finishItem(RawItem raw) {
   if (!published) {
     return std::unexpected(NewsParseError::BadDate);
   }
-  return NewsItem{.guid = std::move(*raw.guid),
-                  .title = std::move(*raw.title),
-                  .link = std::move(*raw.link),
-                  .published = *published};
+  return NewsItem{
+      .guid = std::move(*raw.guid),
+      .title = std::move(*raw.title),
+      .link = std::move(*raw.link),
+      .published = *published,
+  };
 }
 
 class FeedReader {

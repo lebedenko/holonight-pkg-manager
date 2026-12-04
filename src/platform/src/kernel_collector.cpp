@@ -33,8 +33,10 @@ class KernelCollector final : public FactCollector {
       return {};
     }
     if (error || !std::filesystem::is_directory(status)) {
-      return std::unexpected(CollectorError{.message = "Cannot inspect the running kernel's module directory: " +
-                                                       (error ? error.message() : "not a directory")});
+      return std::unexpected(CollectorError{
+          .message =
+              "Cannot inspect the running kernel's module directory: " + (error ? error.message() : "not a directory"),
+      });
     }
     kernel.module_directory = ModuleDirectoryState::Present;
     if (const auto pkgbase = readText(directory / "pkgbase"); pkgbase && !trimmed(*pkgbase).empty()) {

@@ -26,10 +26,12 @@ advisor::NewsRuleInput buildNewsInput(const holonight_packages_domain::NewsCache
   input.last_error = std::move(cache.last_error);
   input.items.reserve(cache.items.size());
   for (auto& item : cache.items) {
-    input.items.push_back({.guid = std::move(item.guid),
-                           .title = std::move(item.title),
-                           .link = std::move(item.link),
-                           .published = item.published});
+    input.items.push_back({
+        .guid = std::move(item.guid),
+        .title = std::move(item.title),
+        .link = std::move(item.link),
+        .published = item.published,
+    });
   }
   return input;
 }

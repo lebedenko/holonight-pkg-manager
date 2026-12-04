@@ -29,11 +29,13 @@ NewsItem news(std::string title, sys_seconds published, std::string link = "http
 }
 
 NewsRuleInput available(std::vector<NewsItem> items) {
-  return {.state = NewsCacheState::Available,
-          .items = std::move(items),
-          .checked_at = kNow - hours{1},
-          .last_error = {},
-          .now = kNow};
+  return {
+      .state = NewsCacheState::Available,
+      .items = std::move(items),
+      .checked_at = kNow - hours{1},
+      .last_error = {},
+      .now = kNow,
+  };
 }
 
 PackageFacts installedAt(std::string name, sys_seconds date) {
@@ -43,11 +45,13 @@ PackageFacts installedAt(std::string name, sys_seconds date) {
 }
 
 Change replacement(std::string name, std::string successor) {
-  return Change{.name = std::move(name),
-                .old_version = "1-1",
-                .new_version = "2-1",
-                .kind = ChangeKind::Replace,
-                .replaced_by = std::move(successor)};
+  return Change{
+      .name = std::move(name),
+      .old_version = "1-1",
+      .new_version = "2-1",
+      .kind = ChangeKind::Replace,
+      .replaced_by = std::move(successor),
+  };
 }
 
 HostFacts hostWith(std::vector<PackageFacts> packages) {
@@ -167,9 +171,11 @@ TEST(NewsMatcher, ValkeyOnlyNamesValkey) {
 TEST(NewsMatcher, VersionTokensAreNotCompared) {
   const auto report =
       preWithNews({upgrade("pacman", "6.1-1", "7.0.1-1")}, hostWith({installedAt("pacman", kInstalled)}),
-                  available({news("Manual intervention for pacman 7.0.0 and local repositories "
-                                  "required",
-                                  kNow - days{1})}));
+                  available({
+                      news("Manual intervention for pacman 7.0.0 and local repositories "
+                           "required",
+                           kNow - days{1}),
+                  }));
   EXPECT_EQ(newsFindings(report).size(), 1U);
 }
 
@@ -286,7 +292,8 @@ TEST(NewsMatcher, PostWithoutBaselineFallsBackToThirtyDays) {
 TEST(NewsRule, ManualInterventionTitleIsActionAndRaisesHeadline) {
   for (const auto& [name, title] : std::vector<std::pair<std::string, std::string>>{
            {"linux-firmware", "linux-firmware >= 20250508.788aadc8-2 requires manual intervention"},
-           {"pacman", "Manual intervention for pacman 7.0.0 and local repositories required"}}) {
+           {"pacman", "Manual intervention for pacman 7.0.0 and local repositories required"},
+       }) {
     const auto report = preOneItem(name, title, kNow - days{1});
     const auto found = newsFindings(report);
     ASSERT_EQ(found.size(), 1U) << title;
@@ -372,8 +379,13 @@ TEST(NewsRule, DisabledGivesTheSingleNote) {
 }
 
 TEST(NewsRule, LastErrorNoteForEachFailureClass) {
-  for (const std::string error : {"request timeout", "HTTP 503", "network error: Connection refused",
-                                  "response larger than 1 MiB", "malformed feed: malformed XML"}) {
+  for (const std::string error : {
+           "request timeout",
+           "HTTP 503",
+           "network error: Connection refused",
+           "response larger than 1 MiB",
+           "malformed feed: malformed XML",
+       }) {
     NewsRuleInput input = available({});
     input.last_error = error;
     EXPECT_THAT(newsNotes(preWithNews({upgrade("vim")}, hostWith({installedAt("vim", kInstalled)}), input)),
