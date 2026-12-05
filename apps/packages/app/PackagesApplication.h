@@ -19,6 +19,12 @@ class ModelListRefresh;
 class TransactionController;
 class WindowCloseGuard;
 class AdvisorController;
+class AurStatusReader;
+class DBusSourcesClient;
+class ExploreSourcesController;
+class ExternalUpdatesModel;
+class ForeignStatusPresenter;
+class LinkOpener;
 class QtConcurrentWorkRunner;
 namespace holonight_packages_application {
 class AdvisorService;
@@ -50,6 +56,14 @@ class PackagesApplication : public QGuiApplication {
   std::unique_ptr<UpdateCheckClient> update_check_client_;
   std::unique_ptr<SnapshotFileReader> snapshot_reader_;
   std::unique_ptr<UpdateCheckModel> update_check_model_;
+  // external-sources-aur (DESIGN 5.7): remote sources, read through holonight-packaged; the QML receives them in
+  // T-A11.
+  std::unique_ptr<DBusSourcesClient> sources_client_;
+  std::unique_ptr<LinkOpener> link_opener_;
+  std::unique_ptr<ExploreSourcesController> explore_sources_;
+  std::unique_ptr<AurStatusReader> aur_status_reader_;
+  std::unique_ptr<ForeignStatusPresenter> foreign_status_;
+  std::unique_ptr<ExternalUpdatesModel> external_updates_model_;
   std::unique_ptr<DBusTransactionService> transaction_service_;
   std::unique_ptr<HistoryModel> history_model_;
   std::unique_ptr<ModelListRefresh> list_refresh_;

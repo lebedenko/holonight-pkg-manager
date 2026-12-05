@@ -9,6 +9,9 @@ add_library(holonight_packages_application STATIC
   src/orphan_package_filter.cpp
   src/plan_service.cpp
   src/plan_store.cpp
+  src/remote_package_source.cpp
+  src/request_limiter.cpp
+  src/source_call_scheduler.cpp
   src/package_size_formatter.cpp
   include/holonight_packages_application/update_monitor.h
   src/snapshot_selection.cpp

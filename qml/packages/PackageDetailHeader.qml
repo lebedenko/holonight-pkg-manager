@@ -14,6 +14,10 @@ ColumnLayout {
     required property string sourceLabel
     required property string repository
     property url iconSource
+    // external-sources-aur: an origin shown instead of the repository/"Foreign" text when non-empty ("AUR", or the
+    // label of a remote source), and the trust level that colours it.
+    property string originLabel: ""
+    property string trust: "distribution"
     property bool showActions: true
     property bool showInstalledIndicator: true
     // "remove" (Installed page) or "install" (Explore page): exactly one transaction control per page (REQ-C-003).
@@ -64,9 +68,11 @@ ColumnLayout {
 
                 PackageOriginBadge {
                     objectName: "packageDetailOriginBadge"
-                    text: root.sourceLabel === "foreign" ? qsTr("Foreign")
-                        : (root.repository.length > 0 ? root.repository : qsTr("Official"))
+                    text: root.originLabel.length > 0 ? root.originLabel
+                        : (root.sourceLabel === "foreign" ? qsTr("Foreign")
+                        : (root.repository.length > 0 ? root.repository : qsTr("Official")))
                     emphasized: root.sourceLabel !== "foreign"
+                    trust: root.trust
                     maximumWidth: badges.width
                     toolTipText: root.sourceLabel !== "foreign" && root.repository.length > 0
                         ? qsTr("Repository: %1").arg(root.repository) : text

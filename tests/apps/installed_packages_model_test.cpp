@@ -276,3 +276,61 @@ TEST(InstalledPackagesModel, ReentrantRefreshWithImmediateFutureStartsExactlyOne
 }
 
 }  // namespace
+
+// external-sources-aur T-031 (REQ-F-032): the origin label is a new role; sourceLabel keeps "official"/"foreign".
+TEST(InstalledPackagesModelTest, SourceLabelRoleIsUnchanged) {
+  auto mock_source = std::make_shared<MockPackageSource>();
+  const std::vector<Package> packages{
+      Package{.name = "bash", .installedVersion = "5.2-1", .sourceType = SourceType::Official, .repository = "core"},
+      Package{.name = "yay", .installedVersion = "12.0-1", .sourceType = SourceType::Foreign},
+      Package{.name = "local-tool", .installedVersion = "1.0-1", .sourceType = SourceType::Foreign},
+  };
+  EXPECT_CALL(*mock_source, enumerateInstalledPackages()).WillOnce(Return(packages));
+  InstalledPackagesModel model(makeUseCase(mock_source));
+  ForeignStatusPresenter presenter;
+  model.setForeignStatus(&presenter);
+  QSignalSpy status_changed(&model, &InstalledPackagesModel::statusChanged);
+  ASSERT_TRUE(status_changed.wait(2000));
+  QSignalSpy data_changed(&model, &InstalledPackagesModel::dataChanged);
+
+  presenter.setStatus(holonight_packages_domain::AurStatus{
+      .link_templates = {},
+      .entries =
+          {
+              holonight_packages_domain::AurEntry{
+                  .name = "yay",
+                  .classification = holonight_packages_domain::AurClassification::UpToDate,
+                  .installed_version = "12.0-1",
+                  .aur_version = "12.0-1",
+              },
+          },
+  });
+
+  EXPECT_EQ(data_changed.count(), 1);
+  ASSERT_EQ(model.rowCount(), 3);
+  auto row_of = [&](const QString& name) {
+    for (int row = 0; row < model.rowCount(); ++row) {
+      if (model.data(model.index(row, 0), InstalledPackagesModel::NameRole).toString() == name) {
+        return row;
+      }
+    }
+    return -1;
+  };
+  const int bash = row_of(QStringLiteral("bash"));
+  const int yay = row_of(QStringLiteral("yay"));
+  const int local_tool = row_of(QStringLiteral("local-tool"));
+  auto value = [&](int row, int role) { return model.data(model.index(row, 0), role); };
+  EXPECT_EQ(value(bash, InstalledPackagesModel::SourceLabelRole).toString(), QStringLiteral("official"));
+  EXPECT_EQ(value(yay, InstalledPackagesModel::SourceLabelRole).toString(), QStringLiteral("foreign"));
+  EXPECT_EQ(value(local_tool, InstalledPackagesModel::SourceLabelRole).toString(), QStringLiteral("foreign"));
+  EXPECT_EQ(value(bash, InstalledPackagesModel::OriginLabelRole).toString(), QString());
+  EXPECT_EQ(value(yay, InstalledPackagesModel::OriginLabelRole).toString(), QStringLiteral("AUR"));
+  EXPECT_EQ(value(local_tool, InstalledPackagesModel::OriginLabelRole).toString(), QStringLiteral("Foreign"));
+  EXPECT_TRUE(value(bash, InstalledPackagesModel::ForeignStatusRole).toMap().isEmpty());
+  EXPECT_EQ(
+      value(yay, InstalledPackagesModel::ForeignStatusRole).toMap().value(QStringLiteral("statusText")).toString(),
+      QStringLiteral("Up to date"));
+  EXPECT_EQ(model.foreignNames(), (QSet<QString>{QStringLiteral("yay"), QStringLiteral("local-tool")}));
+  EXPECT_EQ(model.roleNames().value(InstalledPackagesModel::SourceLabelRole), QByteArrayLiteral("sourceLabel"));
+  EXPECT_EQ(model.roleNames().value(InstalledPackagesModel::OriginLabelRole), QByteArrayLiteral("originLabel"));
+}

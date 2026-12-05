@@ -22,6 +22,11 @@ Rectangle {
     property TransactionController transactionController: null
     // Optional: the History page model (transaction-history). Null leaves the History page empty.
     property HistoryModel historyModel: null
+    // Optional (external-sources-aur): remote sources of Explore, informational external updates, and the opener of
+    // record links. Null leaves each page as it was.
+    property ExploreSourcesController exploreSources: null
+    property ExternalUpdatesModel externalUpdates: null
+    property LinkOpener linkOpener: null
 
     // Installed stays the landing page until the Updates page gains an advisor and update actions.
     property string currentPage: "installed"
@@ -58,6 +63,7 @@ Rectangle {
                 objectName: "installedPage"
                 installedPackagesModel: root.installedPackagesModel
                 transactionController: root.transactionController
+                linkOpener: root.linkOpener
             }
 
             UpdatesView {
@@ -66,12 +72,15 @@ Rectangle {
                 updatesModel: root.updatesModel
                 updateCheckModel: root.updateCheckModel
                 transactionController: root.transactionController
+                externalUpdates: root.externalUpdates
             }
 
             ExploreView {
                 objectName: "explorePage"
+                selected: root.currentPage === "explore"
                 exploreModel: root.exploreModel
                 transactionController: root.transactionController
+                sourcesController: root.exploreSources
             }
 
             HistoryView {

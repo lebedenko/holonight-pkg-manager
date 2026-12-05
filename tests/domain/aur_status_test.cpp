@@ -175,7 +175,7 @@ TEST(AurClassifyTest, AnUninstalledPackageIsDroppedOnlyAfterASuccessfulLookup) {
 
 TEST(AurClassifyTest, ApplyLookupKeepsTheLinkTemplatesAndSortsByName) {
   AurStatus previous;
-  previous.link_templates = {{.label = "View on AUR", .url = "https://aur.archlinux.org/packages/{name}"}};
+  previous.link_templates = {{.label = "View on AUR", .url = "https://aur.example/packages/{name}"}};
   const std::vector<ForeignPackage> foreign{{.name = "a", .version = "1"}, {.name = "b", .version = "1"}};
   const std::vector<LookupBatch> batches{success({"b"}, {aur("b", "1")}), success({"a"}, {aur("a", "1")})};
   const AurStatus status = applyLookup(previous, foreign, batches, kFirst, fakeCompare);

@@ -30,4 +30,6 @@ qlonglong UpdatesAdaptor::dataAsOf() const { return service_->status().dataAsOfE
 
 QString UpdatesAdaptor::lastError() const { return QString::fromStdString(service_->status().lastError); }
 
+QMap<QString, uint> UpdatesAdaptor::externalUpdates() const { return service_->externalUpdates(); }
+
 void UpdatesAdaptor::Refresh() { service_->refresh(); }

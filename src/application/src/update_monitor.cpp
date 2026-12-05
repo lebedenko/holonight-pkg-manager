@@ -75,6 +75,7 @@ void UpdateMonitor::onEvaluationFinished() {
   } else {
     publish(buildUpdateStatus(result, status_));
   }
+  emit evaluationFinished();
 
   if (rerun_) {
     rerun_ = false;

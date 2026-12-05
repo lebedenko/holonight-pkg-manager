@@ -9,7 +9,9 @@
 #include <QDBusVirtualObject>
 #include <QDir>
 #include <QFile>
+#include <QLocale>
 #include <QRegularExpression>
+#include <QScopeGuard>
 #include <QTemporaryDir>
 #include <QThread>
 
@@ -272,17 +274,55 @@ TEST_F(DBusSystemdPortTest, DesktopAliasesNeedOneLaunchableIdentity) {
   manager_.aliases = {QStringLiteral("app-KDE-org.example.Reader-123.scope")};
   const auto entry = QByteArray("[Desktop Entry]\nType=Application\nName=Reader\nExec=reader\n");
   writeFixture(root.filePath(QStringLiteral("org.example.Reader.desktop")), entry);
+  const auto alias = root.filePath(QStringLiteral("KDE-org.example.Reader.desktop"));
+  writeFixture(alias, entry + "Hidden=true\n");
   const auto confirmed = resolve(root, {root.path()});
   ASSERT_EQ(confirmed.reopen_apps.size(), 1U);
   EXPECT_EQ(confirmed.reopen_apps[0].id, "org.example.Reader.desktop");
   EXPECT_EQ(confirmed.reopen_apps[0].name, "Reader");
   EXPECT_TRUE(confirmed.affected_processes[0].resolved);
 
-  writeFixture(root.filePath(QStringLiteral("KDE-org.example.Reader.desktop")), entry);
+  QTemporaryDir higher;
+  writeFixture(higher.filePath(QStringLiteral("org.example.Reader.desktop")), entry + "Hidden=true\n");
+  EXPECT_TRUE(resolve(root, {higher.path(), root.path()}).reopen_apps.empty());
+
+  writeFixture(alias, entry);
   const auto ambiguous = resolve(root, {root.path()});
   EXPECT_TRUE(ambiguous.reopen_apps.empty());
   EXPECT_FALSE(ambiguous.affected_processes[0].resolved);
   EXPECT_TRUE(ambiguous.restart_services.empty());
+}
+
+TEST_F(DBusSystemdPortTest, DesktopNameUsesMessageLocaleWithCountryAndModifierFallbacks) {
+  startManager();
+  QTemporaryDir root;
+  setProcess(root, 123);
+  manager_.unit = QStringLiteral("app-org.example.Reader.service");
+
+  const auto previous_all = qgetenv("LC_ALL");
+  const auto previous_messages = qgetenv("LC_MESSAGES");
+  const auto restore = qScopeGuard([&] {
+    previous_all.isNull() ? qunsetenv("LC_ALL") : qputenv("LC_ALL", previous_all);
+    previous_messages.isNull() ? qunsetenv("LC_MESSAGES") : qputenv("LC_MESSAGES", previous_messages);
+  });
+  const QLocale previous_locale;
+  const auto restore_format = qScopeGuard([&] { QLocale::setDefault(previous_locale); });
+  QLocale::setDefault(QLocale(QStringLiteral("de_DE")));
+  qunsetenv("LC_ALL");
+  qputenv("LC_MESSAGES", "sr_RS.UTF-8@latin");
+  const auto file = root.filePath(QStringLiteral("org.example.Reader.desktop"));
+  const QByteArray base = "[Desktop Entry]\nType=Application\nName=Reader\nName[de_DE]=Leser\nExec=reader\n";
+  QByteArray names;
+  for (const auto& [field, expected] : {std::pair{"Name[sr]=Language\n", "Language"},
+                                        {"Name[sr@latin]=Modifier\n", "Modifier"},
+                                        {"Name[sr_RS]=Country\n", "Country"},
+                                        {"Name[sr_RS@latin]=Exact\n", "Exact"}}) {
+    names += field;
+    writeFixture(file, base + names);
+    const auto result = resolve(root, {root.path()});
+    ASSERT_EQ(result.reopen_apps.size(), 1U);
+    EXPECT_EQ(result.reopen_apps.front().name, expected);
+  }
 }
 
 TEST(QtConcurrentWorkRunner, WorkRunsOnAPoolThreadAndDoneOnTheOwnerThread) {

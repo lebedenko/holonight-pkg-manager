@@ -6,6 +6,7 @@
 
 #include <QDateTime>
 #include <QStringList>
+#include <QVariantMap>
 #include <QtConcurrentRun>
 
 #include <chrono>
@@ -105,6 +106,18 @@ QVariant InstalledPackagesModel::data(const QModelIndex& index, int role) const 
       return static_cast<int>(package.configFileCount);
     case IsOrphanRole:
       return holonight_packages_application::isOrphan(package);
+    case OriginLabelRole:
+      if (package.sourceType != holonight_packages_domain::SourceType::Foreign) {
+        return QString();
+      }
+      return foreign_status_ ? foreign_status_->originLabel(QString::fromStdString(package.name))
+                             : QStringLiteral("Foreign");
+    case ForeignStatusRole:
+      if (package.sourceType != holonight_packages_domain::SourceType::Foreign || !foreign_status_) {
+        return QVariantMap{};
+      }
+      return foreign_status_->status(QString::fromStdString(package.name),
+                                     QString::fromStdString(package.installedVersion));
   }
   return {};
 }
@@ -127,6 +140,8 @@ QHash<int, QByteArray> InstalledPackagesModel::roleNames() const {
       {OptionalDependenciesRole, QByteArrayLiteral("optionalDependencies")},
       {ConfigFileCountRole, QByteArrayLiteral("configFileCount")},
       {IsOrphanRole, QByteArrayLiteral("isOrphan")},
+      {OriginLabelRole, QByteArrayLiteral("originLabel")},
+      {ForeignStatusRole, QByteArrayLiteral("foreignStatus")},
   };
   return role_names;
 }
@@ -241,4 +256,28 @@ void InstalledPackagesModel::setIconResolver(PackageIconResolver* resolver) {
   if (resolver != nullptr && status_ == Status::Loaded) {
     resolver->setInstalledPackages(packages_);
   }
+}
+
+void InstalledPackagesModel::setForeignStatus(ForeignStatusPresenter* presenter) {
+  if (foreign_status_) {
+    disconnect(foreign_status_, nullptr, this, nullptr);
+  }
+  foreign_status_ = presenter;
+  if (presenter != nullptr) {
+    connect(presenter, &ForeignStatusPresenter::changed, this, [this] {
+      if (rowCount() > 0) {
+        emit dataChanged(index(0), index(rowCount() - 1), {OriginLabelRole, ForeignStatusRole});
+      }
+    });
+  }
+}
+
+QSet<QString> InstalledPackagesModel::foreignNames() const {
+  QSet<QString> names;
+  for (const Package& package : packages_) {
+    if (package.sourceType == holonight_packages_domain::SourceType::Foreign) {
+      names.insert(QString::fromStdString(package.name));
+    }
+  }
+  return names;
 }

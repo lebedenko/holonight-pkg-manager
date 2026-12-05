@@ -4,6 +4,7 @@
 #include "holonight_packages_application/update_monitor.h"
 
 #include <QDBusConnection>
+#include <QMap>
 #include <QObject>
 #include <QString>
 
@@ -35,6 +36,13 @@ class UpdateStatusService : public QObject {
   // registration fails; the reason is available from error().
   [[nodiscard]] bool registerOn(const QDBusConnection& connection);
   [[nodiscard]] const QString& error() const { return error_; }
+  [[nodiscard]] QDBusConnection connection() const { return connection_; }
+
+  // external-sources-aur (DESIGN 5.6, REQ-F-010, REQ-F-011): informational updates of external sources, source id ->
+  // count. A change emits PropertiesChanged for ExternalUpdates and then UpdateCheck.StatusChanged once; Count and the
+  // monitor are not touched.
+  void setExternalUpdates(const QMap<QString, uint>& counts);
+  [[nodiscard]] const QMap<QString, uint>& externalUpdates() const { return external_updates_; }
 
  private:
   void emitPropertiesChanged();
@@ -44,4 +52,5 @@ class UpdateStatusService : public QObject {
   holonight_packages_application::UpdateCheckService* check_ = nullptr;
   QDBusConnection connection_;
   QString error_;
+  QMap<QString, uint> external_updates_;
 };

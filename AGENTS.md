@@ -44,7 +44,11 @@ update advisor (links no target) and `platform` holds its Qt-free fact collector
 runs install/remove and system-upgrade plans; `holonight_packages_pacman_config` is the libalpm-free `pacman.conf` parser it shares with
 `backends`. `holonight_packages_news_fetcher` (Qt Network Arch News fetch and parser) is linked only by
 `holonight-packaged` and tests, never by the GUI; `holonight_packages_news_cache` is the libalpm-free JSON store of
-`arch-news.json`, which the GUI only reads (see `docs/sdd/arch-news-matching/`). Preserve the current ownership and dependency direction.
+`arch-news.json`, which the GUI only reads (see `docs/sdd/arch-news-matching/`). `holonight_packages_aur` (AUR RPC client, parser,
+lookup runner and `AurSource`) and `holonight_packages_http_fetch` (the hardened HTTPS GET it shares with the news
+fetcher) are linked only by `holonight-packaged` and tests, never by the GUI; `holonight_packages_aur_status_store` is
+the libalpm-free JSON store of `aur-status.json`, which the GUI only reads, and `holonight_packages_sources_protocol`
+holds the `Sources` D-Bus wire types (see `docs/sdd/external-sources-aur/`). Preserve the current ownership and dependency direction.
 
 Application QML imports `QtQuick.Controls as Controls` and qualifies instances, enums and attached properties.
 Keep Core/composite imports and semantic painting. Use public composite enums; HnSelectableDelegate is internal.

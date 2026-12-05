@@ -256,6 +256,48 @@ CASES = {
     "n004-test-fetches-live-feed": ("N-004", {
         "tests/news/leak_test.cpp": 'ArchNewsOptions options{.url = QUrl(QStringLiteral("https://archlinux.org/feeds/news/"))};\n'}),
     "n004-test-uses-the-default-url": ("N-004", {"tests/packaged/packaged_news_test.cpp": "options.url = QUrl(QString::fromLatin1(kArchNewsUrl));\n"}),
+    # external-sources-aur (DESIGN section 11.3).
+    "s001-aur-client-in-gui": ("S-001", {"apps/packages/app/Leak.cpp": '#include "holonight_packages_backends/aur_client.h"\nAurClient c;\n'}),
+    "s001-aur-linked-by-gui": ("S-001", {
+        "apps/packages/CMakeLists.txt": "target_link_libraries(holonight-packages PRIVATE holonight_packages_aur)\n"}),
+    "s001-rpc-url-in-qml": ("S-001", {"qml/explore/Leak.qml": 'Item { property string u: "https://aur.archlinux.org/rpc/v5/" }\n'}),
+    "s001-hardened-get-in-application": ("S-001", {"src/application/src/leak.cpp": "HardenedHttpGet get;\n"}),
+    "legit-gui-links-the-status-store": (None, {
+        "apps/packages/CMakeLists.txt": "target_link_libraries(holonight-packages PRIVATE holonight_packages_aur_status_store)\n",
+        "apps/packages/app/AurStatusReader.cpp": "// reads aur-status.json\n"}),
+    "s002-plugin-loader": ("S-002", {"apps/packaged/SourceRegistry.cpp": "QPluginLoader loader(path);\n"}),
+    "s002-dlopen": ("S-002", {"src/backends/src/leak.cpp": 'void* h = dlopen("x.so", RTLD_NOW);\n'}),
+    "s003-second-remote-source": ("S-003", {
+        "src/backends/src/flatpak_source.cpp": "class FlatpakSource final : public holonight_packages_application::RemotePackageSource {};\n"}),
+    "legit-aur-source-and-registry": (None, {
+        "src/backends/include/holonight_packages_backends/aur_source.h":
+            "class AurSource final : public holonight_packages_application::RemotePackageSource {};\n",
+        "apps/packaged/SourceRegistry.h": "std::vector<std::shared_ptr<holonight_packages_application::RemotePackageSource>> s;\n",
+        "tests/support/fake_remote_source.h": "class FakeRemoteSource final : public RemotePackageSource {};\n"}),
+    "s004-extra-label-in-qml": ("S-004", {"qml/explore/Leak.qml": 'Item { visible: fact.label === "Votes" }\n'}),
+    "s004-extra-key-in-service": ("S-004", {"apps/packaged/SourcesService.cpp": 'if (extra.key == "upstream_url") {}\n'}),
+    "legit-extra-labels-in-the-builder": (None, {
+        "src/backends/src/aur_source.cpp": 'add("votes", "Votes", n);\nadd("upstream_url", "Upstream URL", u);\n'}),
+    "s005-test-searches-the-live-aur": ("S-005", {
+        "tests/aur/leak_test.cpp": 'const QUrl base(QStringLiteral("https://aur.archlinux.org/rpc/v5/"));\n'}),
+    "s005-test-uses-the-default-base": ("S-005", {"tests/packaged/leak_test.cpp": "url = QString::fromLatin1(kAurRpcBase.data());\n"}),
+    "legit-aur-url-assertions-and-links": (None, {
+        "tests/aur/aur_client_test.cpp":
+            'EXPECT_EQ(search.toString(), u"https://aur.archlinux.org/rpc/v5/search/x?by=name-desc");\n',
+        "tests/support/fake_sources_client.h": '{.label = "View on AUR", .url = "https://aur.archlinux.org/packages/{name}"},\n'}),
+    "s006-install-button-on-remote-details": ("S-006", {
+        "qml/explore/ExploreRemoteDetails.qml": 'Controls.Button { text: qsTr("Install") }\n'}),
+    "s006-remote-details-with-actions": ("S-006", {
+        "qml/explore/ExploreRemoteDetails.qml": "PackageDetailContent { showActions: true }\n"}),
+    "legit-remote-installed-marker": (None, {
+        "qml/explore/ExploreRemoteRow.qml": 'HnLabel { objectName: "exploreRemoteRowInstalled"; text: qsTr("Installed") }\n',
+        "qml/explore/ExploreDetailPanel.qml": 'PackageDetailContent { showActions: true; actionKind: "install" }\n'}),
+    "s007-rich-text-in-explore": ("S-007", {"qml/explore/Leak.qml": "Text { textFormat: Text.RichText }\n"}),
+    "s007-styled-text-in-updates": ("S-007", {"qml/updates/Leak.qml": "Text { textFormat: Text.StyledText }\n"}),
+    "s008-aur-in-helper": ("S-008", {"apps/helper/HelperService.cpp": "AurStatus status;\n"}),
+    "s008-network-in-transaction": ("S-008", {"src/transaction/src/leak.cpp": "#include <QNetworkReply>\n"}),
+    "s008-external-updates-in-protocol": ("S-008", {
+        "src/helper_protocol/include/x.h": "QMap<QString, uint> ExternalUpdates;\n"}),
     # One comparison loop.
     "f007-second-vercmp": ("F-007", {"src/backends/src/other.cpp": "if (alpm_pkg_vercmp(a, b) > 0) {}\n"}),
     "legit-f007-aur-version-compare": (None, {
@@ -290,8 +332,12 @@ def git(root: Path, *args: str) -> None:
                    capture_output=True)
 
 
+BASE_CASE_COUNT = 7
+
+
 def base_cases() -> list[str]:
-    """Y-004: with --base, a change in apps/packaged fails; A-107: apps/helper/dbus may only gain lines."""
+    """Y-004: with --base, a change in apps/packaged fails; A-107: apps/helper/dbus may only gain lines; S-009: the
+    package model and the Installed filter stay unchanged."""
     failures: list[str] = []
     changes = {
         "legit-base-unchanged-frozen-dirs": (None, "apps/packages/app/HistoryModel.cpp"),
@@ -299,6 +345,8 @@ def base_cases() -> list[str]:
         "legit-helper-dbus-gains-lines": (None, "apps/helper/dbus/org.holonight.PackageHelper1.xml"),
         "a107-helper-dbus-line-changed": ("A-107", "apps/helper/dbus/org.holonight.PackageHelper1.xml!"),
         "y004-packaged-new-file": ("Y-004", "apps/packaged/HistoryService.cpp"),
+        "s009-package-model-changed": ("S-009", "src/domain/include/holonight_packages_domain/package.h"),
+        "s009-installed-filter-changed": ("S-009", "apps/packages/app/InstalledPackagesFilterModel.cpp"),
     }
     for case, (expected, changed) in changes.items():
         with tempfile.TemporaryDirectory() as directory:
@@ -308,6 +356,8 @@ def base_cases() -> list[str]:
                 "apps/packaged/UpdateService.cpp": "int x;\n",
                 "apps/helper/dbus/org.holonight.PackageHelper1.xml": "<node/>\n",
                 "apps/packages/app/HistoryModel.cpp": "int y;\n",
+                "src/domain/include/holonight_packages_domain/package.h": "struct Package {};\n",
+                "apps/packages/app/InstalledPackagesFilterModel.cpp": "int z;\n",
             })
             for relative, content in files.items():
                 path = root / relative
@@ -339,7 +389,7 @@ def main() -> int:
         print(message, file=sys.stderr)
     if failures:
         return 1
-    print(f"Layering policy fixtures passed ({len(CASES)} cases, 5 base cases)")
+    print(f"Layering policy fixtures passed ({len(CASES)} cases, {BASE_CASE_COUNT} base cases)")
     return 0
 
 

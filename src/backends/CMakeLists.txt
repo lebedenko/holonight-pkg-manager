@@ -73,3 +73,21 @@ target_link_libraries(holonight_packages_news_fetcher
   PUBLIC holonight_packages_domain Qt6::Core Qt6::Network
   PRIVATE holonight_packages_http_fetch)
 target_compile_features(holonight_packages_news_fetcher PUBLIC cxx_std_23)
+
+# external-sources-aur (DESIGN D-3): the AUR RPC client, parser, lookup runner and source. Libalpm-free; only
+# holonight-packaged and tests link it, never the GUI (policy S-001, CTest aur_not_in_gui).
+add_library(holonight_packages_aur STATIC
+  include/holonight_packages_backends/aur_client.h
+  include/holonight_packages_backends/aur_lookup.h
+  include/holonight_packages_backends/aur_rpc_parser.h
+  include/holonight_packages_backends/aur_source.h
+  src/aur_client.cpp
+  src/aur_lookup.cpp
+  src/aur_rpc_parser.cpp
+  src/aur_source.cpp
+)
+set_target_properties(holonight_packages_aur PROPERTIES AUTOMOC ON)
+target_include_directories(holonight_packages_aur PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
+target_link_libraries(holonight_packages_aur
+  PUBLIC holonight_packages_application holonight_packages_domain holonight_packages_http_fetch Qt6::Core Qt6::Network)
+target_compile_features(holonight_packages_aur PUBLIC cxx_std_23)

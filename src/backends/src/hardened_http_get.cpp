@@ -124,6 +124,15 @@ void HardenedHttpGet::abortWith(HttpFailure failure) {
 }
 
 void HardenedHttpGet::onMetaDataChanged() {
+  const int status = reply_->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+  if (options_.complete_on_headers && options_.complete_on_headers(status)) {
+    HttpResult result;
+    result.status = status;
+    result.retry_after = reply_->rawHeader("Retry-After");
+    abort();
+    emit finished(result);
+    return;
+  }
   const QVariant length = reply_->header(QNetworkRequest::ContentLengthHeader);
   if (length.isValid() && length.toULongLong() > options_.max_bytes) {
     abortWith(HttpFailure::TooLarge);

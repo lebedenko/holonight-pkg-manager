@@ -3,6 +3,7 @@
 #include "UpdateStatusService.h"
 
 #include <QDBusAbstractAdaptor>
+#include <QMap>
 #include <QString>
 
 // Thin mapping from the service's UpdateStatus to the properties in dbus/org.holonight.Packages1.Updates.xml. The
@@ -16,6 +17,7 @@ class UpdatesAdaptor : public QDBusAbstractAdaptor {
   Q_PROPERTY(qulonglong DownloadSizeBytes READ downloadSizeBytes)
   Q_PROPERTY(qlonglong DataAsOf READ dataAsOf)
   Q_PROPERTY(QString LastError READ lastError)
+  Q_PROPERTY(QMap<QString, uint> ExternalUpdates READ externalUpdates)
 
  public:
   explicit UpdatesAdaptor(UpdateStatusService* service);
@@ -26,6 +28,7 @@ class UpdatesAdaptor : public QDBusAbstractAdaptor {
   [[nodiscard]] qulonglong downloadSizeBytes() const;
   [[nodiscard]] qlonglong dataAsOf() const;
   [[nodiscard]] QString lastError() const;
+  [[nodiscard]] QMap<QString, uint> externalUpdates() const;
 
  public slots:
   // NOLINTNEXTLINE(readability-identifier-naming): the slot name is the D-Bus method name.

@@ -3,6 +3,8 @@
 
 #include "fake_clock.h"
 #include "holonight_packages_application/advisor_inputs.h"
+#include "holonight_packages_persistence/cache_locations.h"
+#include "holonight_packages_persistence/json_aur_status_store.h"
 #include "manual_work_runner.h"
 
 #include <QDir>
@@ -406,3 +408,63 @@ TEST(AdvisorService, NewsRuleWritesNothing) {
 }
 
 }  // namespace
+
+// ---- external-sources-aur (REQ-F-013, DESIGN 5.6) ----
+
+namespace {
+
+advisor::AdvisorReport preReport(AdvisorService& service, ManualWorkRunner& runner) {
+  std::optional<advisor::AdvisorReport> delivered;
+  service.startPreReport(kChanges, [&](advisor::AdvisorReport report) { delivered = std::move(report); });
+  runner.runPending();
+  EXPECT_TRUE(delivered.has_value());
+  return delivered.value_or(advisor::AdvisorReport{});
+}
+
+}  // namespace
+
+// The advisor has no input for external updates: an AUR update stored next to the snapshot changes no report.
+TEST(AdvisorServiceTest, ReportsAreEqualWithAndWithoutExternalUpdates) {
+  ManualWorkRunner runner;
+  advisor::HostFacts script;
+  script.kernel = {
+      .release = "r",
+      .running_pkgbase = "linux",
+      .module_directory = holonight_packages_advisor::ModuleDirectoryState::Present,
+  };
+  AdvisorService service(runner, collectorWith(nullptr, &script), {});
+  const advisor::AdvisorReport without = preReport(service, runner);
+
+  QTemporaryDir cache;
+  ASSERT_TRUE(cache.isValid());
+  holonight_packages_persistence::JsonAurStatusStore store(
+      std::filesystem::path(cache.path().toStdString()) /
+      std::string(holonight_packages_persistence::kAurStatusFileName));
+  ASSERT_TRUE(store
+                  .save({
+                      .link_templates = {},
+                      .entries =
+                          {
+                              {
+                                  .name = "yay",
+                                  .classification = holonight_packages_domain::AurClassification::AurUpdate,
+                                  .installed_version = "12.0-1",
+                                  .aur_version = "12.1-1",
+                                  .package_base = {},
+                                  .maintainer = "jguer",
+                                  .out_of_date = {},
+                                  .last_lookup_at = 1'764'400'000,
+                                  .last_error = {},
+                              },
+                          },
+                  })
+                  .has_value());
+  const advisor::AdvisorReport with = preReport(service, runner);
+
+  EXPECT_EQ(with.overall, without.overall);
+  EXPECT_EQ(with.headline, without.headline);
+  EXPECT_EQ(with.findings.size(), without.findings.size());
+  EXPECT_EQ(with.tasks.size(), without.tasks.size());
+  EXPECT_EQ(with.coverage.size(), without.coverage.size());
+  EXPECT_EQ(with.restart_services.size(), without.restart_services.size());
+}

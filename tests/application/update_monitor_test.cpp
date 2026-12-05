@@ -82,6 +82,24 @@ TEST_F(UpdateMonitorTest, StartRunsOneEvaluationAndPublishesReadyStatus) {
   EXPECT_EQ(source_->callCount(), 1);
 }
 
+// external-sources-aur REQ-F-054: a local change that leaves the repository status unchanged still reports the
+// finished evaluation, so the AUR status is re-evaluated.
+TEST_F(UpdateMonitorTest, AnUnchangedStatusStillReportsEachFinishedEvaluation) {
+  source_->enqueue(snapshotWithCount(3));
+  source_->enqueue(snapshotWithCount(3));
+  UpdateMonitor monitor(source_, UpdateMonitorOptions{.debounce = milliseconds{10}});
+  QSignalSpy changed(&monitor, &UpdateMonitor::statusChanged);
+  QSignalSpy finished(&monitor, &UpdateMonitor::evaluationFinished);
+
+  monitor.start();
+  ASSERT_TRUE(QTest::qWaitFor([&] { return finished.count() == 1; }, kWaitMs));
+  monitor.refresh();
+  ASSERT_TRUE(QTest::qWaitFor([&] { return finished.count() == 2; }, kWaitMs));
+
+  EXPECT_EQ(changed.count(), 1);
+  EXPECT_EQ(source_->callCount(), 2);
+}
+
 TEST_F(UpdateMonitorTest, TriggerDuringEvaluationCoalescesIntoOneFollowUp) {
   source_->setBlocking(true);
   source_->enqueue(snapshotWithCount(1));

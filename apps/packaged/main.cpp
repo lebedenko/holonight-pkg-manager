@@ -1,17 +1,27 @@
 #include "ArchNewsService.h"
+#include "AurService.h"
 #include "BuildIdentity.h"
 #include "PackagedConfig.h"
 #include "SignalHandler.h"
+#include "SourceRegistry.h"
+#include "SourceSettings.h"
+#include "SourcesAdaptor.h"
+#include "SourcesService.h"
 #include "UpdateStatusService.h"
+#include "holonight_packages_application/request_limiter.h"
 #include "holonight_packages_application/update_check_runtime.h"
 #include "holonight_packages_application/update_check_scheduler.h"
 #include "holonight_packages_application/update_check_service.h"
 #include "holonight_packages_application/update_monitor.h"
+#include "holonight_packages_backends/alpm_foreign_package_source.h"
 #include "holonight_packages_backends/alpm_update_checker.h"
 #include "holonight_packages_backends/alpm_update_source.h"
+#include "holonight_packages_backends/alpm_version_compare.h"
+#include "holonight_packages_backends/aur_client.h"
 #include "holonight_packages_backends/backend_capabilities_alpm.h"
 #include "holonight_packages_backends/pacman_defaults.h"
 #include "holonight_packages_persistence/cache_locations.h"
+#include "holonight_packages_persistence/json_aur_status_store.h"
 #include "holonight_packages_persistence/json_news_cache_store.h"
 #include "holonight_packages_persistence/json_update_snapshot_store.h"
 
@@ -34,6 +44,42 @@ namespace {
 
 constexpr int kExitNameTaken = 0;
 constexpr int kExitFailure = 1;
+
+// external-sources-aur (DESIGN 5.6): the AUR lookup and search service, with its files next to the snapshot.
+std::unique_ptr<AurService> makeAurService(const SourceSettings& settings, const std::filesystem::path& cache_dir,
+                                           const std::string& root, const std::string& dbpath) {
+  const auto aur_base = holonight_packages_aur::resolveAurBase(packaged_config::processEnvironment());
+  if (!aur_base.url.isEmpty() && aur_base.url.scheme() != QStringLiteral("https")) {
+    qWarning().noquote() << "holonight-packaged: AUR URL overridden for testing:" << aur_base.url.toString();
+  }
+  const auto clock = std::make_shared<holonight_packages_application::SystemClock>();
+  return std::make_unique<AurService>(AurServiceOptions{
+      .engine =
+          {
+              .client =
+                  {
+                      .base = aur_base,
+                      .limiter = std::make_shared<holonight_packages_application::RequestLimiter>(clock),
+                  },
+              .lookup =
+                  {
+                      .foreign = std::make_shared<holonight_packages_backends::AlpmForeignPackageSource>(root, dbpath),
+                      .store = std::make_shared<holonight_packages_persistence::JsonAurStatusStore>(
+                          cache_dir / std::string(holonight_packages_persistence::kAurStatusFileName),
+                          holonight_packages_persistence::JsonAurStatusStoreHooks{
+                              .before_rename = {}, .enabled = settings.aurEnabledProbe()}),
+                      .compare = holonight_packages_backends::alpmVersionCompare,
+                      .enabled = settings.aurEnabledProbe(),
+                      .now =
+                          [clock] {
+                            return std::chrono::duration_cast<std::chrono::seconds>(clock->now().time_since_epoch())
+                                .count();
+                          },
+                  },
+          },
+      .enabled = settings.aurEnabledSnapshot(),
+  });
+}
 
 }  // namespace
 
@@ -180,6 +226,30 @@ int main(int argc, char* argv[]) {
                      &ArchNewsService::onCheckStarted);
   }
 
+  // External sources (external-sources-aur DESIGN 5.6): the Sources interface with the AUR. One lookup per started
+  // check on the "aur" thread, into aur-status.json next to the snapshot. Without a cache directory there is no
+  // AurService, and the AUR entry stays listed as unavailable.
+  SourceSettings source_settings(packaged_config::configPath(packaged_config::processEnvironment()));
+  SourceRegistry registry;
+  std::unique_ptr<AurService> aur;
+  if (cache_dir.has_value()) {
+    aur = makeAurService(source_settings, *cache_dir, parser.value(root_option).toStdString(), dbpath.toStdString());
+    registry.add(aur->source());
+    QObject::connect(&check_service, &holonight_packages_application::UpdateCheckService::checkStarted, aur.get(),
+                     &AurService::onCheckStarted);
+    QObject::connect(aur.get(), &AurService::externalUpdatesChanged, &service,
+                     &UpdateStatusService::setExternalUpdates);
+    QObject::connect(&source_settings, &SourceSettings::changed, aur.get(), &AurService::publishStored);
+    QObject::connect(&monitor, &holonight_packages_application::UpdateMonitor::evaluationFinished, aur.get(),
+                     &AurService::onLocalPackagesChanged);
+  } else {
+    registry.add(
+        std::make_shared<holonight_packages_aur::AurSource>(nullptr, source_settings.aurEnabledSnapshot(), nullptr));
+  }
+  QObject::connect(&source_settings, &SourceSettings::changed, &registry, &SourceRegistry::refresh);
+  SourcesService sources(&registry, [] { return std::make_unique<holonight_packages_application::QtOneShotTimer>(); });
+  new SourcesAdaptor(&service, &sources, &registry, [&service] { return service.connection(); });  // owned by service
+
   QDBusConnection bus = QDBusConnection::sessionBus();
   if (!bus.isConnected()) {
     QTextStream(stderr) << "holonight-packaged: no session bus\n";
@@ -196,6 +266,10 @@ int main(int argc, char* argv[]) {
   SignalHandler termination;
   QObject::connect(&termination, &SignalHandler::terminationRequested, &app, &QCoreApplication::quit);
   monitor.start();
+  source_settings.start();
+  if (aur) {
+    aur->publishStored();  // the stored counts reach ExternalUpdates before the first check
+  }
   if (cache_dir.has_value()) {
     checker->sweepStale();  // a crash leftover is reduced to the newest run directory before anything runs
     check_service.start();  // adopts a valid stored snapshot; discards an invalid one (this is the single writer)

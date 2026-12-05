@@ -22,7 +22,7 @@ struct Pair {
 
 // external-sources-aur REQ-F-018: pacman's ordering, not a string or semantic-version ordering.
 TEST(AlpmVersionCompareTest, EpochPkgrelAndPrereleasePairs) {
-  constexpr std::array<Pair, 10> kPairs = {{
+  constexpr auto kPairs = std::to_array<Pair>({
       {.left = "1.0-1", .right = "1.0-1", .expected = 0},
       {.left = "1.0-2", .right = "1.0-1", .expected = 1},      // pkgrel
       {.left = "1.0.1-1", .right = "1.0-9", .expected = 1},    // pkgver before pkgrel
@@ -33,7 +33,7 @@ TEST(AlpmVersionCompareTest, EpochPkgrelAndPrereleasePairs) {
       {.left = "1.10-1", .right = "1.9-1", .expected = 1},  // numeric, not lexical
       {.left = "1.0", .right = "1.0-1", .expected = 0},     // a missing pkgrel compares equal
       {.left = "r120.abc-1", .right = "r99.fff-1", .expected = 1},
-  }};
+  });
   for (const Pair& pair : kPairs) {
     EXPECT_EQ(sign(alpmVersionCompare(pair.left, pair.right)), pair.expected) << pair.left << " vs " << pair.right;
     EXPECT_EQ(sign(alpmVersionCompare(pair.right, pair.left)), -pair.expected) << pair.right << " vs " << pair.left;

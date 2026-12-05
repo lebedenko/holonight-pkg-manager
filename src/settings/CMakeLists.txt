@@ -1,0 +1,3 @@
+add_library(holonight_packages_settings STATIC PackageSettings.cpp PackageSettings.h)
+target_include_directories(holonight_packages_settings PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
+target_link_libraries(holonight_packages_settings PRIVATE HoloNight::Config)

@@ -2,20 +2,11 @@
 
 #include "holonight/config/document.h"
 
-#include <cstdlib>
 #include <variant>
 
 namespace packaged_config {
 
 namespace {
-
-std::optional<std::string> nonEmpty(const EnvLookup& env, std::string_view name) {
-  auto value = env(name);
-  if (!value.has_value() || value->empty()) {
-    return std::nullopt;
-  }
-  return value;
-}
 
 // Renders whatever the file holds in a form resolveCheckInterval can judge; non-integers become unusable text.
 std::string rawText(const HoloNight::Config::Value& value) {
@@ -29,31 +20,6 @@ std::string rawText(const HoloNight::Config::Value& value) {
 }
 
 }  // namespace
-
-std::optional<std::filesystem::path> configPath(const EnvLookup& env) {
-  if (const auto file = nonEmpty(env, "HOLONIGHT_PACKAGES_FILE")) {
-    return std::filesystem::path(*file);
-  }
-  if (const auto xdg = nonEmpty(env, "XDG_CONFIG_HOME")) {
-    return std::filesystem::path(*xdg) / "holonight" / "packages.toml";
-  }
-  if (const auto home = nonEmpty(env, "HOME")) {
-    return std::filesystem::path(*home) / ".config" / "holonight" / "packages.toml";
-  }
-  return std::nullopt;
-}
-
-EnvLookup processEnvironment() {
-  return [](std::string_view name) -> std::optional<std::string> {
-    const std::string key(name);
-    // NOLINTNEXTLINE(concurrency-mt-unsafe): read once at startup.
-    const char* value = std::getenv(key.c_str());
-    if (value == nullptr) {
-      return std::nullopt;
-    }
-    return std::string(value);
-  };
-}
 
 Settings load(const std::optional<std::filesystem::path>& path,
               const std::optional<std::string>& cliCheckIntervalMinutes,

@@ -57,6 +57,23 @@ qt_add_executable(holonight-packages
   app/DBusSystemdPort.cpp
   app/QtConcurrentWorkRunner.h
   app/QtConcurrentWorkRunner.cpp
+  app/SourcesClient.h
+  app/DBusSourcesClient.h
+  app/DBusSourcesClient.cpp
+  app/SourceListModel.h
+  app/SourceListModel.cpp
+  app/RemoteResultsModel.h
+  app/RemoteResultsModel.cpp
+  app/ExploreSourcesController.h
+  app/ExploreSourcesController.cpp
+  app/AurStatusReader.h
+  app/AurStatusReader.cpp
+  app/ForeignStatusPresenter.h
+  app/ForeignStatusPresenter.cpp
+  app/ExternalUpdatesModel.h
+  app/ExternalUpdatesModel.cpp
+  app/LinkOpener.h
+  app/LinkOpener.cpp
 )
 
 set_target_properties(holonight-packages PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${PROJECT_BINARY_DIR}")
@@ -90,6 +107,7 @@ qt_add_qml_module(holonight-packages
 )
 
 target_link_libraries(holonight-packages PRIVATE
+  holonight_packages_settings
   holonight_packages_helper_protocol
   holonight_package_icons
   HolonightQt::Controls
@@ -100,6 +118,8 @@ target_link_libraries(holonight-packages PRIVATE
   holonight_packages_persistence
   holonight_packages_snapshot_store
   holonight_packages_news_cache
+  holonight_packages_aur_status_store
+  holonight_packages_sources_protocol
   holonight_packages_platform
   Qt6::Core Qt6::Gui Qt6::Quick Qt6::Qml Qt6::Concurrent Qt6::DBus
 )

@@ -1,0 +1,5 @@
+#pragma once
+
+// Generated from dbus/org.holonight.Packages1.Sources.xml by CMake: the <interface> element as one string literal, so
+// the adaptor answers Introspect() with the same text that is installed under dbus-1/interfaces (DESIGN 5.1).
+#define HOLONIGHT_SOURCES_INTROSPECTION @HOLONIGHT_SOURCES_INTERFACE_LITERAL@

@@ -16,6 +16,8 @@ Item {
     property UpdateCheckModel updateCheckModel: null
     // Optional: the transaction view-model. Null hides "Update system…" (system-upgrade REQ-F-078).
     property TransactionController transactionController: null
+    // Optional (external-sources-aur): informational groups of external sources. Null or empty hides them.
+    property ExternalUpdatesModel externalUpdates: null
 
     property bool active: visible
 
@@ -171,6 +173,16 @@ Item {
                 visible: root.updatesModel.state === UpdatesModel.Error
                 titleText: qsTr("Couldn't check for updates")
                 descriptionText: root.updatesModel.errorMessage
+            }
+        }
+
+        Loader {
+            active: root.externalUpdates !== null
+            visible: active && root.externalUpdates.count > 0
+            Layout.fillWidth: true
+
+            sourceComponent: ExternalUpdateGroups {
+                model: root.externalUpdates
             }
         }
     }

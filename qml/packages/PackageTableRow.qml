@@ -20,13 +20,15 @@ HnListDelegate {
     required property string installedVersion
     required property string sizeLabel
     required property string installReason
+    // external-sources-aur (REQ-F-032): "AUR" or "Foreign" for a foreign package, "" for an official one.
+    required property string originLabel
 
     required property PackageTableColumns columns
     readonly property string reasonLabel: root.installReason === "explicit" ? qsTr("Explicit") : qsTr("Dependency")
     readonly property bool isOfficial: root.sourceLabel === "official"
     readonly property string originText: root.isOfficial
         ? (root.repository.length > 0 ? root.repository : qsTr("Official"))
-        : qsTr("Foreign")
+        : (root.originLabel.length > 0 ? root.originLabel : qsTr("Foreign"))
 
     implicitHeight: 64
     leftPadding: root.columns.padding

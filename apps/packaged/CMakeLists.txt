@@ -1,10 +1,32 @@
 find_package(Qt6 REQUIRED COMPONENTS DBus)
 
+# external-sources-aur (DESIGN 5.1): the Sources <interface> element becomes one C string literal, so SourcesAdaptor
+# answers Introspect() with the installed file's text (the pattern of apps/helper).
+file(READ "${CMAKE_CURRENT_SOURCE_DIR}/dbus/org.holonight.Packages1.Sources.xml" HOLONIGHT_SOURCES_XML)
+string(REGEX MATCH "<interface.*</interface>" HOLONIGHT_SOURCES_INTERFACE "${HOLONIGHT_SOURCES_XML}")
+string(REPLACE "\\" "\\\\" HOLONIGHT_SOURCES_INTERFACE "${HOLONIGHT_SOURCES_INTERFACE}")
+string(REPLACE "\"" "\\\"" HOLONIGHT_SOURCES_INTERFACE "${HOLONIGHT_SOURCES_INTERFACE}")
+string(REPLACE "\n" "\\n\" \\\n  \"" HOLONIGHT_SOURCES_INTERFACE "${HOLONIGHT_SOURCES_INTERFACE}")
+set(HOLONIGHT_SOURCES_INTERFACE_LITERAL "\"${HOLONIGHT_SOURCES_INTERFACE}\"")
+configure_file(SourcesIntrospection.h.in "${CMAKE_CURRENT_BINARY_DIR}/SourcesIntrospection.h" @ONLY)
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
+  "${CMAKE_CURRENT_SOURCE_DIR}/dbus/org.holonight.Packages1.Sources.xml")
+
 add_library(holonight_packaged_service STATIC
   ArchNewsService.h
   ArchNewsService.cpp
+  AurService.h
+  AurService.cpp
   PackagedConfig.h
   PackagedConfig.cpp
+  SourceRegistry.h
+  SourceRegistry.cpp
+  SourceSettings.h
+  SourceSettings.cpp
+  SourcesAdaptor.h
+  SourcesAdaptor.cpp
+  SourcesService.h
+  SourcesService.cpp
   UpdateCheckAdaptor.h
   UpdateCheckAdaptor.cpp
   UpdateStatusService.h
@@ -12,13 +34,16 @@ add_library(holonight_packaged_service STATIC
   UpdatesAdaptor.h
   UpdatesAdaptor.cpp
 )
-target_include_directories(holonight_packaged_service PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
+target_include_directories(holonight_packaged_service PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}
+  ${CMAKE_CURRENT_BINARY_DIR})
 target_link_libraries(holonight_packaged_service PUBLIC
-  holonight_packages_application HoloNight::Config Qt6::Core Qt6::DBus
-  holonight_packages_news_fetcher holonight_packages_news_cache)
+  holonight_packages_application holonight_packages_settings HoloNight::Config Qt6::Core Qt6::DBus
+  holonight_packages_news_fetcher holonight_packages_news_cache
+  holonight_packages_aur holonight_packages_aur_status_store holonight_packages_sources_protocol)
 target_compile_features(holonight_packaged_service PUBLIC cxx_std_23)
 target_compile_definitions(holonight_packaged_service PUBLIC
-  HOLONIGHT_PACKAGED_DBUS_XML="${CMAKE_CURRENT_SOURCE_DIR}/dbus/org.holonight.Packages1.Updates.xml")
+  HOLONIGHT_PACKAGED_DBUS_XML="${CMAKE_CURRENT_SOURCE_DIR}/dbus/org.holonight.Packages1.Updates.xml"
+  HOLONIGHT_PACKAGED_SOURCES_DBUS_XML="${CMAKE_CURRENT_SOURCE_DIR}/dbus/org.holonight.Packages1.Sources.xml")
 
 add_executable(holonight-packaged
   main.cpp
@@ -46,7 +71,7 @@ install(FILES "${CMAKE_CURRENT_BINARY_DIR}/org.holonight.Packages1.service"
   DESTINATION ${CMAKE_INSTALL_DATADIR}/dbus-1/services)
 install(FILES "${CMAKE_CURRENT_BINARY_DIR}/holonight-packaged.service"
   DESTINATION ${CMAKE_INSTALL_LIBDIR}/systemd/user)
-install(FILES dbus/org.holonight.Packages1.Updates.xml
+install(FILES dbus/org.holonight.Packages1.Updates.xml dbus/org.holonight.Packages1.Sources.xml
   DESTINATION ${CMAKE_INSTALL_DATADIR}/dbus-1/interfaces)
 
 target_link_libraries(holonight-packaged PRIVATE holonight_build_info)

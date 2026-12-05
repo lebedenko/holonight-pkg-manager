@@ -97,6 +97,23 @@ TEST_F(PackagedConfigTest, ArchNewsNonBoolOrBrokenFileStaysEnabledWithOneWarning
   }
 }
 
+// external-sources-aur REQ-F-029.
+TEST_F(PackagedConfigTest, AurEnabledDefaultsToTrueAndReadsFalse) {
+  std::string warning;
+  EXPECT_TRUE(packaged_config::aurEnabled(std::nullopt, &warning));
+  EXPECT_TRUE(packaged_config::aurEnabled(root_ / "absent.toml", &warning));
+  EXPECT_TRUE(packaged_config::aurEnabled(write(""), &warning));
+  EXPECT_TRUE(packaged_config::aurEnabled(write("[updates]\narch_news = false\n"), &warning));
+  EXPECT_TRUE(warning.empty());
+  EXPECT_FALSE(packaged_config::aurEnabled(write("[aur]\nenabled = false\n")));
+  EXPECT_TRUE(packaged_config::aurEnabled(write("[aur]\nenabled = true\n")));
+  for (const char* contents : {"[aur]\nenabled = \"no\"\n", "[aur]\nenabled = 0\n", "[aur\nbroken"}) {
+    std::string bad;
+    EXPECT_TRUE(packaged_config::aurEnabled(write(contents), &bad)) << contents;
+    EXPECT_FALSE(bad.empty()) << contents;
+  }
+}
+
 TEST_F(PackagedConfigTest, DefaultPathFollowsXdgThenHomeAndTheOverride) {
   const auto env = [](std::map<std::string, std::string> values) {
     return [values = std::move(values)](std::string_view name) -> std::optional<std::string> {

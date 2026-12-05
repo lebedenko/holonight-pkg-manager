@@ -5,11 +5,13 @@
 
 #include <QDBusConnectionInterface>
 #include <QDBusMessage>
+#include <QDBusMetaType>
 #include <QDBusVariant>
 #include <QVariantMap>
 
 UpdateStatusService::UpdateStatusService(holonight_packages_application::UpdateMonitor* monitor, QObject* parent)
     : QObject(parent), monitor_(monitor), connection_(QStringLiteral("")) {
+  qDBusRegisterMetaType<QMap<QString, uint>>();
   new UpdatesAdaptor(this);
   connect(monitor_, &holonight_packages_application::UpdateMonitor::statusChanged, this,
           [this] { emitPropertiesChanged(); });
@@ -86,4 +88,23 @@ void UpdateStatusService::emitPropertiesChanged() {
                                  QStringLiteral("PropertiesChanged"));
   signal << QString::fromLatin1(kInterfaceName) << changed << QStringList{};
   connection_.send(signal);
+}
+
+void UpdateStatusService::setExternalUpdates(const QMap<QString, uint>& counts) {
+  if (counts == external_updates_) {
+    return;
+  }
+  external_updates_ = counts;
+  if (!connection_.isConnected()) {
+    return;
+  }
+  QDBusMessage signal =
+      QDBusMessage::createSignal(QString::fromLatin1(kObjectPath), QStringLiteral("org.freedesktop.DBus.Properties"),
+                                 QStringLiteral("PropertiesChanged"));
+  signal << QString::fromLatin1(kInterfaceName)
+         << QVariantMap{{QStringLiteral("ExternalUpdates"), QVariant::fromValue(external_updates_)}} << QStringList{};
+  connection_.send(signal);
+  if (auto* adaptor = findChild<UpdateCheckAdaptor*>()) {
+    emit adaptor->StatusChanged();  // F-3: the check interface carries the one StatusChanged signal
+  }
 }

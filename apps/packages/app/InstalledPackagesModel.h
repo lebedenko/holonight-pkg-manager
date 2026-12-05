@@ -1,5 +1,6 @@
 #pragma once
 
+#include "ForeignStatusPresenter.h"
 #include "PackageIconResolver.h"
 #include "holonight_packages_application/package_list_use_case.h"
 #include "holonight_packages_domain/package.h"
@@ -12,6 +13,7 @@
 #include <QModelIndex>
 #include <QObject>
 #include <QPointer>
+#include <QSet>
 #include <QString>
 #include <QVariant>
 #include <QtQmlIntegration/qqmlintegration.h>
@@ -57,6 +59,8 @@ class InstalledPackagesModel : public QAbstractListModel {
     IsOrphanRole,
     IconNameRole,
     IconSourceRole,
+    OriginLabelRole,    // external-sources-aur: "AUR", "Foreign", or "" for an official package
+    ForeignStatusRole,  // external-sources-aur: QVariantMap of ForeignStatusPresenter::status, empty if official
   };
 
   explicit InstalledPackagesModel(std::shared_ptr<holonight_packages_application::PackageListUseCase> use_case,
@@ -86,6 +90,11 @@ class InstalledPackagesModel : public QAbstractListModel {
   Q_INVOKABLE static QString formatSize(quint64 bytes);
 
   void setIconResolver(PackageIconResolver* resolver);
+  // external-sources-aur (DESIGN 5.7): the presenter of OriginLabelRole and ForeignStatusRole; SourceLabelRole is
+  // unchanged (REQ-F-032).
+  void setForeignStatus(ForeignStatusPresenter* presenter);
+  // Names of the installed foreign packages, for the Installed marker of remote results (REQ-F-043).
+  [[nodiscard]] QSet<QString> foreignNames() const;
 
  signals:
   void statusChanged();
@@ -105,6 +114,7 @@ class InstalledPackagesModel : public QAbstractListModel {
   };
 
   QPointer<PackageIconResolver> icon_resolver_;
+  QPointer<ForeignStatusPresenter> foreign_status_;
 
   void startLoading();
   void onEnumerationFinished();

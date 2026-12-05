@@ -1,6 +1,7 @@
 pragma ComponentBehavior: Bound
 
 import QtQuick
+import QtQuick.Layouts
 import Holonight.Controls
 import HolonightPackages
 
@@ -10,6 +11,8 @@ PackageDetailFrame {
     required property InstalledPackagesFilterModel filterModel
     // Optional TransactionController; null leaves the Remove control disabled.
     property TransactionController transactionController: null
+    // Optional (external-sources-aur): opens the links of a foreign package's status; null hides them.
+    property LinkOpener linkOpener: null
 
     hasSelection: root.filterModel.currentRow >= 0
     detailContent: detailContentComponent
@@ -17,7 +20,8 @@ PackageDetailFrame {
     // bindings never see `undefined` for a role -- including during the Loader's activate/deactivate
     // transition, where these bindings can still evaluate once more against the just-cleared value.
     readonly property var emptyPackage: ({
-        name: "", sourceLabel: "", repository: "", installDate: new Date(0), installedVersion: "",
+        name: "", sourceLabel: "", originLabel: "", foreignStatus: ({}), repository: "", installDate: new Date(0),
+        installedVersion: "",
         sizeLabel: "", installReason: "explicit", description: "", requiredByCount: 0, requiredByList: [],
         optionalDependencies: [], configFileCount: 0,
     })
@@ -42,14 +46,27 @@ PackageDetailFrame {
             description: root.currentPackage.description
             actionKind: "remove"
             transactionController: root.transactionController
+            originLabel: root.currentPackage.originLabel ?? ""
             extraSections: Component {
-                PackageDetailDependencySections {
-                    description: root.currentPackage.description
-                    showDescription: false
-                    requiredByCount: root.currentPackage.requiredByCount
-                    requiredByList: root.currentPackage.requiredByList
-                    optionalDependencies: root.currentPackage.optionalDependencies
-                    configFileCount: root.currentPackage.configFileCount
+                ColumnLayout {
+                    spacing: 16
+
+                    ForeignStatusSection {
+                        objectName: "foreignStatusSection"
+                        status: root.currentPackage.foreignStatus ?? ({})
+                        linkOpener: root.linkOpener
+                        Layout.fillWidth: true
+                    }
+
+                    PackageDetailDependencySections {
+                        description: root.currentPackage.description
+                        showDescription: false
+                        requiredByCount: root.currentPackage.requiredByCount
+                        requiredByList: root.currentPackage.requiredByList
+                        optionalDependencies: root.currentPackage.optionalDependencies
+                        configFileCount: root.currentPackage.configFileCount
+                        Layout.fillWidth: true
+                    }
                 }
             }
 

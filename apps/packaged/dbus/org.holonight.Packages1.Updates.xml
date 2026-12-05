@@ -13,6 +13,9 @@
     <property name="DataAsOf" type="x" access="read"/>
     <!-- Empty unless State is "error". -->
     <property name="LastError" type="s" access="read"/>
+    <!-- Informational updates of external sources: source id -> count. A source with no known updates, with no
+         successful lookup yet, or that is disabled has no key. Never part of Count (REQ-F-010). -->
+    <property name="ExternalUpdates" type="a{su}" access="read"/>
     <!-- Starts an evaluation and returns immediately. -->
     <method name="Refresh"/>
   </interface>
@@ -30,7 +33,7 @@
     <property name="LastCheckError" type="s" access="read"/>
     <!-- Unix seconds of the last successful check; 0 = no snapshot. -->
     <property name="SnapshotFetchedAt" type="x" access="read"/>
-    <!-- Emitted once per completed check, success or failure. -->
+    <!-- Emitted once per completed check, success or failure, and once more when ExternalUpdates changes. -->
     <signal name="StatusChanged"/>
   </interface>
 </node>

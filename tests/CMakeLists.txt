@@ -20,6 +20,8 @@ add_executable(test_holonight_packages_checks
   application/transaction_ports_test.cpp
   application/plan_store_test.cpp
   application/plan_service_test.cpp
+  application/request_limiter_test.cpp
+  application/source_call_scheduler_test.cpp
   application/plan_service_upgrade_test.cpp
   application/transaction_doubles_test.cpp
   application/transaction_flow_test.cpp
@@ -30,6 +32,7 @@ add_executable(test_holonight_packages_checks
   application/update_monitor_adopt_test.cpp
   persistence/json_update_snapshot_store_test.cpp
   persistence/json_news_cache_store_test.cpp
+  persistence/json_aur_status_store_test.cpp
   persistence/check_history_test.cpp
   application/update_check_policy_test.cpp
   application/update_check_scheduler_test.cpp
@@ -46,6 +49,7 @@ target_link_libraries(test_holonight_packages_checks PRIVATE
   holonight_packages_application
   holonight_packages_snapshot_store
   holonight_packages_news_cache
+  holonight_packages_aur_status_store
   holonight_packages_domain
 )
 gtest_discover_tests(test_holonight_packages_checks
@@ -88,16 +92,22 @@ gtest_discover_tests(test_holonight_packages_news
 # external-sources-aur (DESIGN 11.1): the shared hardened GET, the AUR client and source. No live network.
 add_executable(test_holonight_packages_aur
   checks_main.cpp
+  aur/aur_client_test.cpp
+  aur/aur_lookup_test.cpp
+  aur/aur_override_test.cpp
+  aur/aur_parser_test.cpp
+  aur/aur_reevaluate_test.cpp
+  aur/aur_source_test.cpp
   aur/hardened_http_get_test.cpp
 )
 target_include_directories(test_holonight_packages_aur PRIVATE
-  ${CMAKE_CURRENT_SOURCE_DIR}/support ${PROJECT_SOURCE_DIR}/src/backends/src)
+  ${CMAKE_CURRENT_SOURCE_DIR}/support ${CMAKE_CURRENT_SOURCE_DIR}/application ${PROJECT_SOURCE_DIR}/src/backends/src)
 target_compile_definitions(test_holonight_packages_aur PRIVATE
   HOLONIGHT_TEST_FIXTURES_DIR="${CMAKE_CURRENT_SOURCE_DIR}/fixtures")
 set_target_properties(test_holonight_packages_aur PROPERTIES AUTOMOC ON)
 target_compile_features(test_holonight_packages_aur PRIVATE cxx_std_23)
 target_link_libraries(test_holonight_packages_aur PRIVATE GTest::gtest GTest::gmock Qt6::Core Qt6::Network Qt6::Test
-  holonight_packages_http_fetch)
+  holonight_packages_http_fetch holonight_packages_aur holonight_packages_aur_status_store holonight_packages_backends)
 gtest_discover_tests(test_holonight_packages_aur
   TEST_PREFIX "holonight_packages_aur."
   DISCOVERY_MODE PRE_TEST
@@ -156,11 +166,25 @@ add_executable(test_holonight_packages
   packaged/packaged_config_test.cpp
   packaged/packaged_news_test.cpp
   packaged/packaged_dbus_test.cpp
+  packaged/sources_protocol_test.cpp
+  packaged/packaged_sources_dbus_test.cpp
+  packaged/packaged_aur_test.cpp
+  packaged/packaged_external_updates_test.cpp
+  packaged/source_settings_test.cpp
+  packaged/sources_service_test.cpp
   packaged/packaged_process_test.cpp
   packaged/packaged_update_check_dbus_test.cpp
   packaged/update_status_client_test.cpp
   application/data_freshness_test.cpp
   apps/installed_packages_model_test.cpp
+  apps/dbus_sources_client_test.cpp
+  apps/source_list_model_test.cpp
+  apps/explore_sources_controller_test.cpp
+  apps/remote_results_model_test.cpp
+  apps/foreign_status_presenter_test.cpp
+  apps/external_updates_model_test.cpp
+  apps/link_opener_test.cpp
+  apps/explore_sources_view_test.cpp
   apps/installed_packages_filter_model_test.cpp
   apps/installed_packages_view_test.cpp
   apps/package_icon_resolver_test.cpp
@@ -202,6 +226,23 @@ add_executable(test_holonight_packages
   ${PROJECT_SOURCE_DIR}/apps/packages/app/SnapshotFileReader.cpp
   ${PROJECT_SOURCE_DIR}/apps/packages/app/UpdateStatusPresentation.h
   ${PROJECT_SOURCE_DIR}/apps/packages/app/UpdateCheckModel.cpp
+  ${PROJECT_SOURCE_DIR}/apps/packages/app/SourcesClient.h
+  ${PROJECT_SOURCE_DIR}/apps/packages/app/DBusSourcesClient.h
+  ${PROJECT_SOURCE_DIR}/apps/packages/app/DBusSourcesClient.cpp
+  ${PROJECT_SOURCE_DIR}/apps/packages/app/SourceListModel.h
+  ${PROJECT_SOURCE_DIR}/apps/packages/app/SourceListModel.cpp
+  ${PROJECT_SOURCE_DIR}/apps/packages/app/RemoteResultsModel.h
+  ${PROJECT_SOURCE_DIR}/apps/packages/app/RemoteResultsModel.cpp
+  ${PROJECT_SOURCE_DIR}/apps/packages/app/ExploreSourcesController.h
+  ${PROJECT_SOURCE_DIR}/apps/packages/app/ExploreSourcesController.cpp
+  ${PROJECT_SOURCE_DIR}/apps/packages/app/AurStatusReader.h
+  ${PROJECT_SOURCE_DIR}/apps/packages/app/AurStatusReader.cpp
+  ${PROJECT_SOURCE_DIR}/apps/packages/app/ForeignStatusPresenter.h
+  ${PROJECT_SOURCE_DIR}/apps/packages/app/ForeignStatusPresenter.cpp
+  ${PROJECT_SOURCE_DIR}/apps/packages/app/ExternalUpdatesModel.h
+  ${PROJECT_SOURCE_DIR}/apps/packages/app/ExternalUpdatesModel.cpp
+  ${PROJECT_SOURCE_DIR}/apps/packages/app/LinkOpener.h
+  ${PROJECT_SOURCE_DIR}/apps/packages/app/LinkOpener.cpp
 )
 qt_add_resources(test_holonight_packages workspace_assets
   PREFIX "/HolonightPackages"
@@ -227,6 +268,7 @@ target_compile_definitions(test_holonight_packages PRIVATE
   HOLONIGHT_QML_SOURCE_DIR="${PROJECT_SOURCE_DIR}/qml")
 target_link_libraries(test_holonight_packages PRIVATE
   holonight_packages_helper_protocol
+  holonight_packages_sources_protocol
   holonight_package_icons
   GTest::gtest GTest::gmock Qt6::Gui Qt6::Quick Qt6::Qml Qt6::Test Qt6::Concurrent Qt6::DBus
   holonight_packaged_service
@@ -282,6 +324,13 @@ add_test(NAME layering_policy_fixtures
 add_test(NAME news_fetcher_not_in_gui
   COMMAND python3 -c "import sys; m=(b'ArchNewsFetcher', b'feeds/news'); gui=open(sys.argv[1],'rb').read(); svc=open(sys.argv[2],'rb').read(); bad=[x for x in m if x in gui]; sys.exit(('GUI binary contains %r' % bad) if bad else 0 if all(x in svc for x in m) else 'service binary lacks the fetcher markers')"
     "$<TARGET_FILE:holonight-packages>" "$<TARGET_FILE:holonight-packaged>")
+# external-sources-aur REQ-F-001 (policy S-001): only the service contains the AUR client and the hardened GET.
+add_test(NAME aur_not_in_gui
+  COMMAND python3 -c "import sys; m=(b'AurClient', b'HardenedHttpGet', b'rpc/v5', b'aur.archlinux.org'); gui=open(sys.argv[1],'rb').read(); svc=open(sys.argv[2],'rb').read(); bad=[x for x in m if x in gui]; sys.exit(('GUI binary contains %r' % bad) if bad else 0 if all(x in svc for x in m) else 'service binary lacks the AUR markers')"
+    "$<TARGET_FILE:holonight-packages>" "$<TARGET_FILE:holonight-packaged>")
+# external-sources-aur REQ-C-012: the README states the AUR disclosure, the opt-out and the limits.
+add_test(NAME aur_documentation_statements
+  COMMAND python3 "${CMAKE_CURRENT_SOURCE_DIR}/policy/test_aur_docs.py")
 add_test(NAME runtime_qml_import_policy_fixtures
   COMMAND python3 "${CMAKE_CURRENT_SOURCE_DIR}/runtime/test_import_policy.py")
 
@@ -289,6 +338,9 @@ find_package(Qt6 ${Qt6_VERSION} EXACT REQUIRED COMPONENTS QmlPrivate)
 qt_add_executable(test_runtime_controls
   runtime/main.cpp runtime/test_runtime_controls.cpp
   runtime/test_transaction_dialogs.cpp
+  runtime/test_explore_sources.cpp
+  runtime/test_installed_aur.cpp
+  runtime/test_updates_external.cpp
   apps/installed_packages_view_test.cpp
   history/history_view_test.cpp
   ${PROJECT_SOURCE_DIR}/apps/packages/app/HistoryModel.cpp
@@ -320,7 +372,20 @@ qt_add_executable(test_runtime_controls
   ${PROJECT_SOURCE_DIR}/apps/packages/app/UpdateCheckModel.cpp
   ${PROJECT_SOURCE_DIR}/apps/packages/app/UpdateCheckModel.h
   ${PROJECT_SOURCE_DIR}/apps/packages/app/UpdateCheckClient.cpp
-  ${PROJECT_SOURCE_DIR}/apps/packages/app/UpdateCheckClient.h)
+  ${PROJECT_SOURCE_DIR}/apps/packages/app/UpdateCheckClient.h
+  ${PROJECT_SOURCE_DIR}/apps/packages/app/SourcesClient.h
+  ${PROJECT_SOURCE_DIR}/apps/packages/app/SourceListModel.cpp
+  ${PROJECT_SOURCE_DIR}/apps/packages/app/SourceListModel.h
+  ${PROJECT_SOURCE_DIR}/apps/packages/app/ForeignStatusPresenter.cpp
+  ${PROJECT_SOURCE_DIR}/apps/packages/app/ForeignStatusPresenter.h
+  ${PROJECT_SOURCE_DIR}/apps/packages/app/LinkOpener.cpp
+  ${PROJECT_SOURCE_DIR}/apps/packages/app/LinkOpener.h
+  ${PROJECT_SOURCE_DIR}/apps/packages/app/ExploreSourcesController.cpp
+  ${PROJECT_SOURCE_DIR}/apps/packages/app/ExploreSourcesController.h
+  ${PROJECT_SOURCE_DIR}/apps/packages/app/RemoteResultsModel.cpp
+  ${PROJECT_SOURCE_DIR}/apps/packages/app/RemoteResultsModel.h
+  ${PROJECT_SOURCE_DIR}/apps/packages/app/ExternalUpdatesModel.cpp
+  ${PROJECT_SOURCE_DIR}/apps/packages/app/ExternalUpdatesModel.h)
 set_target_properties(test_runtime_controls PROPERTIES
   RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/runtime")
 foreach(qml_file IN LISTS HOLONIGHT_PACKAGES_QML_FILES)
@@ -342,6 +407,7 @@ target_include_directories(test_runtime_controls PRIVATE
   "${CMAKE_CURRENT_SOURCE_DIR}/history" "${CMAKE_CURRENT_SOURCE_DIR}/support"
   "${PROJECT_SOURCE_DIR}/apps/packages/app")
 target_link_libraries(test_runtime_controls PRIVATE
+  holonight_packages_settings
   holonight_package_icons
   GTest::gtest GTest::gmock Qt6::Quick Qt6::Qml Qt6::QmlPrivate Qt6::Test Qt6::Concurrent
   holonight_packages_application holonight_packages_snapshot_store holonight_packages_domain

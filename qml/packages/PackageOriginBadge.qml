@@ -11,8 +11,11 @@ Rectangle {
     property bool emphasized: true
     property real maximumWidth: implicitWidth
     property string toolTipText: text
+    // external-sources-aur (REQ-F-035): the trust level of the source; "community" draws in the warning colour.
+    property string trust: "distribution"
 
-    readonly property color accentColor: root.emphasized ? HoloniightPalette.accentCyan : HoloniightPalette.textSecondary
+    readonly property color accentColor: !root.emphasized ? HoloniightPalette.textSecondary
+        : (root.trust === "community" ? HoloniightPalette.warning : HoloniightPalette.accentCyan)
 
     implicitWidth: label.implicitWidth + 12
     implicitHeight: label.implicitHeight + 6

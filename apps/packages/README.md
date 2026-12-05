@@ -197,3 +197,32 @@ Quiesced checkpoints were taken before scenarios and after the Explore detail fi
 All seven human checks and Escape dismissal/protection passed on 2026-11-11. The normal mirror and helper
 activation were restored, and the test delay hook was retired. Detailed evidence stays under ignored `build/`
 and in the disposable guest. T-027 is complete and the SDD is finalized.
+
+## Manual release gate: AUR (2026-12-05)
+
+The external-sources-aur gate (REQ-C-011, DESIGN 11.5) ran against the live `aur.archlinux.org` on 2026-12-05. The
+build was the uncommitted change on `548f9a5`, with build identity `548f9a5…+dirty.d87da7a2794282b8`. The dev build
+was staged with `DESTDIR` under `build/`; nothing was deployed. The run used an isolated `HOME` and XDG directories,
+a private session bus and the real `/var/lib/pacman`. `packages.toml` had no `[aur]` table, so AUR support was on by
+default; Arch News was off because it is not part of this gate.
+
+1. **Lookup.** One `CheckNow` made one AUR info request for the 13 foreign packages. `ExternalUpdates` was
+   `{"aur": 2}`, and `Count` (14, the repository updates) did not include the AUR updates.
+2. **Comparison with `yay -Qua`.** Both reported `chatgpt-desktop 26.1111.21308-1 -> 26.1201.41126-1` and
+   `google-chrome 157.0.8103.50-1 -> 158.0.8127.107-1`. The only difference: `yay -Qua` also lists `md-viewer-git
+   0.3.2.r13.g5d857b4-1 -> 0.3.22-2`, which is classified `development` and not compared (REQ-F-015). The three
+   `*-debug` packages and `qmarkdown` are not in the AUR and are classified `notFound`. No split-package difference
+   was seen.
+3. **Live search.** `Sources.Search("aur", "yay")` returned 58 records, and `Search("aur", "holonight")` returned 0.
+4. **Disable.** Writing `[aur] enabled = false` produced exactly one `SourcesChanged` signal. `ListSources` then
+   reported `aur` unavailable with "AUR is disabled", `ExternalUpdates` was empty, and a search was refused with
+   "AUR is disabled".
+5. **No request while disabled.** The next `CheckNow` logged "AUR lookup: AUR is disabled" and left
+   `aur-status.json` unchanged. A second run, disabled from the start, showed that during a check the service
+   connects only to the pacman mirror (`fastly.mirror.pkgbuild.com`), never to the AUR address.
+
+6. **GUI check.** On 2026-12-05 the tester ran the dev GUI (`task run`) against the dev service
+   (`task run:packaged`, with the installed service stopped). Explore, the Installed page and the Updates page
+   showed what was expected. The only difference found was the one in item 2: the Updates page shows 2 AUR updates
+   and `yay -Qua` shows 3, because `md-viewer-git` is a development package and is not compared (REQ-F-015,
+   SPEC R-A7). Passed.

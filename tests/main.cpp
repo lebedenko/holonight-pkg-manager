@@ -1,3 +1,8 @@
+#include "ExploreSourcesController.h"
+#include "ExternalUpdatesModel.h"
+#include "LinkOpener.h"
+#include "RemoteResultsModel.h"
+#include "SourceListModel.h"
 #include "UpdateCheckModel.h"
 #include "UpdateStatusPresentation.h"
 #include "register_transaction_qml.h"
@@ -17,6 +22,17 @@ int main(int argc, char* argv[]) {
                                                QStringLiteral("Provided by the test"));
   qmlRegisterUncreatableType<UpdateStatusPresentation>("HolonightPackages", 1, 0, "UpdateStatusPresentation",
                                                        QStringLiteral("Provided by the test"));
+  // external-sources-aur: the types the Explore, Updates and Installed pages reference.
+  qmlRegisterUncreatableType<ExploreSourcesController>("HolonightPackages", 1, 0, "ExploreSourcesController",
+                                                       QStringLiteral("Provided by the test"));
+  qmlRegisterUncreatableType<SourceListModel>("HolonightPackages", 1, 0, "SourceListModel",
+                                              QStringLiteral("Provided by the test"));
+  qmlRegisterUncreatableType<RemoteResultsModel>("HolonightPackages", 1, 0, "RemoteResultsModel",
+                                                 QStringLiteral("Provided by the test"));
+  qmlRegisterUncreatableType<ExternalUpdatesModel>("HolonightPackages", 1, 0, "ExternalUpdatesModel",
+                                                   QStringLiteral("Provided by the test"));
+  qmlRegisterUncreatableType<LinkOpener>("HolonightPackages", 1, 0, "LinkOpener",
+                                         QStringLiteral("Provided by the test"));
   testing::InitGoogleMock(&argc, argv);
   return RUN_ALL_TESTS();
 }

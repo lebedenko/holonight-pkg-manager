@@ -12,6 +12,8 @@ Item {
     required property InstalledPackagesModel installedPackagesModel
     // Optional TransactionController, passed down to the detail panel's Remove control.
     property TransactionController transactionController: null
+    // Optional (external-sources-aur): opens the links of a foreign package's status; null hides them.
+    property LinkOpener linkOpener: null
 
     readonly property bool hasPackages: root.installedPackagesModel.status === InstalledPackagesModel.Loaded
                                         && root.installedPackagesModel.totalPackageCount > 0
@@ -91,6 +93,7 @@ Item {
 
                     filterModel: installedFilter
                     transactionController: root.transactionController
+                    linkOpener: root.linkOpener
                     Layout.minimumHeight: 200
                     objectName: "packageDetailPanel"
                     Layout.preferredWidth: 300

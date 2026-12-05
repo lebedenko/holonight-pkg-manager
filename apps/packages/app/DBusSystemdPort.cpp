@@ -13,7 +13,6 @@
 #include <QDirIterator>
 #include <QFile>
 #include <QList>
-#include <QLocale>
 #include <QRegularExpression>
 #include <QSet>
 #include <QStandardPaths>
@@ -172,13 +171,23 @@ QString desktopName(const QString& path) {
       (!try_exec.isEmpty() && QStandardPaths::findExecutable(try_exec).isEmpty())) {
     return {};
   }
-  QStringList locales = QLocale().uiLanguages();
-  locales.prepend(QLocale().name());
-  for (auto locale : locales) {
-    locale.replace(u'-', u'_');
-    const auto localized = fields.value(QStringLiteral("Name[%1]").arg(locale));
-    if (!localized.isEmpty()) {
-      return localized;
+  QString locale = qEnvironmentVariable("LC_ALL");
+  if (locale.isEmpty()) {
+    locale = qEnvironmentVariable("LC_MESSAGES");
+  }
+  if (locale.isEmpty()) {
+    locale = qEnvironmentVariable("LANG");
+  }
+  const auto modifier_index = locale.indexOf(u'@');
+  const QString modifier = modifier_index < 0 ? QString{} : locale.mid(modifier_index);
+  const QString country_locale = locale.left(modifier_index).section(u'.', 0, 0);
+  const QString language = country_locale.section(u'_', 0, 0);
+  QStringList locales{country_locale + modifier, country_locale, language + modifier, language};
+  locales.removeDuplicates();
+  for (const auto& candidate : locales) {
+    const auto localized = fields.constFind(QStringLiteral("Name[%1]").arg(candidate));
+    if (localized != fields.cend()) {
+      return *localized;
     }
   }
   return fields.value(QStringLiteral("Name"));
@@ -194,24 +203,30 @@ std::optional<advisor::DesktopTarget> desktopTarget(const QStringList& ids, cons
       const auto path = entries.next();
       auto desktop_id = QDir(directory).relativeFilePath(path);
       desktop_id.replace(u'/', u'-');
-      if (ids.contains(desktop_id)) {
-        if (found.contains(desktop_id)) {
-          return std::nullopt;
-        }
+      if (!ids.contains(desktop_id)) {
+        continue;
+      }
+      if (found.contains(desktop_id)) {
+        return std::nullopt;
+      }
+      if (!paths.contains(desktop_id)) {
         found.insert(desktop_id);
-        if (!paths.contains(desktop_id)) {
-          paths.insert(desktop_id, path);
-        }
+        paths.insert(desktop_id, path);
       }
     }
   }
-  if (deadline.hasExpired() || paths.size() != 1) {
-    return std::nullopt;
+  std::optional<advisor::DesktopTarget> target;
+  for (auto it = paths.cbegin(); it != paths.cend() && !deadline.hasExpired(); ++it) {
+    const auto name = desktopName(it.value());
+    if (name.isEmpty()) {
+      continue;
+    }
+    if (target) {
+      return std::nullopt;
+    }
+    target = advisor::DesktopTarget{.id = it.key().toStdString(), .name = name.toStdString()};
   }
-  const auto name = desktopName(paths.first());
-  return name.isEmpty() ? std::nullopt
-                        : std::make_optional(
-                              advisor::DesktopTarget{.id = paths.firstKey().toStdString(), .name = name.toStdString()});
+  return deadline.hasExpired() ? std::nullopt : target;
 }
 
 struct UnitProperties {

@@ -3,6 +3,7 @@
 // arch-news-matching (DESIGN 11.1): a scripted HTTP/1.1 server on 127.0.0.1 for the news fetcher tests. Each
 // connection serves one request with the next scripted response (the last one repeats) and records the request.
 #include <QByteArray>
+#include <QDateTime>
 #include <QHostAddress>
 #include <QList>
 #include <QMap>
@@ -24,15 +25,17 @@ struct ScriptedResponse {
   QByteArray reason = "OK";
   std::vector<std::pair<QByteArray, QByteArray>> headers;
   QByteArray body;
-  bool chunked = false;        // send the body in 64 KiB chunks without Content-Length
-  bool stall = false;          // accept the request and never answer
-  bool content_length = true;  // send Content-Length (ignored when chunked)
+  bool chunked = false;              // send the body in 64 KiB chunks without Content-Length
+  bool stall = false;                // accept the request and never answer
+  bool stall_after_headers = false;  // send the response head and leave the body pending
+  bool content_length = true;        // send Content-Length (ignored when chunked)
 };
 
 struct RecordedRequest {
   QByteArray method;
   QByteArray target;
   QMap<QByteArray, QByteArray> headers;  // lower-cased names
+  qint64 received_at_ms = 0;             // wall time the request head was complete (external-sources-aur F-10)
 };
 
 inline ScriptedResponse ok(QByteArray body, std::vector<std::pair<QByteArray, QByteArray>> headers = {}) {
@@ -83,6 +86,7 @@ class LoopbackFeedServer : public QObject {
       return;
     }
     RecordedRequest request;
+    request.received_at_ms = QDateTime::currentMSecsSinceEpoch();
     const QList<QByteArray> lines = buffer.left(end).split('\n');
     const QList<QByteArray> start = lines.front().trimmed().split(' ');
     request.method = start.value(0);
@@ -116,6 +120,10 @@ class LoopbackFeedServer : public QObject {
       head += name + ": " + value + "\r\n";
     }
     head += "Connection: close\r\n";
+    if (response.stall_after_headers) {
+      socket->write(head + "\r\n");
+      return;
+    }
     if (response.chunked) {
       head += "Transfer-Encoding: chunked\r\n\r\n";
       socket->write(head);

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Layering and safety policy for the online update check (REQ-C-001..C-010).
+"""Layering and safety policy for the online update check (REQ-C-001..C-010) and later SDDs.
 
 Usage: check-layering.py [--root DIR] [--base GIT_REF]
 
@@ -224,6 +224,45 @@ RULES: list[Rule] = [
     Rule("N-004", "tests never point the news fetcher at archlinux.org (REQ-C-007)",
          rx(r"^(?!\s*(?:EXPECT|ASSERT)_\w+\().*(?:archlinux\.org/feeds|\bkArchNewsUrl\b)"),
          include=("tests",), exclude=("tests/policy", "tests/fixtures")),
+    # external-sources-aur (DESIGN section 11.3).
+    Rule("S-001", "only holonight-packaged contacts the AUR: no network or AUR client in the GUI side (REQ-F-001)",
+         rx(r"QNetwork|aur\.archlinux\.org|rpc/v5|\bAurClient\b|\bHardenedHttpGet\b|\bholonight_packages_aur\b|"
+            r"HOLONIGHT_PACKAGED_AUR_URL"),
+         include=("apps/packages", "src/application", "src/advisor", "src/platform", "qml"),
+         suffixes=(".h", ".hpp", ".cpp", ".cc", ".qml", ".txt")),
+    Rule("S-002", "sources are compiled in: no plugin loading (REQ-F-003)",
+         rx(r"\bQPluginLoader\b|\bdlopen\s*\(|\bQLibrary\b"),
+         include=("src", "apps")),
+    Rule("S-003", "the AUR source is the only RemotePackageSource implementation (REQ-F-003)",
+         rx(r"\b(?:class|struct)\s+\w+(?:\s+final)?\s*:[^;{]*\bRemotePackageSource\b"),
+         include=("src", "apps"),
+         exclude=("src/backends/include/holonight_packages_backends/aur_source.h", "src/backends/src/aur_source.cpp")),
+    # The AUR-only labels and keys of the extras builder. "Maintainer", "Out of date", "Depends" and "Optional
+    # dependencies" are also ordinary UI texts, so they are not listed.
+    Rule("S-004", "extras are display-only: their labels and keys exist in the AUR extras builder only (REQ-F-007)",
+         rx(r'"(?:Votes|Popularity|First submitted|Last modified|Upstream URL|Licences|Make dependencies|Package base|'
+            r'votes|popularity|first_submitted|last_modified|upstream_url|makedepends|optdepends|package_base)"'),
+         include=("apps/packaged", "src/application", "src/advisor", "apps/packages", "qml")),
+    # Tests may name the RPC endpoint only in an assertion about the default URL (REQ-F-044), in the batch-size test
+    # that measures the production URL without a request, and in the override test that shows the production URL is
+    # refused without a request. Web links (packages/, cgit/) are browser targets handed to a recording opener.
+    Rule("S-005", "tests never point the AUR client at aur.archlinux.org (REQ-C-007)",
+         rx(r"^(?!\s*(?:EXPECT|ASSERT)_\w+\().*(?:aur\.archlinux\.org/rpc|\bkAurRpcBase\b)"),
+         include=("tests",),
+         exclude=("tests/policy", "tests/fixtures/aur", "tests/aur/aur_lookup_test.cpp",
+                  "tests/aur/aur_override_test.cpp")),
+    Rule("S-006", "remote results offer no install action (REQ-F-040)",
+         rx(r'qsTr\("[^"]*\bInstall\b|actionKind:\s*"install"|showActions:\s*true|\btransactionController\b|'
+            r"\brequestInstall\b"),
+         include=("qml/explore",),
+         name_prefixes=("ExploreRemote",)),
+    Rule("S-007", "source texts render as plain text (REQ-F-052)",
+         rx(r"\b(?:Text|TextEdit)\.(?:RichText|StyledText)\b"),
+         include=("qml/explore", "qml/updates", "qml/packages")),
+    Rule("S-008", "the privileged side has no AUR or network code (REQ-C-003)",
+         rx(r"\b(?i:aur)\b|\bAur[A-Z]\w*|\baur_\w+|\bExternalUpdates\b|QNetwork|rpc/v5"),
+         include=("apps/helper", "src/transaction", "src/helper_protocol"),
+         suffixes=(".h", ".hpp", ".cpp", ".cc", ".xml", ".in", ".txt")),
     Rule("F-007", "the installed-versus-available comparison exists once",
          rx(r"\balpm_pkg_vercmp\b"),
          include=("src", "apps"),
@@ -420,6 +459,11 @@ def check_against_base(root: Path, base: str) -> list[str]:
     diff = git(root, "diff", "-U0", base, "--", "apps/helper/dbus").stdout.splitlines()
     problems.extend(f"A-107 apps/helper/dbus: a line was removed or changed against {base}: {line[1:].strip()}"
                     for line in diff if line.startswith("-") and not line.startswith("---"))
+    # external-sources-aur REQ-F-032: the package model and the Installed filter are not touched.
+    frozen_files = ("src/domain/include/holonight_packages_domain/package.h",
+                    "apps/packages/app/InstalledPackagesFilterModel.h", "apps/packages/app/InstalledPackagesFilterModel.cpp")
+    changed = git(root, "diff", "--name-only", base, "--", *frozen_files).stdout.split()
+    problems.extend(f"S-009 {name}: changed against {base}; it must stay unchanged" for name in changed)
     xml = "apps/packaged/dbus/org.holonight.Packages1.Updates.xml"
     before = git(root, "show", f"{base}:{xml}")
     if before.returncode == 0 and (root / xml).exists():

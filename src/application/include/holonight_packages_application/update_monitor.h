@@ -52,6 +52,10 @@ class UpdateMonitor : public QObject {
 
  signals:
   void statusChanged(const holonight_packages_application::UpdateStatus& status);
+  // After every completed evaluation of the local databases, also when the status is unchanged: a change that
+  // affects no repository update (an AUR package upgraded with a helper) still triggers it (external-sources-aur
+  // REQ-F-054).
+  void evaluationFinished();
 
  private:
   using LoadResult =

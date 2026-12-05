@@ -1,0 +1,50 @@
+<!DOCTYPE node PUBLIC "-//freedesktop//DTD D-BUS Object Introspection 1.0//EN"
+ "http://www.freedesktop.org/standards/dbus/1.0/introspect.dtd">
+<node>
+  <interface name="org.holonight.Packages1.Sources">
+    <!-- 1: this interface. A client that reads another value treats the interface as absent. -->
+    <property name="ProtocolVersion" type="u" access="read"/>
+
+    <!-- One descriptor per source, "repositories" first, then in registration order:
+         (id, label, available, unavailable_reason, trust, remote, has_details, can_install,
+          trust_notice, updates_note, install_note). trust: "distribution" or "community".
+         "repositories" is described here but searched in process by the application: Search and Details
+         for it return LocalSource. can_install is false for every source in this version. -->
+    <method name="ListSources">
+      <arg direction="out" name="sources" type="a(ssbssbbbsss)"/>
+    </method>
+
+    <!-- The reply is delayed; clients use a call timeout of at least 20 seconds. Errors (D-Bus error names under
+         org.holonight.Packages1.Error): UnknownSource (message "unknown source: <id>"), LocalSource, Disabled,
+         Unavailable, InvalidArgument (query shorter than 2 characters), Superseded (a newer Search for the same
+         source replaced this call before it started), RateLimited (message "retry-at=<Unix seconds>", then a space
+         and the reason when there is one), Network (message: "request timeout", "HTTP <code>",
+         "network error: <text>", "redirect rejected", "response larger than <N> MiB"), BadResponse
+         ("malformed response: <reason>"), Remote (the source's own error message, for the AUR
+         "AUR error: <text>").
+         records: (name, id, version, description, status, out_of_date, orphan, installed, trust, rank, links)
+         with status "available" or "unavailable" and links as (label, https url). The records arrive ordered by
+         rank descending then name. dropped: records the source discarded for a missing Name or Version. -->
+    <method name="Search">
+      <arg direction="in" name="source" type="s"/>
+      <arg direction="in" name="query" type="s"/>
+      <arg direction="out" name="records" type="a(sssssbbbsda(ss))"/>
+      <arg direction="out" name="dropped" type="u"/>
+    </method>
+
+    <!-- The reply is delayed; clients use a call timeout of at least 20 seconds. Errors as for Search, plus
+         NoDetails (the source's has_details is false; no request is made) and NotFound (no record has this id).
+         extras: (key, label, value) display triples; no logic may read them. -->
+    <method name="Details">
+      <arg direction="in" name="source" type="s"/>
+      <arg direction="in" name="id" type="s"/>
+      <arg direction="out" name="record" type="(sssssbbbsda(ss))"/>
+      <arg direction="out" name="extras" type="a(sss)"/>
+    </method>
+
+    <!-- Emitted once when the availability of any source changed; the payload equals the next ListSources. -->
+    <signal name="SourcesChanged">
+      <arg name="sources" type="a(ssbssbbbsss)"/>
+    </signal>
+  </interface>
+</node>

@@ -36,3 +36,15 @@ target_link_libraries(holonight_packages_news_cache
   PUBLIC holonight_packages_domain holonight_packages_snapshot_store Qt6::Core
   PRIVATE holonight_packages_atomic_file)
 target_compile_features(holonight_packages_news_cache PUBLIC cxx_std_23)
+
+# external-sources-aur (DESIGN 3.2, 4.2): the libalpm-free store of aur-status.json. holonight-packaged writes it; the
+# GUI holds it as a const store and only reads.
+add_library(holonight_packages_aur_status_store STATIC
+  include/holonight_packages_persistence/json_aur_status_store.h
+  src/json_aur_status_store.cpp
+)
+target_include_directories(holonight_packages_aur_status_store PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
+target_link_libraries(holonight_packages_aur_status_store
+  PUBLIC holonight_packages_domain holonight_packages_snapshot_store Qt6::Core
+  PRIVATE holonight_packages_atomic_file)
+target_compile_features(holonight_packages_aur_status_store PUBLIC cxx_std_23)

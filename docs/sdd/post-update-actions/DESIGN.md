@@ -13,7 +13,10 @@ the recorded start time on both sides of the lookup. The user manager is queried
 manager's per-user manager service is excluded as a restart target.
 
 User-manager application units and aliases are matched against launchable desktop entries by their XDG
-desktop file IDs. A unique match supplies a localized name when available. Missing or ambiguous identities,
+desktop file IDs. The highest-priority XDG directory supplying an ID wins, including when its entry is hidden.
+The resolver filters the winning entries for launchability before requiring exactly one match. It then resolves
+the name using the effective `LC_MESSAGES` locale, trying country and modifier, country alone, modifier alone,
+language alone, and the unlocalized name. Missing or ambiguous identities,
 unavailable managers, and vanished processes keep their PID and replaced file in detection details.
 See [systemd desktop integration](https://systemd.io/DESKTOP_ENVIRONMENTS/) and the
 [Desktop Entry Specification](https://specifications.freedesktop.org/desktop-entry/latest/).

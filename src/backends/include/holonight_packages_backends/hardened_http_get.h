@@ -36,6 +36,7 @@ struct HttpGetOptions {
   std::function<bool(const QUrl& target)> redirect_allowed;  // false rejects the redirect and ends the request
   std::vector<std::pair<QByteArray, QByteArray>> extra_headers;
   QByteArray accept;  // the Accept header value
+  std::function<bool(int)> complete_on_headers;
 };
 
 enum class HttpFailure : std::uint8_t { None, Timeout, TooLarge, RedirectRejected, Network };

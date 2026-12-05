@@ -1,15 +1,22 @@
 #include "PackagesApplication.h"
 
 #include "AdvisorController.h"
+#include "AurStatusReader.h"
 #include "DBusOwnerTracker.h"
+#include "DBusSourcesClient.h"
 #include "DBusSystemdPort.h"
 #include "DBusTransactionService.h"
 #include "DBusUpdateCheckClient.h"
 #include "ExploreModel.h"
+#include "ExploreSourcesController.h"
+#include "ExternalUpdatesModel.h"
+#include "ForeignStatusPresenter.h"
 #include "HistoryModel.h"
 #include "InstalledPackagesModel.h"
+#include "LinkOpener.h"
 #include "ModelListRefresh.h"
 #include "PackageIconResolver.h"
+#include "PackageSettings.h"
 #include "QtConcurrentWorkRunner.h"
 #include "SnapshotFileReader.h"
 #include "TransactionController.h"
@@ -27,6 +34,7 @@
 #include "holonight_packages_backends/pacman_defaults.h"
 #include "holonight_packages_backends/pacman_log_history_source.h"
 #include "holonight_packages_persistence/cache_locations.h"
+#include "holonight_packages_persistence/json_aur_status_store.h"
 #include "holonight_packages_persistence/json_news_cache_store.h"
 #include "holonight_packages_persistence/json_update_snapshot_store.h"
 
@@ -111,6 +119,31 @@ PackagesApplication::PackagesApplication(int& argc, char** argv) : QGuiApplicati
     snapshot_reader_->start();
   }
 
+  // External sources (external-sources-aur DESIGN 5.7): every remote record comes from holonight-packaged over D-Bus,
+  // and aur-status.json is only read. The GUI owns no network manager (REQ-F-001).
+  sources_client_ = std::make_unique<DBusSourcesClient>(owner);
+  link_opener_ = std::make_unique<LinkOpener>();
+  explore_sources_ = std::make_unique<ExploreSourcesController>(sources_client_.get(), link_opener_.get());
+  foreign_status_ = std::make_unique<ForeignStatusPresenter>(explore_sources_->sources());
+  foreign_status_->watchSettings(packaged_config::configPath(packaged_config::processEnvironment()));
+  installed_packages_model_->setForeignStatus(foreign_status_.get());
+  QObject::connect(
+      installed_packages_model_.get(), &InstalledPackagesModel::statusChanged, explore_sources_.get(),
+      [this] { explore_sources_->results()->setLocalForeignNames(installed_packages_model_->foreignNames()); });
+  external_updates_model_ =
+      std::make_unique<ExternalUpdatesModel>(update_status_client_.get(), explore_sources_->sources());
+  const auto aur_status_file =
+      cache_dir.value_or(std::filesystem::path()) / std::string(holonight_packages_persistence::kAurStatusFileName);
+  aur_status_reader_ = std::make_unique<AurStatusReader>(
+      std::make_shared<const holonight_packages_persistence::JsonAurStatusStore>(aur_status_file), aur_status_file);
+  QObject::connect(aur_status_reader_.get(), &AurStatusReader::statusChanged, foreign_status_.get(),
+                   [this] { foreign_status_->setStatus(aur_status_reader_->latest()); });
+  QObject::connect(aur_status_reader_.get(), &AurStatusReader::statusChanged, external_updates_model_.get(),
+                   [this] { external_updates_model_->setStatus(aur_status_reader_->latest()); });
+  if (cache_dir.has_value()) {
+    aur_status_reader_->start();
+  }
+
   // Install and Remove go through the privileged helper on the system bus. The connection is made lazily on the first
   // request, so starting the application sends nothing to the system bus; a missing helper or bus reads as
   // "helper unavailable" in the dialog.
@@ -179,6 +212,9 @@ PackagesApplication::PackagesApplication(int& argc, char** argv) : QGuiApplicati
       {QStringLiteral("updateStatusClient"), QVariant::fromValue(update_status_client_.get())},
       {QStringLiteral("updateCheckModel"), QVariant::fromValue(update_check_model_.get())},
       {QStringLiteral("transactionController"), QVariant::fromValue(transaction_controller_.get())},
+      {QStringLiteral("exploreSources"), QVariant::fromValue(explore_sources_.get())},
+      {QStringLiteral("externalUpdates"), QVariant::fromValue(external_updates_model_.get())},
+      {QStringLiteral("linkOpener"), QVariant::fromValue(link_opener_.get())},
   };
   if (arguments().contains(QStringLiteral("--updates"))) {
     initial_properties.insert(QStringLiteral("currentPage"), QStringLiteral("updates"));
@@ -208,6 +244,13 @@ PackagesApplication::~PackagesApplication() {
   list_refresh_.reset();
   history_model_.reset();
   transaction_service_.reset();
+  external_updates_model_.reset();
+  installed_packages_model_->setForeignStatus(nullptr);
+  foreign_status_.reset();
+  aur_status_reader_.reset();
+  explore_sources_.reset();
+  link_opener_.reset();
+  sources_client_.reset();
   update_check_model_.reset();
   snapshot_reader_.reset();
   update_check_client_.reset();
