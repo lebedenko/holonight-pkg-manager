@@ -227,7 +227,8 @@ RULES: list[Rule] = [
     Rule("F-007", "the installed-versus-available comparison exists once",
          rx(r"\balpm_pkg_vercmp\b"),
          include=("src", "apps"),
-         exclude=("src/backends/src/pending_update_computation.cpp", "src/transaction/src/version_policy.cpp")),
+         exclude=("src/backends/src/pending_update_computation.cpp", "src/transaction/src/version_policy.cpp",
+                  "src/backends/src/alpm_version_compare.cpp")),
 ]
 
 

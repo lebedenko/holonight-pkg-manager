@@ -4,6 +4,8 @@ include(GoogleTest)
 add_executable(test_holonight_packages_checks
   checks_main.cpp
   domain/arch_news_test.cpp
+  domain/aur_status_test.cpp
+  domain/external_source_test.cpp
   domain/history_source_test.cpp
   domain/update_checker_test.cpp
   domain/transaction_error_test.cpp
@@ -123,10 +125,12 @@ add_executable(test_holonight_packages
   domain/package_test.cpp
   backends/alpm_error_mapping_test.cpp
   backends/alpm_explore_source_test.cpp
+  backends/alpm_foreign_package_source_test.cpp
   backends/alpm_package_source_test.cpp
   backends/alpm_local_package_facts_source_test.cpp
   backends/alpm_update_checker_test.cpp
   backends/alpm_update_source_test.cpp
+  backends/alpm_version_compare_test.cpp
   backends/pacman_log_history_source_test.cpp
   backends/pacman_log_parser_test.cpp
   backends/pacman_log_timestamp_test.cpp

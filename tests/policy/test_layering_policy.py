@@ -258,6 +258,8 @@ CASES = {
     "n004-test-uses-the-default-url": ("N-004", {"tests/packaged/packaged_news_test.cpp": "options.url = QUrl(QString::fromLatin1(kArchNewsUrl));\n"}),
     # One comparison loop.
     "f007-second-vercmp": ("F-007", {"src/backends/src/other.cpp": "if (alpm_pkg_vercmp(a, b) > 0) {}\n"}),
+    "legit-f007-aur-version-compare": (None, {
+        "src/backends/src/alpm_version_compare.cpp": "return alpm_pkg_vercmp(l.c_str(), r.c_str());\n"}),
 }
 
 
