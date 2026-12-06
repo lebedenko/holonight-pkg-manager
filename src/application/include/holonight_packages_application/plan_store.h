@@ -82,6 +82,8 @@ class PlanStore {
   // Any plan at all keeps the helper alive (REQ-F-068).
   [[nodiscard]] bool hasActivity() const { return !plans_.empty(); }
   [[nodiscard]] const StoredPlan* peek(const PlanId& plan_id) const;
+  // Plans that install locally built package files (PrepareLocalPlan).
+  [[nodiscard]] std::size_t localPlanCount() const;
 
  private:
   [[nodiscard]] bool expired(const StoredPlan& plan) const;

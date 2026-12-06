@@ -3,6 +3,7 @@
 #include "BuildIdentity.h"
 #include "HelperIdentity.h"
 #include "HelperIntrospection.h"
+#include "HelperProtocol.h"
 
 #include <QDBusAbstractAdaptor>
 #include <QDBusMessage>
@@ -40,6 +41,8 @@ class HelperAdaptor : public QDBusAbstractAdaptor {
   void PreparePlan(const QString& action, const QStringList& names, const QVariantMap& options,
                    const QDBusMessage& message);
   void PrepareUpgrade(const QVariantMap& options, const QDBusMessage& message);
+  void PrepareLocalPlan(const QString& buildId, const QList<helper_wire::LocalFileWire>& files,
+                        const QStringList& selected, const QVariantMap& options, const QDBusMessage& message);
   void Execute(const QString& planId, const QDBusMessage& message);
   void Cancel(const QString& planId, const QDBusMessage& message);
   // NOLINTEND(readability-identifier-naming)

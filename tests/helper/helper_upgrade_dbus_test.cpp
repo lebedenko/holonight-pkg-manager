@@ -315,14 +315,14 @@ TEST_F(HelperUpgradeBusTest, ThePreviewTravelsAndTheScratchRootStaysWithThePlan)
   EXPECT_FALSE(prepared.raw.contains(QByteArray(stateDir().string().c_str())));  // REQ-F-008
 }
 
-TEST_F(HelperUpgradeBusTest, TheXmlDeclaresTheFourMethodsAndTheTenMinuteTimeout) {
+TEST_F(HelperUpgradeBusTest, TheXmlDeclaresTheFiveMethodsAndTheTenMinuteTimeout) {
   QFile file(QString::fromLatin1(HOLONIGHT_HELPER_DBUS_XML));
   ASSERT_TRUE(file.open(QIODevice::ReadOnly));
   const QByteArray xml = file.readAll();
   EXPECT_TRUE(xml.contains(R"(<method name="PrepareUpgrade">)"));
   EXPECT_TRUE(xml.contains(R"(<arg direction="in" name="options" type="a{sv}"/>)"));
   EXPECT_TRUE(xml.contains("10 minutes"));
-  EXPECT_EQ(xml.count("<method name="), 4);
+  EXPECT_EQ(xml.count("<method name="), 5);  // version 4 adds PrepareLocalPlan (local-package design 5.2)
 }
 
 // ---- T-050: progress to the owner only, and answers while the work is held ----

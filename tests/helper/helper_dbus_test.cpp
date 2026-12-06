@@ -534,14 +534,27 @@ TEST_F(HelperBusTest, AFailedResultWhoseCommitBeganStillSendsItsFacts) {
   EXPECT_TRUE(facts->commit_started);
 }
 
-TEST_F(HelperBusTest, ProtocolVersionIsThree) {
+TEST_F(HelperBusTest, ProtocolVersionIsFour) {
   QDBusMessage get = QDBusMessage::createMethodCall(kService, kPath, QStringLiteral("org.freedesktop.DBus.Properties"),
                                                     QStringLiteral("Get"));
   get << kInterface << QStringLiteral("ProtocolVersion");
   const QDBusMessage reply = await(client_.asyncCall(get));
   ASSERT_EQ(reply.type(), QDBusMessage::ReplyMessage);
-  // system-upgrade REQ-F-073; 3 adds the ExecutionFacts signal (deterministic-advisor DESIGN 6)
-  EXPECT_EQ(reply.arguments().at(0).value<QDBusVariant>().variant().toUInt(), 3U);
+  // system-upgrade REQ-F-073; 3 adds the ExecutionFacts signal (deterministic-advisor DESIGN 6); 4 adds
+  // PrepareLocalPlan and the install_reason option (local-package design 5.2)
+  EXPECT_EQ(reply.arguments().at(0).value<QDBusVariant>().variant().toUInt(), 4U);
+}
+
+TEST_F(HelperBusTest, TheIntrospectionListsTheLocalMethodWithADescriptorAndNoPath) {
+  QDBusMessage introspect = QDBusMessage::createMethodCall(
+      kService, kPath, QStringLiteral("org.freedesktop.DBus.Introspectable"), QStringLiteral("Introspect"));
+  const QDBusMessage reply = await(client_.asyncCall(introspect));
+  ASSERT_EQ(reply.type(), QDBusMessage::ReplyMessage);
+  const QSet<QString> members = membersOf(reply.arguments().at(0).toString().toUtf8());
+  EXPECT_TRUE(members.contains(QStringLiteral("method PrepareLocalPlan in build_id s")));
+  EXPECT_TRUE(members.contains(QStringLiteral("method PrepareLocalPlan in files a(sssssh)")));
+  EXPECT_TRUE(members.contains(QStringLiteral("method PrepareLocalPlan in selected as")));
+  EXPECT_TRUE(members.contains(QStringLiteral("method PrepareLocalPlan in options a{sv}")));
 }
 
 }  // namespace

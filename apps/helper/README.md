@@ -8,8 +8,9 @@ it, authorizes every change through polkit, and exits when it has nothing to do.
 
 ## What it does and does not do
 
-- It installs and removes official-repository packages and upgrades the whole system as `pacman -Syu` does, nothing else: no
-  per-package upgrade, no AUR, no local files or URLs, no PackageKit.
+- It installs and removes official-repository packages, upgrades the whole system as `pacman -Syu` does, and installs
+  package files that the caller built and hands over as open file descriptors (`PrepareLocalPlan`), nothing else: no
+  per-package upgrade, no download from the AUR or a URL, no build, no path of the caller, no PackageKit.
 - Install and remove never refresh the sync databases. An install that would need a newer version of something already
   installed (a partial upgrade) is refused with `PartialUpgradeRequired`; there is no override, and the GUI offers the
   system upgrade instead.
@@ -19,8 +20,8 @@ it, authorizes every change through polkit, and exits when it has nothing to do.
   copy it previewed and installs. Promotion attempts rename first; across mount boundaries (EXDEV), it copies to a
   temporary file beside the live database and renames it atomically, including for separate mounts of the same
   filesystem. libalpm's `DownloadUser` sandbox stays in effect for every download.
-- It reads `/etc/pacman.conf` only. A caller sends an action and package names and nothing else, never a path, a
-  repository, a server or a resolved package list.
+- It reads `/etc/pacman.conf` only. A caller sends an action and package names (or, for a local plan, descriptors with
+  their expected identity) and nothing else, never a path, a repository, a server or a resolved package list.
 - It refuses every install when a repository's `SigLevel` is weaker than `Required` + `TrustedOnly` (or not set at all).
 
 ## Client contract
@@ -28,8 +29,9 @@ it, authorizes every change through polkit, and exits when it has nothing to do.
 Interface `org.holonight.PackageHelper1.Transactions` on the system bus, object `/org/holonight/PackageHelper1`
 (`dbus/org.holonight.PackageHelper1.xml`).
 
-1. `PreparePlan(action, names, options)` needs no authorization. `action` is `install` or `remove`; `options` must be
-   empty. The reply carries a status, a plan ID and a preview. **Use a call timeout above 10 seconds** (the call
+1. `PreparePlan(action, names, options)` needs no authorization. `action` is `install` or `remove`; the only option is
+   `install_reason` = `"dependency"` (`ProtocolVersion` 4, `install` only), which installs every package of the plan
+   with the reason "dependency"; any other key or value is `InvalidArgument`. The reply carries a status, a plan ID and a preview. **Use a call timeout above 10 seconds** (the call
    resolves dependencies; the default 25 s of most bindings is enough, a shorter one is not).
 2. `Execute(plan_id)` takes only the plan ID. polkit is asked at this point (`org.holonight.packages.install` or
    `.remove`), then the helper re-resolves the plan and runs it only if it is unchanged. The reply arrives when the
@@ -62,7 +64,8 @@ Interface `org.holonight.PackageHelper1.Transactions` on the system bus, object 
    committed first with its required dependencies (`KeyringStep` 1 of 2), then the rest (`MainStep` 2 of 2, or 1 of 1). A failure after the point
    of no return is `UpgradePartiallyApplied` naming the step (`keyring` or `main`); running the upgrade again finishes
    it.
-10. Clients check `ProtocolVersion` (now 3) before they call `PrepareUpgrade`; version 1 helpers do not have it.
+10. Clients check `ProtocolVersion` (now 4) before they call `PrepareUpgrade` (2), rely on `ExecutionFacts` (3), or call
+    `PrepareLocalPlan` or send `install_reason` (4).
 11. `ExecutionFacts(plan_id, version, commit_started, pacnew, pacsave, failed_hooks, failed_scriptlets)`
     (`ProtocolVersion` 3) is sent only to the owner's unique name, immediately before the `Execute` reply of a
     transaction that succeeded or whose libalpm commit began (also a `Failed` or `Cancelled` one), and never for a
@@ -72,6 +75,17 @@ Interface `org.holonight.PackageHelper1.Transactions` on the system bus, object 
     usually a failing install script. These are file system names, not libalpm text, so item 6 still holds for the
     reply. A client must tolerate a missing signal (an older helper) and treat the facts as not reported. The helper
     keeps the facts in memory only; its journal line for the plan carries their counts.
+12. `PrepareLocalPlan(build_id, files, selected, options)` (`ProtocolVersion` 4) needs no authorization. `files` holds
+    one `(pkgname, pkgbase, version, arch, sha256, descriptor)` entry for each built package file (at most 16);
+    `selected` must equal the set of their pkgnames and `options` must be empty. The helper copies each descriptor at
+    once into a private staging directory under its `StateDirectory` (mode 0700, a regular file of at most 2 GiB, 4 GiB
+    in all, 256 MiB of free space kept), checks the copy's SHA-256 and its `.PKGINFO` name, base, version and arch,
+    and resolves from the copy with no sync database: a dependency that is not installed is `PackageNotFound` naming
+    it. **Use a call timeout of at least 120 seconds.** The preview's targets carry the repository token `local`.
+    `build_id` (32 lowercase hex characters) only correlates journal lines. At most two local plans may be pending.
+    `Execute` asks polkit for `org.holonight.packages.install-local`, which is never cached, re-checks the staged
+    digests (`DigestMismatch` if a copy changed) and installs; every end of the plan removes the staged copies. New
+    codes: `PackageFileInvalid`, `IdentityMismatch`, `DigestMismatch`.
 
 If the helper was killed during a transaction, libalpm's lock file `/var/lib/pacman/db.lck` may be left behind. The helper
 keeps the lock intact during the 150 ms reply grace period. Finalization then holds the transaction lifecycle mutex,
@@ -93,7 +107,7 @@ the run and the Unix user who asked for it, so the GUI's History page can tell i
 ```
 
 - The format is fixed: `Running '<install|remove> <names…>' (uid N)` or `Running 'upgrade' (uid N)`, nothing after the
-  closing parenthesis. The names are the validated request names; no free text is part of the line.
+  closing parenthesis. A local plan (`PrepareLocalPlan`) is tagged `install` with its pkgnames. The names are the validated request names; no free text is part of the line.
 - `N` is the uid of the bus connection that owns the plan, never a D-Bus argument.
 - It is written after the last re-validation and the cancel check, right before `alpm_trans_commit`: once per Execute
   (a corrupt-package retry writes no second line), and once per libalpm commit of an upgrade, so an upgrade with a

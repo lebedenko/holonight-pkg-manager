@@ -66,6 +66,13 @@ CASES = {
     "state-directory-removed": ("A-004", UNIT, "StateDirectory=holonight-package-helper\n", ""),
     "state-directory-listable": ("A-004", UNIT, "StateDirectoryMode=0711", "StateDirectoryMode=0755"),
     "read-write-paths-added": ("A-004", UNIT, "StateDirectoryMode=0711", "StateDirectoryMode=0711\nReadWritePaths=/var/lib/pacman"),
+    # aur-build-workflow REQ-F-055, REQ-C-004: the local-install action is never cached and agrees everywhere.
+    "install-local-cached": ("A-005", POLICY, "<allow_active>auth_admin</allow_active>\n    </defaults>\n  </action>\n</policyconfig>", "<allow_active>auth_admin_keep</allow_active>\n    </defaults>\n  </action>\n</policyconfig>"),
+    "install-local-action-removed": ("A-005", POLICY, 'id="org.holonight.packages.install-local"', 'id="org.holonight.packages.local"'),
+    "install-local-action-in-service": ("A-006", SERVICE, '"org.holonight.packages.install-local"', '"org.holonight.packages.install"'),
+    "install-local-action-in-identity": ("A-006", IDENTITY, '"org.holonight.packages.install-local"', '"org.holonight.packages.sideload"'),
+    "local-files-as-strings": ("A-001", XML, 'name="files" type="a(sssssh)"', 'name="files" type="a(ssssss)"'),
+    "local-method-removed": ("A-001", XML, '<method name="PrepareLocalPlan">', '<method name="PrepareLocal">'),
     "argument-named-path": ("A-001", XML, 'name="plan_id" type="s"/>\n      <arg direction="out" name="result"', 'name="pacman_conf_path" type="s"/>\n      <arg direction="out" name="result"'),
 }
 

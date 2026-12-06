@@ -1,6 +1,7 @@
 #pragma once
 
 #include <QDBusArgument>
+#include <QDBusUnixFileDescriptor>
 #include <QList>
 #include <QMetaType>
 #include <QString>
@@ -44,6 +45,17 @@ struct PreviewWire {  // (sa(sssss)a(sssss)a(sssss)a(sb)x)
   QList<PlanItemWire> orphans;
   QList<HookItemWire> hooks;
   qlonglong expires_at = 0;  // epoch seconds
+};
+
+// One package file of PrepareLocalPlan (ProtocolVersion 4): the identity that the caller expects and a read-only
+// descriptor of the file. The helper copies the bytes at once and never opens a path of the caller.
+struct LocalFileWire {  // (sssssh)
+  QString name;
+  QString base;
+  QString version;  // epoch:pkgver-pkgrel
+  QString arch;
+  QString sha256;
+  QDBusUnixFileDescriptor descriptor;
 };
 
 struct ChangeWire {  // (ssss)
@@ -146,6 +158,8 @@ QDBusArgument& operator<<(QDBusArgument& argument, const HookItemWire& value);
 const QDBusArgument& operator>>(const QDBusArgument& argument, HookItemWire& value);
 QDBusArgument& operator<<(QDBusArgument& argument, const PreviewWire& value);
 const QDBusArgument& operator>>(const QDBusArgument& argument, PreviewWire& value);
+QDBusArgument& operator<<(QDBusArgument& argument, const LocalFileWire& value);
+const QDBusArgument& operator>>(const QDBusArgument& argument, LocalFileWire& value);
 QDBusArgument& operator<<(QDBusArgument& argument, const ChangeWire& value);
 const QDBusArgument& operator>>(const QDBusArgument& argument, ChangeWire& value);
 QDBusArgument& operator<<(QDBusArgument& argument, const ResultWire& value);
@@ -172,6 +186,8 @@ Q_DECLARE_METATYPE(helper_wire::PlanItemWire)
 Q_DECLARE_METATYPE(helper_wire::HookItemWire)
 Q_DECLARE_METATYPE(helper_wire::PreviewWire)
 Q_DECLARE_METATYPE(helper_wire::ChangeWire)
+Q_DECLARE_METATYPE(helper_wire::LocalFileWire)
+Q_DECLARE_METATYPE(QList<helper_wire::LocalFileWire>)
 Q_DECLARE_METATYPE(helper_wire::ResultWire)
 Q_DECLARE_METATYPE(QList<helper_wire::ChoiceWire>)
 Q_DECLARE_METATYPE(QList<helper_wire::PlanItemWire>)

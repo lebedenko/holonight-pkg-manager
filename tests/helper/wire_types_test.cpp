@@ -32,6 +32,25 @@ TEST(WireTypesTest, SignaturesMatchTheInterfaceXml) {
             QByteArray("(s(sasa(ssas))a(ssss)as)"));
 }
 
+// aur-build-workflow REQ-F-048, REQ-F-066: one file of PrepareLocalPlan carries a Unix descriptor, never a path. The
+// round trip over a bus is covered by the helper D-Bus tests of PrepareLocalPlan.
+TEST(WireTypesTest, LocalFileWireHasTheSignatureOfTheInterfaceXmlAndKeepsItsDescriptor) {
+  helper_wire::registerHelperWireTypes();
+  EXPECT_EQ(QByteArray(QDBusMetaType::typeToSignature(QMetaType::fromType<helper_wire::LocalFileWire>())),
+            QByteArray("(sssssh)"));
+  EXPECT_EQ(QByteArray(QDBusMetaType::typeToSignature(QMetaType::fromType<QList<helper_wire::LocalFileWire>>())),
+            QByteArray("a(sssssh)"));
+  helper_wire::LocalFileWire file;
+  file.name = QStringLiteral("tool");
+  file.descriptor = QDBusUnixFileDescriptor(0);  // dup of stdin: any open descriptor
+  ASSERT_TRUE(file.descriptor.isValid());
+  const auto copy =
+      QVariant::fromValue(QList<helper_wire::LocalFileWire>{file}).value<QList<helper_wire::LocalFileWire>>();
+  ASSERT_EQ(copy.size(), 1);
+  EXPECT_EQ(copy.front().name, QStringLiteral("tool"));
+  EXPECT_TRUE(copy.front().descriptor.isValid());
+}
+
 TEST(WireTypesTest, AFailureBecomesACodeNamesAndChoicesOnly) {
   const StatusWire status = toWire(TransactionFailure{
       .code = TransactionErrorCode::NeedsDecision,
@@ -152,15 +171,17 @@ TEST(WireTypesTest, AnUpgradePlanIsMappedFieldByField) {
   EXPECT_EQ(back.expires_at, 1'700'000'000);
 }
 
-TEST(WireTypesTest, TheCodeTableHasTwentyNineCodesIncludingCancelled) {
+TEST(WireTypesTest, TheCodeTableHasThirtyTwoCodesIncludingTheLocalPackageCodes) {
   for (std::size_t index = 0; index < holonight_packages_domain::kTransactionErrorCodeCount; ++index) {
     const auto code = static_cast<TransactionErrorCode>(index);
     const StatusWire status = toWire(TransactionFailure{.code = code, .names = {}, .choices = {}});
     EXPECT_FALSE(status.code.isEmpty());
   }
-  EXPECT_EQ(holonight_packages_domain::kTransactionErrorCodeCount, 29U);
+  EXPECT_EQ(holonight_packages_domain::kTransactionErrorCodeCount, 32U);
   EXPECT_EQ(toWire(TransactionFailure{.code = TransactionErrorCode::Cancelled, .names = {}, .choices = {}}).code,
             QStringLiteral("Cancelled"));
+  EXPECT_EQ(toWire(TransactionFailure{.code = TransactionErrorCode::DigestMismatch, .names = {}, .choices = {}}).code,
+            QStringLiteral("DigestMismatch"));
 }
 
 // deterministic-advisor REQ-F-031: the ExecutionFacts signal's arguments.

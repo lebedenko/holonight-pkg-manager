@@ -66,6 +66,11 @@ constexpr std::array<const char*, holonight_packages_domain::kTransactionErrorCo
                       "The update stopped partway. Some packages were updated. Press \u201cUpdate system\u2026\u201d "
                       "again to finish it."),
     QT_TRANSLATE_NOOP("TransactionMessages", "Cancelled. Nothing was changed."),
+    QT_TRANSLATE_NOOP("TransactionMessages", "A built package file could not be read: %1. Nothing was changed."),
+    QT_TRANSLATE_NOOP("TransactionMessages",
+                      "A built package file is not the package that was built: %1. Nothing was changed."),
+    QT_TRANSLATE_NOOP("TransactionMessages",
+                      "A built package file changed after the preview: %1. Nothing was changed."),
 };
 
 constexpr const char* kPackageNotFoundRemove =

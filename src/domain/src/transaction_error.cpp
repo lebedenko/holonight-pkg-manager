@@ -38,6 +38,9 @@ constexpr std::array<std::pair<Code, std::string_view>, kTransactionErrorCodeCou
         {Code::KeyImportRequired, "KeyImportRequired"},
         {Code::UpgradePartiallyApplied, "UpgradePartiallyApplied"},
         {Code::Cancelled, "Cancelled"},
+        {Code::PackageFileInvalid, "PackageFileInvalid"},
+        {Code::IdentityMismatch, "IdentityMismatch"},
+        {Code::DigestMismatch, "DigestMismatch"},
     },
 };
 

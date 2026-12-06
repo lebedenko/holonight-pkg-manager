@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <set>
+#include <utility>
 
 namespace holonight_packages_domain {
 namespace {
@@ -9,6 +10,32 @@ namespace {
 bool isGrammarCharacter(char character) noexcept {
   return (character >= 'a' && character <= 'z') || (character >= '0' && character <= '9') || character == '@' ||
          character == '.' || character == '_' || character == '+' || character == '-';
+}
+
+bool isLowerHex(std::string_view text, std::size_t length) noexcept {
+  return text.size() == length && std::ranges::all_of(text, [](char symbol) {
+           return (symbol >= '0' && symbol <= '9') || (symbol >= 'a' && symbol <= 'f');
+         });
+}
+
+// epoch:pkgver-pkgrel as libalpm writes it: no whitespace, no path separator, exactly one '-' before pkgrel.
+bool isValidVersion(std::string_view version) noexcept {
+  if (version.empty() || version.size() > kMaxPackageNameLength || version.front() == '-' || version.front() == '.') {
+    return false;
+  }
+  const bool characters = std::ranges::all_of(version, [](char symbol) {
+    return (symbol >= 'a' && symbol <= 'z') || (symbol >= 'A' && symbol <= 'Z') || (symbol >= '0' && symbol <= '9') ||
+           symbol == '.' || symbol == '_' || symbol == '+' || symbol == ':' || symbol == '-' || symbol == '~';
+  });
+  const auto dash = version.rfind('-');
+  return characters && dash != std::string_view::npos && dash > 0 && dash + 1 < version.size() &&
+         std::ranges::count(version, '-') == 1;
+}
+
+bool isValidArch(std::string_view arch) noexcept {
+  return !arch.empty() && arch.size() <= 32 && std::ranges::all_of(arch, [](char symbol) {
+    return (symbol >= 'a' && symbol <= 'z') || (symbol >= '0' && symbol <= '9') || symbol == '_';
+  });
 }
 
 TransactionFailure invalid(std::vector<std::string> offending) {
@@ -29,6 +56,8 @@ std::string_view planActionName(PlanAction action) noexcept {
       return "remove";
     case PlanAction::Upgrade:
       return "upgrade";
+    case PlanAction::InstallLocal:
+      return "install_local";
   }
   return "install";
 }
@@ -71,7 +100,7 @@ std::expected<PlanRequest, TransactionFailure> validateUpgradeRequest(const std:
 
 std::expected<PlanRequest, TransactionFailure> validateRequest(std::string_view action,
                                                                const std::vector<std::string>& names,
-                                                               const std::vector<std::string>& optionKeys) {
+                                                               const std::vector<PlanOption>& options) {
   PlanRequest request;
   if (action == "install") {
     request.action = PlanAction::Install;
@@ -80,13 +109,18 @@ std::expected<PlanRequest, TransactionFailure> validateRequest(std::string_view 
   } else {
     return std::unexpected(invalid({sanitizeOffendingValue(action)}));
   }
-  if (!optionKeys.empty()) {
-    std::vector<std::string> keys;
-    keys.reserve(optionKeys.size());
-    for (const std::string& key : optionKeys) {
-      keys.push_back(sanitizeOffendingValue(key));
+  std::vector<std::string> badOptions;
+  for (const PlanOption& option : options) {
+    const bool reason = option.key == kInstallReasonOption && request.action == PlanAction::Install &&
+                        option.value == kInstallReasonDependency && request.reason == InstallReason::Explicit;
+    if (reason) {
+      request.reason = InstallReason::Dependency;
+    } else {
+      badOptions.push_back(sanitizeOffendingValue(option.key));
     }
-    return std::unexpected(invalid(std::move(keys)));
+  }
+  if (!badOptions.empty()) {
+    return std::unexpected(invalid(std::move(badOptions)));
   }
   if (names.empty() || names.size() > kMaxRequestNames) {
     return std::unexpected(invalid({}));
@@ -102,6 +136,59 @@ std::expected<PlanRequest, TransactionFailure> validateRequest(std::string_view 
     return std::unexpected(invalid(std::move(offending)));
   }
   request.names = names;
+  return request;
+}
+
+std::expected<PlanRequest, TransactionFailure> validateLocalRequest(std::string_view build,
+                                                                    std::vector<LocalPackage> packages,
+                                                                    const std::vector<std::string>& selected,
+                                                                    const std::vector<std::string>& optionKeys) {
+  if (!optionKeys.empty()) {
+    std::vector<std::string> keys;
+    keys.reserve(optionKeys.size());
+    for (const std::string& key : optionKeys) {
+      keys.push_back(sanitizeOffendingValue(key));
+    }
+    return std::unexpected(invalid(std::move(keys)));
+  }
+  if (!isLowerHex(build, kBuildIdLength)) {
+    return std::unexpected(invalid({sanitizeOffendingValue(build)}));
+  }
+  if (packages.empty() || packages.size() > kMaxLocalPackages) {
+    return std::unexpected(invalid({}));
+  }
+  std::vector<std::string> offending;
+  std::set<std::string> seen;
+  for (LocalPackage& package : packages) {
+    package.staged.clear();
+    const bool valid = isValidPackageName(package.name) && isValidPackageName(package.base) &&
+                       isValidVersion(package.version) && isValidArch(package.arch) && isLowerHex(package.sha256, 64);
+    const bool fresh = seen.insert(package.name).second;
+    if (!valid || !fresh) {
+      offending.push_back(sanitizeOffendingValue(package.name));
+    }
+  }
+  const std::set<std::string> chosen(selected.begin(), selected.end());
+  if (chosen.size() != selected.size() || chosen != seen) {
+    for (const std::string& name : selected) {
+      if (!seen.contains(name)) {
+        offending.push_back(sanitizeOffendingValue(name));
+      }
+    }
+    if (offending.empty()) {
+      offending.emplace_back("selected");
+    }
+  }
+  if (!offending.empty()) {
+    return std::unexpected(invalid(std::move(offending)));
+  }
+  PlanRequest request;
+  request.action = PlanAction::InstallLocal;
+  request.names.reserve(packages.size());
+  for (const LocalPackage& package : packages) {
+    request.names.push_back(package.name);
+  }
+  request.local = LocalInstall{.build = std::string(build), .packages = std::move(packages)};
   return request;
 }
 

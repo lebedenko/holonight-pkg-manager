@@ -70,6 +70,19 @@ const QDBusArgument& operator>>(const QDBusArgument& argument, PlanItemWire& val
   return argument;
 }
 
+QDBusArgument& operator<<(QDBusArgument& argument, const LocalFileWire& value) {
+  argument.beginStructure();
+  argument << value.name << value.base << value.version << value.arch << value.sha256 << value.descriptor;
+  argument.endStructure();
+  return argument;
+}
+const QDBusArgument& operator>>(const QDBusArgument& argument, LocalFileWire& value) {
+  argument.beginStructure();
+  argument >> value.name >> value.base >> value.version >> value.arch >> value.sha256 >> value.descriptor;
+  argument.endStructure();
+  return argument;
+}
+
 QDBusArgument& operator<<(QDBusArgument& argument, const HookItemWire& value) {
   argument.beginStructure();
   argument << value.name << value.conditional;
@@ -322,6 +335,8 @@ void registerHelperWireTypes() {
     qDBusRegisterMetaType<QList<HookFailureWire>>();
     qDBusRegisterMetaType<ScriptletFailureWire>();
     qDBusRegisterMetaType<QList<ScriptletFailureWire>>();
+    qDBusRegisterMetaType<LocalFileWire>();
+    qDBusRegisterMetaType<QList<LocalFileWire>>();
     return true;
   }();
   static_cast<void>(registered);

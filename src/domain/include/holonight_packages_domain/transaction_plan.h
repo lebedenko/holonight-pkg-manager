@@ -6,6 +6,7 @@
 #include <cstdint>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace holonight_packages_domain {
@@ -14,6 +15,10 @@ namespace holonight_packages_domain {
 enum class ChangeKind : std::uint8_t { Target, Dependency, Orphan };
 
 [[nodiscard]] std::string_view changeKindName(ChangeKind kind) noexcept;
+
+// The repository token of a planned change that installs a locally built package file. The GUI maps it to its own
+// text; it is never the name of a sync repository.
+inline constexpr std::string_view kLocalRepositoryToken = "local";
 
 struct PlannedChange {
   std::string name;

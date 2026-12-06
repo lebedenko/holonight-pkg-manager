@@ -32,7 +32,7 @@ enum class Note : quint8 {
 
 inline constexpr std::size_t kNoteCount = 10;
 
-// One entry per TransactionErrorCode (29). `names` are package or repository names, inserted as plain text.
+// One entry per TransactionErrorCode (32). `names` are package or repository names, inserted as plain text.
 // `action` selects the wording of PackageNotFound (install vs remove); `changed_empty` selects the wording of
 // TransactionFailed.
 [[nodiscard]] QString failureText(holonight_packages_domain::TransactionErrorCode code,

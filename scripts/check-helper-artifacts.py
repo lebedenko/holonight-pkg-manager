@@ -80,12 +80,12 @@ def check(root: Path) -> list[str]:
     names = identity_constants(identity_text)
     bus, interface = names.get("kBusName"), names.get("kInterfaceName")
     install_id, remove_id, unit_name = names.get("kInstallActionId"), names.get("kRemoveActionId"), names.get("kUnitName")
-    upgrade_id = names.get("kUpgradeActionId")
+    upgrade_id, local_id = names.get("kUpgradeActionId"), names.get("kInstallLocalActionId")
     for key in ("kBusName", "kObjectPath", "kInterfaceName", "kInstallActionId", "kRemoveActionId", "kUpgradeActionId",
-                "kUnitName"):
+                "kInstallLocalActionId", "kUnitName"):
         if key not in names:
             fail("A-000", IDENTITY, f"constant {key} is missing")
-    if not (bus and interface and install_id and remove_id and upgrade_id and unit_name):
+    if not (bus and interface and install_id and remove_id and upgrade_id and local_id and unit_name):
         return problems
 
     # A-001: introspection XML.
@@ -103,7 +103,8 @@ def check(root: Path) -> list[str]:
                 fail("A-001", INTERFACE_XML, f"interface {interface} not declared (found {interfaces})")
             methods = {element.get("name") for element in tree.iter("method")}
             # system-upgrade REQ-F-072: exactly these methods, so no standalone refresh can be added unnoticed.
-            expected_methods = {"PreparePlan", "PrepareUpgrade", "Execute", "Cancel"}
+            # Local-package design 5.2 adds PrepareLocalPlan (ProtocolVersion 4).
+            expected_methods = {"PreparePlan", "PrepareUpgrade", "PrepareLocalPlan", "Execute", "Cancel"}
             if methods != expected_methods:
                 fail("A-001", INTERFACE_XML, f"methods must be exactly {sorted(expected_methods)}, found {sorted(methods)}")
             signals = {element.get("name") for element in tree.iter("signal")}
@@ -122,6 +123,10 @@ def check(root: Path) -> list[str]:
                 if method.get("name") == "PrepareUpgrade":
                     if [(arg.get("name"), arg.get("type")) for arg in inputs] != [("options", "a{sv}")]:
                         fail("A-001", INTERFACE_XML, "PrepareUpgrade must take exactly one input: options a{sv}")
+                if method.get("name") == "PrepareLocalPlan":
+                    expected_inputs = [("build_id", "s"), ("files", "a(sssssh)"), ("selected", "as"), ("options", "a{sv}")]
+                    if [(arg.get("name"), arg.get("type")) for arg in inputs] != expected_inputs:
+                        fail("A-001", INTERFACE_XML, "PrepareLocalPlan must take build_id s, files a(sssssh), selected as, options a{sv}")
 
     # A-002 and A-006: system bus policy (anyone calls, only root owns).
     conf_text = read(root, BUS_CONF)
@@ -192,11 +197,13 @@ def check(root: Path) -> list[str]:
             fail("A-005", POLICY, f"not well-formed: {error}")
         else:
             actions = {action.get("id"): action for action in policy.iter("action")}
-            if set(actions) != {install_id, remove_id, upgrade_id}:
+            if set(actions) != {install_id, remove_id, upgrade_id, local_id}:
                 fail("A-005", POLICY,
-                     f"actions must be exactly {install_id}, {remove_id} and {upgrade_id}, found {sorted(actions)}")
+                     f"actions must be exactly {install_id}, {remove_id}, {upgrade_id} and {local_id}, "
+                     f"found {sorted(actions)}")
+            # aur-build-workflow REQ-F-055: a locally built file is never installed on a cached authorization.
             for action_id, wanted in ((install_id, "auth_admin_keep"), (remove_id, "auth_admin"),
-                                      (upgrade_id, "auth_admin_keep")):
+                                      (upgrade_id, "auth_admin_keep"), (local_id, "auth_admin")):
                 action = actions.get(action_id)
                 if action is None:
                     continue
@@ -211,7 +218,8 @@ def check(root: Path) -> list[str]:
     if service_text is None:
         fail("A-006", PLAN_SERVICE, "missing")
     else:
-        for field, expected in (("install", install_id), ("remove", remove_id), ("upgrade", upgrade_id)):
+        for field, expected in (("install", install_id), ("remove", remove_id), ("upgrade", upgrade_id),
+                                ("install_local", local_id)):
             match = re.search(rf'std::string {field} = "([^"]+)";', service_text)
             if not match or match.group(1) != expected:
                 fail("A-006", PLAN_SERVICE, f"AuthorizationActions::{field} must be {expected}")

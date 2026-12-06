@@ -20,6 +20,10 @@ add_library(holonight_package_helper_service STATIC
   HelperIdentity.h
   HelperService.h
   HelperService.cpp
+  FdStager.cpp
+  FdStager.h
+  StagingRoots.cpp
+  StagingRoots.h
   StateDirScratchRoots.cpp
   StateDirScratchRoots.h
   HelperSignals.h

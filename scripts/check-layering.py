@@ -268,6 +268,16 @@ RULES: list[Rule] = [
          include=("src", "apps"),
          exclude=("src/backends/src/pending_update_computation.cpp", "src/transaction/src/version_policy.cpp",
                   "src/backends/src/alpm_version_compare.cpp")),
+    # aur-build-workflow DESIGN 10.3: a package file is loaded only where its signature level is decided on purpose.
+    Rule("B-006", "alpm_pkg_load only in the local-package check, the upgrade driver and the built-package reader",
+         rx(r"\balpm_pkg_load\b"),
+         include=("src", "apps"),
+         exclude=("src/transaction/src/local_package.cpp", "src/transaction/src/upgrade_driver.cpp",
+                  "src/backends/src/alpm_built_package_reader.cpp")),
+    Rule("B-006", "the unsigned local-package signature level is set only in the local-package check",
+         rx(r"\bkLocalPackageSigLevel\b"),
+         include=("src", "apps"),
+         exclude=("src/transaction/src/local_package.cpp",)),
 ]
 
 

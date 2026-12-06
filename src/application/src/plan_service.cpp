@@ -46,13 +46,25 @@ PlanService::PlanService(Dependencies dependencies, StoreLimits limits, std::chr
       store_(dependencies.clock, dependencies.ids, limits, lifetime),
       actions_(std::move(actions)),
       scratch_(dependencies.scratch),
+      stager_(dependencies.stager),
+      journal_(std::move(dependencies.journal)),
       lifetime_(lifetime) {
-  // Every exit of an upgrade plan from the store removes its scratch root (system-upgrade REQ-F-013, REQ-F-014).
+  // Every exit of an upgrade plan from the store removes its scratch root (system-upgrade REQ-F-013, REQ-F-014), and
+  // every exit of a local plan removes its staging root (local-package design 5.6).
   store_.setDiscardObserver([this](const StoredPlan& plan) {
     if (plan.workspace && scratch_ != nullptr) {
       scratch_->remove(plan.workspace->scratch_root);
     }
+    if (plan.request.local && !plan.request.local->packages.empty() && stager_ != nullptr) {
+      stager_->discard(plan.request.local->packages.front().staged.parent_path());
+    }
   });
+}
+
+void PlanService::journalLocal(const std::string& line) const {
+  if (journal_) {
+    journal_(line);
+  }
 }
 
 ScratchRoots::~ScratchRoots() = default;
@@ -77,10 +89,10 @@ void PlanService::sweepExpired() {
 }
 
 void PlanService::prepare(const std::string& unique_name, std::string_view action,
-                          const std::vector<std::string>& names, const std::vector<std::string>& optionKeys,
-                          PrepareReply reply) {
+                          const std::vector<std::string>& names,
+                          const std::vector<holonight_packages_domain::PlanOption>& options, PrepareReply reply) {
   // Validation first: nothing below may run for an invalid request, so libalpm stays untouched (REQ-F-014).
-  auto request = holonight_packages_domain::validateRequest(action, names, optionKeys);
+  auto request = holonight_packages_domain::validateRequest(action, names, options);
   if (!request) {
     reply(std::unexpected(std::move(request.error())));
     return;
@@ -124,6 +136,108 @@ void PlanService::prepare(const std::string& unique_name, std::string_view actio
                  const StoredPlan* stored = store_.peek(*plan_id);
                  reply(Prepared{.id = *plan_id, .plan = stored->plan, .expires_at = stored->created + lifetime_});
                });
+}
+
+namespace {
+
+// "<name>@<version>,..." for a journal line: package names and versions only.
+std::string identities(const std::vector<holonight_packages_domain::LocalPackage>& packages) {
+  std::string text;
+  for (const auto& package : packages) {
+    if (!text.empty()) {
+      text += ',';
+    }
+    text += package.name + "@" + package.version;
+  }
+  return text;
+}
+
+}  // namespace
+
+void PlanService::prepareLocal(const std::string& unique_name, std::string_view build,
+                               std::vector<holonight_packages_domain::LocalPackage> packages,
+                               std::vector<OwnedDescriptor> descriptors, const std::vector<std::string>& selected,
+                               const std::vector<std::string>& optionKeys, PrepareReply reply) {
+  const auto refuse = [this, &reply](const std::string& what, TransactionFailure refusal) {
+    journalLocal("local plan refused " + what + " outcome=" + std::string(transactionErrorName(refusal.code)));
+    reply(std::unexpected(std::move(refusal)));
+  };
+  // Validation first: no file is read for an invalid request. The descriptors close when this function returns.
+  const bool counted = descriptors.size() == packages.size();
+  auto request = holonight_packages_domain::validateLocalRequest(build, std::move(packages), selected, optionKeys);
+  if (!request || !counted) {
+    refuse("request", request ? failure(TransactionErrorCode::InvalidArgument) : std::move(request.error()));
+    return;
+  }
+  const std::string what = "build=" + request->local->build + " packages=" + identities(request->local->packages);
+  journalLocal("local plan request " + what);
+  if (slot_ != Slot::Idle || store_.localPlanCount() >= 2) {
+    refuse(what, failure(TransactionErrorCode::Busy));
+    return;
+  }
+  const auto caller = identify(unique_name);
+  if (!caller || stager_ == nullptr) {
+    refuse(what, failure(TransactionErrorCode::InternalError));
+    return;
+  }
+  if (!store_.hasRoomFor(caller->uid)) {
+    refuse(what, failure(TransactionErrorCode::Busy));
+    return;
+  }
+  slot_ = Slot::Preparing;
+  notifyActivity();
+  struct Shared {
+    holonight_packages_domain::PlanRequest request;
+    std::vector<StageInput> inputs;
+    std::optional<std::expected<ResolvedPlan, TransactionFailure>> resolved;
+    std::filesystem::path root;
+  };
+  auto shared = std::make_shared<Shared>();
+  shared->request = std::move(*request);
+  for (std::size_t index = 0; index < descriptors.size(); ++index) {
+    shared->inputs.push_back(
+        StageInput{.name = shared->request.local->packages[index].name, .descriptor = std::move(descriptors[index])});
+  }
+  runner_->run(
+      [this, shared] {
+        auto staged = stager_->stage(std::move(shared->inputs));
+        if (!staged) {
+          shared->resolved = std::unexpected(std::move(staged.error()));
+          return;
+        }
+        shared->root = staged->root;
+        for (std::size_t index = 0; index < staged->files.size(); ++index) {
+          shared->request.local->packages[index].staged = staged->files[index].path;
+        }
+        shared->resolved = engine_->resolve(shared->request);
+      },
+      [this, shared, what, caller = *caller, reply = std::move(reply)] {
+        slot_ = Slot::Idle;
+        const auto drop = [this, &shared] {
+          if (!shared->root.empty()) {
+            stager_->discard(shared->root);
+          }
+        };
+        if (!shared->resolved->has_value()) {
+          drop();
+          notifyActivity();
+          journalLocal("local plan refused " + what +
+                       " outcome=" + std::string(transactionErrorName(shared->resolved->error().code)));
+          reply(std::unexpected(std::move(shared->resolved->error())));
+          return;
+        }
+        const auto plan_id = store_.add(caller, shared->request, std::move(**shared->resolved));
+        notifyActivity();
+        if (!plan_id) {
+          drop();
+          journalLocal("local plan refused " + what + " outcome=Busy");
+          reply(std::unexpected(failure(TransactionErrorCode::Busy)));
+          return;
+        }
+        journalLocal("local plan " + *plan_id + " prepared " + what);
+        const StoredPlan* stored = store_.peek(*plan_id);
+        reply(Prepared{.id = *plan_id, .plan = stored->plan, .expires_at = stored->created + lifetime_});
+      });
 }
 
 void PlanService::prepareUpgrade(const std::string& unique_name, const std::vector<std::string>& optionKeys,
@@ -293,7 +407,18 @@ void PlanService::execute(const std::string& unique_name, const PlanId& plan_id,
         {"new_packages", std::to_string(upgrade.new_dependencies.size())},
     };
   } else {
-    request.action_id = active_->request.action == PlanAction::Install ? actions_.install : actions_.remove;
+    switch (active_->request.action) {
+      case PlanAction::Install:
+        request.action_id = actions_.install;
+        break;
+      case PlanAction::InstallLocal:
+        request.action_id = actions_.install_local;  // never a cached authorization (local-package REQ-F-055)
+        break;
+      case PlanAction::Remove:
+      case PlanAction::Upgrade:
+        request.action_id = actions_.remove;
+        break;
+    }
     request.details = {{"packages", joinNames(active_->request.names)}};
   }
   authorizer_->check(request, [this, plan_id](AuthorizationDecision decision) {
@@ -368,6 +493,13 @@ void PlanService::finishRunning(ExecutionResult result) {
     return;
   }
   const PlanId plan_id = active_->id;
+  if (active_->request.local) {
+    const std::string outcome = result.outcome == ExecutionOutcome::Succeeded
+                                    ? std::string("Succeeded")
+                                    : std::string(transactionErrorName(result.failure.code));
+    journalLocal("local plan " + plan_id + " build=" + active_->request.local->build +
+                 " packages=" + identities(active_->request.local->packages) + " outcome=" + outcome);
+  }
   // A lock held by another package manager leaves the plan usable (REQ-F-009); every other end consumes it (REQ-F-010).
   const bool retryable =
       result.outcome == ExecutionOutcome::Failed && result.failure.code == TransactionErrorCode::Busy;

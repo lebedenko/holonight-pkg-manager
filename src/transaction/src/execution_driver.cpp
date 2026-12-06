@@ -27,7 +27,8 @@ TransactionErrorCode reresolutionCode(TransactionErrorCode code) {
     case TransactionErrorCode::ConfigurationError:
     case TransactionErrorCode::DatabaseUnavailable:
     case TransactionErrorCode::InsecureSigLevel:
-    case TransactionErrorCode::NeedsDecision:  // REQ-F-053: a decision at Execute time stays a decision
+    case TransactionErrorCode::NeedsDecision:   // REQ-F-053: a decision at Execute time stays a decision
+    case TransactionErrorCode::DigestMismatch:  // a staged local package file changed after the preview
       return code;
     default:
       return TransactionErrorCode::PlanChanged;

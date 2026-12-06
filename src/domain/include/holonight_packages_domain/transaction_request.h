@@ -1,17 +1,54 @@
 #pragma once
 
+#include "holonight_packages_domain/package.h"
 #include "holonight_packages_domain/transaction_error.h"
 
 #include <cstddef>
 #include <cstdint>
 #include <expected>
+#include <filesystem>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
 
 namespace holonight_packages_domain {
 
-enum class PlanAction : std::uint8_t { Install, Remove, Upgrade };
+// InstallLocal (aur-build-workflow REQ-F-066) is appended so that the existing values stay.
+enum class PlanAction : std::uint8_t { Install, Remove, Upgrade, InstallLocal };
+
+// One option of PreparePlan as the helper received it: the key and, when the variant held a string, its value.
+struct PlanOption {
+  std::string key;
+  std::optional<std::string> value;
+
+  bool operator==(const PlanOption&) const = default;
+};
+
+inline constexpr std::string_view kInstallReasonOption = "install_reason";
+inline constexpr std::string_view kInstallReasonDependency = "dependency";
+
+// One locally built package file of PrepareLocalPlan: the identity that the caller expects (REQ-F-050) and, on the
+// helper side, the staged copy. `staged` is set by the helper's stager, never from a caller's input.
+struct LocalPackage {
+  std::string name;
+  std::string base;
+  std::string version;  // epoch:pkgver-pkgrel, the epoch only when it is not zero
+  std::string arch;
+  std::string sha256;  // 64 lowercase hex characters
+  std::filesystem::path staged;
+
+  bool operator==(const LocalPackage&) const = default;
+};
+
+// The local part of a plan request. `build` correlates the request with a build of holonight-packaged and appears in
+// the journal; it is never treated as proof of approval (REQ-F-051).
+struct LocalInstall {
+  std::string build;
+  std::vector<LocalPackage> packages;
+
+  bool operator==(const LocalInstall&) const = default;
+};
 
 [[nodiscard]] std::string_view planActionName(PlanAction action) noexcept;
 
@@ -19,6 +56,10 @@ enum class PlanAction : std::uint8_t { Install, Remove, Upgrade };
 struct PlanRequest {
   PlanAction action = PlanAction::Install;
   std::vector<std::string> names;
+  // Explicit is the default and sends no option; Dependency is the PreparePlan option install_reason = "dependency"
+  // (aur-build-workflow REQ-F-047). The enum is the one of package.h.
+  InstallReason reason = InstallReason::Explicit;
+  std::optional<LocalInstall> local;  // set exactly when action is InstallLocal; names then equal its package names
 
   bool operator==(const PlanRequest&) const = default;
 };
@@ -26,6 +67,8 @@ struct PlanRequest {
 inline constexpr std::size_t kMaxRequestNames = 64;
 inline constexpr std::size_t kMaxPackageNameLength = 255;
 inline constexpr std::size_t kMaxOffendingValueBytes = 256;
+inline constexpr std::size_t kMaxLocalPackages = 16;
+inline constexpr std::size_t kBuildIdLength = 32;
 
 // REQ-F-013: characters from [a-z0-9@._+-], not beginning with '-' or '.', 1 to 255 characters.
 [[nodiscard]] bool matchesPackageNameGrammar(std::string_view name) noexcept;
@@ -42,9 +85,20 @@ inline constexpr std::size_t kMaxOffendingValueBytes = 256;
 [[nodiscard]] std::expected<PlanRequest, TransactionFailure> validateUpgradeRequest(
     const std::vector<std::string>& optionKeys);
 
-// Validates what a caller sent to PreparePlan before libalpm is touched: the action, 1 to 64 unique valid names, and no
-// options (REQ-F-014..016). A failure is InvalidArgument whose `names` hold the sanitized offending values.
-[[nodiscard]] std::expected<PlanRequest, TransactionFailure> validateRequest(
-    std::string_view action, const std::vector<std::string>& names, const std::vector<std::string>& optionKeys);
+// Validates what a caller sent to PreparePlan before libalpm is touched: the action, 1 to 64 unique valid names, and
+// the options (REQ-F-014..016). The only option is `install_reason` with the string value "dependency", and only for
+// install (aur-build-workflow REQ-F-047, REQ-C-002). A failure is InvalidArgument whose `names` hold the sanitized
+// offending values (names, or option keys).
+[[nodiscard]] std::expected<PlanRequest, TransactionFailure> validateRequest(std::string_view action,
+                                                                             const std::vector<std::string>& names,
+                                                                             const std::vector<PlanOption>& options);
+
+// Validates what a caller sent to PrepareLocalPlan before any file is read: a build id of 32 lowercase hex characters,
+// 1 to 16 packages with valid unique names, a valid base, version, architecture and SHA-256, a selection equal to the
+// set of package names, and no option (REQ-F-050, REQ-F-066). `staged` is cleared. A failure is InvalidArgument naming
+// the sanitized offending values.
+[[nodiscard]] std::expected<PlanRequest, TransactionFailure> validateLocalRequest(
+    std::string_view build, std::vector<LocalPackage> packages, const std::vector<std::string>& selected,
+    const std::vector<std::string>& optionKeys);
 
 }  // namespace holonight_packages_domain

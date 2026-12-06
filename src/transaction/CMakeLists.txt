@@ -38,6 +38,8 @@ add_library(holonight_packages_transaction STATIC
   src/hook_preview.cpp
   src/log_sink.cpp
   src/plan_resolver.h
+  src/local_package.cpp
+  src/local_package.h
   src/plan_resolver.cpp
   src/protected_set.h
   src/protected_set.cpp

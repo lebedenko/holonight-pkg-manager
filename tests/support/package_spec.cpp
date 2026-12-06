@@ -43,10 +43,11 @@ void writeEntry(archive* writer, const std::string& path, const std::string& con
 
 std::string pkginfo(const PackageSpec& spec, std::uint64_t installedSize) {
   std::ostringstream out;
-  out << "pkgname = " << spec.name << "\npkgbase = " << spec.name << "\npkgver = " << spec.version
-      << "\npkgdesc = " << spec.description << "\nurl = https://example.invalid/" << spec.name
-      << "\nbuilddate = " << kBuildDate << "\npackager = Fixture <fixture@example.invalid>\nsize = " << installedSize
-      << "\narch = " << spec.architecture << "\nlicense = GPL-3.0-or-later\n";
+  out << "pkgname = " << spec.name << "\npkgbase = " << (spec.base.empty() ? spec.name : spec.base)
+      << "\npkgver = " << spec.version << "\npkgdesc = " << spec.description << "\nurl = https://example.invalid/"
+      << spec.name << "\nbuilddate = " << kBuildDate
+      << "\npackager = Fixture <fixture@example.invalid>\nsize = " << installedSize << "\narch = " << spec.architecture
+      << "\nlicense = GPL-3.0-or-later\n";
   const auto list = [&out](const char* key, const std::vector<std::string>& values) {
     for (const std::string& value : values) {
       out << key << " = " << value << "\n";

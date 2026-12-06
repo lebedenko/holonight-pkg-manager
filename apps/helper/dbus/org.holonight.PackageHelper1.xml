@@ -5,17 +5,40 @@
     <!-- 2: version 1 plus PrepareUpgrade, the phases Syncing, Promoting, KeyringStep and MainStep, and the codes
          SyncFailed, SyncDatabaseChanged, KeyImportRequired, UpgradePartiallyApplied and Cancelled. -->
     <!-- 3: version 2 plus the ExecutionFacts signal. -->
+    <!-- 4: version 3 plus PrepareLocalPlan, the option "install_reason" of PreparePlan, and the codes
+         PackageFileInvalid, IdentityMismatch and DigestMismatch. -->
     <property name="BuildId" type="s" access="read"/>
     <property name="ProtocolVersion" type="u" access="read"/>
     <!-- true while a plan is being prepared, authorized or executed -->
     <property name="Busy" type="b" access="read"/>
 
-    <!-- action: "install" or "remove". names: package names. options: must be empty (no key is recognised).
+    <!-- action: "install" or "remove". names: package names. options: the only key that is recognised is
+         "install_reason" (type s), value "dependency", and only for "install". Any other key or value is refused
+         with InvalidArgument.
          The reply is delayed; clients must use a call timeout above 10 seconds. Every domain refusal is a normal reply
          whose status carries a code from the error taxonomy; D-Bus errors are reserved for protocol faults. -->
     <method name="PreparePlan">
       <arg direction="in" name="action" type="s"/>
       <arg direction="in" name="names" type="as"/>
+      <arg direction="in" name="options" type="a{sv}"/>
+      <arg direction="out" name="status" type="(sasa(ssas))"/>
+      <arg direction="out" name="plan_id" type="s"/>
+      <arg direction="out" name="preview" type="(sa(sssss)a(sssss)a(sssss)a(sb)x)"/>
+    </method>
+
+    <!-- Installs locally built package files. build_id: 32 lowercase hex characters, used for correlation and the
+         journal only; the helper does not treat it as proof of anything. files: one entry for each package file:
+         (pkgname, pkgbase, version, arch, sha256, descriptor). version is the full version (epoch:pkgver-pkgrel).
+         The descriptor is a read-only regular file that the helper copies at once into its own staging area;
+         it never opens a path of the caller. selected: the pkgnames to install; it must equal the set of the
+         files' pkgnames. options: must be empty. The reply is delayed (the helper copies the files and reads them);
+         clients must use a call timeout of at least 120 seconds. The preview is built from the staged copies.
+         The plan is authorised by org.holonight.packages.install-local, which asks for administrator
+         authentication every time. Execute and Cancel work as for PreparePlan. -->
+    <method name="PrepareLocalPlan">
+      <arg direction="in" name="build_id" type="s"/>
+      <arg direction="in" name="files" type="a(sssssh)"/>
+      <arg direction="in" name="selected" type="as"/>
       <arg direction="in" name="options" type="a{sv}"/>
       <arg direction="out" name="status" type="(sasa(ssas))"/>
       <arg direction="out" name="plan_id" type="s"/>

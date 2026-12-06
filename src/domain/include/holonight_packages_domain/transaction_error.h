@@ -43,9 +43,13 @@ enum class TransactionErrorCode : std::uint8_t {
   KeyImportRequired,
   UpgradePartiallyApplied,
   Cancelled,  // a cancelled PrepareUpgrade, which has no outcome field
+  // aur-build-workflow (PrepareLocalPlan); appended so that the existing ordinals stay.
+  PackageFileInvalid,  // a descriptor is not a readable regular package file within the caps
+  IdentityMismatch,    // a staged .PKGINFO or SHA-256 differs from the expected identity
+  DigestMismatch,      // at Execute a staged copy is missing or its SHA-256 changed
 };
 
-inline constexpr std::size_t kTransactionErrorCodeCount = 29;
+inline constexpr std::size_t kTransactionErrorCodeCount = 32;
 
 // A decision that resolution cannot make for the caller (REQ-F-024).
 struct NeedsDecisionChoice {

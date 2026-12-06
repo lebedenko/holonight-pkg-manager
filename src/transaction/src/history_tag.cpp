@@ -14,6 +14,8 @@ namespace {
 std::string_view actionWord(PlanAction action) noexcept {
   switch (action) {
     case PlanAction::Install:
+    case PlanAction::InstallLocal:  // a local package plan is tagged as an install, so the History parser stays
+                                    // unchanged
       return "install";
     case PlanAction::Remove:
       return "remove";

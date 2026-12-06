@@ -36,4 +36,16 @@
       <allow_active>auth_admin</allow_active>
     </defaults>
   </action>
+
+  <!-- Installing package files that were built on this computer. They are not signed by a repository, so every call
+       asks again (auth_admin, never cached). -->
+  <action id="org.holonight.packages.install-local">
+    <description>Install locally built packages</description>
+    <message>Authentication is required to install packages that were built on this computer: $(packages)</message>
+    <defaults>
+      <allow_any>auth_admin</allow_any>
+      <allow_inactive>auth_admin</allow_inactive>
+      <allow_active>auth_admin</allow_active>
+    </defaults>
+  </action>
 </policyconfig>

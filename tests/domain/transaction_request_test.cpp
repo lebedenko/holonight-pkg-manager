@@ -2,7 +2,10 @@
 
 #include <gmock/gmock.h>
 #include <gtest/gtest.h>
+#include <optional>
 #include <string>
+#include <string_view>
+#include <utility>
 #include <vector>
 
 namespace holonight_packages_domain {
@@ -64,13 +67,131 @@ TEST(ValidateRequestTest, UnknownActionsAreInvalid) {
   EXPECT_FALSE(validateRequest("Install", {"app"}, {}).has_value());
 }
 
-TEST(ValidateRequestTest, AnyOptionKeyIsInvalid) {
+TEST(ValidateRequestTest, AnyOtherOptionKeyIsInvalid) {
   for (const char* key : {"noconfirm", "SigLevel", "force"}) {
-    const auto request = validateRequest("install", {"app"}, {key});
+    const auto request = validateRequest("install", {"app"}, {PlanOption{.key = key, .value = "dependency"}});
     ASSERT_FALSE(request.has_value()) << key;
     EXPECT_EQ(request.error().code, TransactionErrorCode::InvalidArgument);
     EXPECT_THAT(request.error().names, ElementsAre(key));
   }
+}
+
+// ---- aur-build-workflow REQ-F-047, REQ-C-002: the install_reason option ----
+
+TEST(ValidateRequestTest, ValidateRequestAcceptsReasonDependencyOnlyForInstall) {
+  const PlanOption reason{.key = "install_reason", .value = "dependency"};
+  const auto install = validateRequest("install", {"cmake", "ninja"}, {reason});
+  ASSERT_TRUE(install.has_value());
+  EXPECT_EQ(install->reason, InstallReason::Dependency);
+  EXPECT_THAT(install->names, ElementsAre("cmake", "ninja"));
+
+  const auto removal = validateRequest("remove", {"cmake"}, {reason});
+  ASSERT_FALSE(removal.has_value());
+  EXPECT_EQ(removal.error().code, TransactionErrorCode::InvalidArgument);
+  EXPECT_THAT(removal.error().names, ElementsAre("install_reason"));
+
+  const auto plain = validateRequest("install", {"cmake"}, {});
+  ASSERT_TRUE(plain.has_value());
+  EXPECT_EQ(plain->reason, InstallReason::Explicit);
+}
+
+TEST(ValidateRequestTest, AnyOtherReasonValueOrANonStringValueIsInvalid) {
+  for (const std::optional<std::string>& value : {
+           std::optional<std::string>("explicit"),
+           std::optional<std::string>("Dependency"),
+           std::optional<std::string>(""),
+           std::optional<std::string>(),
+       }) {
+    const auto request = validateRequest("install", {"app"}, {PlanOption{.key = "install_reason", .value = value}});
+    ASSERT_FALSE(request.has_value());
+    EXPECT_THAT(request.error().names, ElementsAre("install_reason"));
+  }
+}
+
+TEST(ValidateRequestTest, UnknownOptionKeyIsRefusedEvenBesideTheReason) {
+  const auto request = validateRequest(
+      "install", {"app"},
+      {PlanOption{.key = "install_reason", .value = "dependency"}, PlanOption{.key = "overwrite\n", .value = "x"}});
+  ASSERT_FALSE(request.has_value());
+  EXPECT_EQ(request.error().code, TransactionErrorCode::InvalidArgument);
+  EXPECT_THAT(request.error().names, ElementsAre("overwrite?"));
+}
+
+// ---- aur-build-workflow REQ-F-050, REQ-F-066: PrepareLocalPlan arguments ----
+
+LocalPackage localPackage(std::string name) {
+  return LocalPackage{
+      .name = std::move(name),
+      .base = "tool",
+      .version = "1:1.2.3-1",
+      .arch = "x86_64",
+      .sha256 = std::string(64, 'a'),
+      .staged = "/caller/chose/this",
+  };
+}
+
+constexpr std::string_view kBuild = "0123456789abcdef0123456789abcdef";
+
+TEST(ValidateLocalRequestTest, AValidRequestIsAnInstallLocalPlanWithClearedStagedPaths) {
+  const auto request =
+      validateLocalRequest(kBuild, {localPackage("tool"), localPackage("tool-libs")}, {"tool-libs", "tool"}, {});
+  ASSERT_TRUE(request.has_value());
+  EXPECT_EQ(request->action, PlanAction::InstallLocal);
+  EXPECT_THAT(request->names, ElementsAre("tool", "tool-libs"));
+  ASSERT_TRUE(request->local.has_value());
+  EXPECT_EQ(request->local->build, kBuild);
+  ASSERT_EQ(request->local->packages.size(), 2U);
+  EXPECT_TRUE(request->local->packages.front().staged.empty());
+  EXPECT_EQ(planActionName(PlanAction::InstallLocal), "install_local");
+}
+
+TEST(ValidateLocalRequestTest, ABadBuildIdOrAnyOptionIsInvalid) {
+  for (const std::string_view build :
+       {std::string_view("0123"), std::string_view("0123456789ABCDEF0123456789ABCDEF"), std::string_view("")}) {
+    EXPECT_FALSE(validateLocalRequest(build, {localPackage("tool")}, {"tool"}, {}).has_value()) << build;
+  }
+  const auto withOption = validateLocalRequest(kBuild, {localPackage("tool")}, {"tool"}, {"install_reason"});
+  ASSERT_FALSE(withOption.has_value());
+  EXPECT_THAT(withOption.error().names, ElementsAre("install_reason"));
+}
+
+TEST(ValidateLocalRequestTest, BadIdentityFieldsNameThePackage) {
+  auto badVersion = localPackage("tool");
+  badVersion.version = "1.0";  // no pkgrel
+  auto badHash = localPackage("tool");
+  badHash.sha256 = std::string(64, 'G');
+  auto badBase = localPackage("tool");
+  badBase.base = "../tool";
+  auto badArch = localPackage("tool");
+  badArch.arch = "x86 64";
+  for (const LocalPackage& package : {badVersion, badHash, badBase, badArch}) {
+    const auto request = validateLocalRequest(kBuild, {package}, {"tool"}, {});
+    ASSERT_FALSE(request.has_value());
+    EXPECT_THAT(request.error().names, ElementsAre("tool"));
+  }
+}
+
+TEST(ValidateLocalRequestTest, TheSelectionMustEqualTheFiles) {
+  EXPECT_FALSE(validateLocalRequest(kBuild, {localPackage("tool"), localPackage("tool-libs")}, {"tool"}, {}));
+  const auto extra = validateLocalRequest(kBuild, {localPackage("tool")}, {"tool", "other"}, {});
+  ASSERT_FALSE(extra.has_value());
+  EXPECT_THAT(extra.error().names, ElementsAre("other"));
+  EXPECT_FALSE(validateLocalRequest(kBuild, {localPackage("tool")}, {"tool", "tool"}, {}));
+  EXPECT_FALSE(validateLocalRequest(kBuild, {localPackage("tool"), localPackage("tool")}, {"tool"}, {}));
+}
+
+TEST(ValidateLocalRequestTest, ZeroOrMoreThanSixteenFilesAreInvalid) {
+  EXPECT_FALSE(validateLocalRequest(kBuild, {}, {}, {}).has_value());
+  std::vector<LocalPackage> many;
+  std::vector<std::string> names;
+  for (int i = 0; i < 17; ++i) {
+    many.push_back(localPackage("tool" + std::to_string(i)));
+    names.push_back("tool" + std::to_string(i));
+  }
+  EXPECT_FALSE(validateLocalRequest(kBuild, many, names, {}).has_value());
+  many.pop_back();
+  names.pop_back();
+  EXPECT_TRUE(validateLocalRequest(kBuild, many, names, {}).has_value());
 }
 
 TEST(ValidateRequestTest, ZeroTooManyOrDuplicateNamesAreInvalid) {

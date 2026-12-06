@@ -1,5 +1,6 @@
 #include "BuildIdentity.h"
 #include "DBusCallerIdentity.h"
+#include "FdStager.h"
 #include "HelperConfig.h"
 #include "HelperIdentity.h"
 #include "HelperService.h"
@@ -8,6 +9,7 @@
 #include "JournalLogger.h"
 #include "PolkitAuthorizer.h"
 #include "QtWorkRunner.h"
+#include "StagingRoots.h"
 #include "StateDirScratchRoots.h"
 #include "holonight_packages_application/idle_monitor.h"
 #include "holonight_packages_application/plan_id_generator.h"
@@ -57,6 +59,10 @@ int main(int argc, char* argv[]) {
   // REQ-F-015, REQ-F-016: whatever a killed helper left behind goes before the first call is accepted.
   holonight_helper::StateDirScratchRoots scratch(config->state_directory);
   scratch.removeAll();
+  // Local-package design 5.6: staged copies of a killed helper go too.
+  holonight_helper::StagingRoots staging(config->state_directory);
+  staging.removeAll();
+  holonight_helper::FdStager stager(staging);
   holonight_packages_transaction::sweepUpgradeLeftovers(config->transaction);
 
   holonight_packages_transaction::AlpmTransactionEngine engine(config->transaction, holonight_helper::journalSink());
@@ -65,7 +71,7 @@ int main(int argc, char* argv[]) {
   holonight_packages_application::SystemPlanIdGenerator ids;
   holonight_packages_application::SystemClock clock;
   holonight_helper::QtWorkRunner runner;
-  holonight_helper::HelperTerminator terminator([&scratch] {
+  holonight_helper::HelperTerminator terminator([&scratch, &staging] {
     const holonight_packages_transaction::DatabaseLockGuard guard;
     std::error_code ignored;
     // Only the lock file this process's own session holds: a foreign live lock is never removed (REQ-F-050).
@@ -74,6 +80,7 @@ int main(int argc, char* argv[]) {
     }
     // A cancelled upgrade's scratch root went with the reply; this catches a root a stuck worker still wrote to.
     scratch.removeAll();
+    staging.removeAll();
     // Do not release the guard: worker acquisition and cleanup stay blocked until process exit.
     std::_Exit(0);
   });
@@ -87,6 +94,9 @@ int main(int argc, char* argv[]) {
       .runner = runner,
       .terminator = terminator,
       .scratch = &scratch,
+      .stager = &stager,
+      .journal = [sink = holonight_helper::journalSink()](
+                     const std::string& line) { sink(holonight_packages_transaction::LogLevel::Info, line); },
   });
   holonight_helper::HelperService service(bus, plans);
   service.setJournal(holonight_helper::journalSink());

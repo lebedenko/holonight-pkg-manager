@@ -11,6 +11,7 @@ namespace holonight_transaction_testing {
 // A fixture package: enough metadata for libalpm to resolve it and files to extract.
 struct PackageSpec {
   std::string name;
+  std::string base;  // the .PKGINFO pkgbase; empty writes the name
   std::string version = "1.0-1";
   std::string description = "fixture package";
   std::string architecture = "any";

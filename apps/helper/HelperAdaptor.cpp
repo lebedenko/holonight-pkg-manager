@@ -19,6 +19,13 @@ void HelperAdaptor::PrepareUpgrade(const QVariantMap& options, const QDBusMessag
   service_->prepareUpgrade(message, options);
 }
 
+void HelperAdaptor::PrepareLocalPlan(const QString& buildId, const QList<helper_wire::LocalFileWire>& files,
+                                     const QStringList& selected, const QVariantMap& options,
+                                     const QDBusMessage& message) {
+  message.setDelayedReply(true);
+  service_->prepareLocalPlan(message, buildId, files, selected, options);
+}
+
 void HelperAdaptor::Execute(const QString& planId, const QDBusMessage& message) {
   message.setDelayedReply(true);
   service_->execute(message, planId);

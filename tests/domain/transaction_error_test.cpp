@@ -11,7 +11,7 @@
 namespace holonight_packages_domain {
 namespace {
 
-constexpr std::array<TransactionErrorCode, 29> kAll{
+constexpr std::array<TransactionErrorCode, 32> kAll{
     TransactionErrorCode::InvalidArgument,
     TransactionErrorCode::PackageNotFound,
     TransactionErrorCode::PackageIgnored,
@@ -41,9 +41,12 @@ constexpr std::array<TransactionErrorCode, 29> kAll{
     TransactionErrorCode::KeyImportRequired,
     TransactionErrorCode::UpgradePartiallyApplied,
     TransactionErrorCode::Cancelled,
+    TransactionErrorCode::PackageFileInvalid,
+    TransactionErrorCode::IdentityMismatch,
+    TransactionErrorCode::DigestMismatch,
 };
 
-TEST(TransactionErrorTest, HasExactlyTheSpecifiedTwentyNineCodesWithUniqueNames) {
+TEST(TransactionErrorTest, HasExactlyTheSpecifiedThirtyTwoCodesWithUniqueNames) {
   static_assert(kAll.size() == kTransactionErrorCodeCount);
   std::set<std::string> names;
   for (const TransactionErrorCode code : kAll) {
@@ -51,12 +54,12 @@ TEST(TransactionErrorTest, HasExactlyTheSpecifiedTwentyNineCodesWithUniqueNames)
     EXPECT_FALSE(name.empty());
     EXPECT_TRUE(names.insert(name).second) << "duplicate name " << name;
   }
-  EXPECT_EQ(names.size(), 29U);
+  EXPECT_EQ(names.size(), 32U);
 }
 
 // system-upgrade T-013: the five upgrade codes are appended, so every earlier ordinal keeps its wire meaning.
 TEST(TransactionErrorTest, UpgradeCodesAreAppendedAndExistingOrdinalsStay) {
-  static_assert(kTransactionErrorCodeCount == 29);
+  static_assert(kTransactionErrorCodeCount == 32);
   for (std::size_t index = 0; index < kAll.size(); ++index) {
     EXPECT_EQ(static_cast<std::size_t>(kAll.at(index)), index);
   }
@@ -66,6 +69,16 @@ TEST(TransactionErrorTest, UpgradeCodesAreAppendedAndExistingOrdinalsStay) {
   EXPECT_EQ(transactionErrorName(TransactionErrorCode::KeyImportRequired), "KeyImportRequired");
   EXPECT_EQ(transactionErrorName(TransactionErrorCode::UpgradePartiallyApplied), "UpgradePartiallyApplied");
   EXPECT_EQ(parseTransactionErrorCode("Cancelled"), TransactionErrorCode::Cancelled);
+}
+
+// aur-build-workflow T-001: the three local-package codes are appended after Cancelled.
+TEST(TransactionErrorTest, LocalPackageCodesAreAppendedAfterTheUpgradeCodes) {
+  EXPECT_EQ(static_cast<int>(TransactionErrorCode::PackageFileInvalid), 29);
+  EXPECT_EQ(static_cast<int>(TransactionErrorCode::IdentityMismatch), 30);
+  EXPECT_EQ(static_cast<int>(TransactionErrorCode::DigestMismatch), 31);
+  EXPECT_EQ(transactionErrorName(TransactionErrorCode::PackageFileInvalid), "PackageFileInvalid");
+  EXPECT_EQ(parseTransactionErrorCode("IdentityMismatch"), TransactionErrorCode::IdentityMismatch);
+  EXPECT_EQ(parseTransactionErrorCode("DigestMismatch"), TransactionErrorCode::DigestMismatch);
 }
 
 TEST(TransactionErrorTest, NamesRoundTripAndUnknownNamesAreRejected) {

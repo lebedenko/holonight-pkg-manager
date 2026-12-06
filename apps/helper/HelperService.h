@@ -46,6 +46,10 @@ class HelperService : public QObject {
   void preparePlan(const QDBusMessage& message, const QString& action, const QStringList& names,
                    const QVariantMap& options);
   void prepareUpgrade(const QDBusMessage& message, const QVariantMap& options);
+  // Takes its own duplicate of every descriptor; the message's copies close with the message.
+  void prepareLocalPlan(const QDBusMessage& message, const QString& buildId,
+                        const QList<helper_wire::LocalFileWire>& files, const QStringList& selected,
+                        const QVariantMap& options);
   void execute(const QDBusMessage& message, const QString& planId);
   void cancel(const QDBusMessage& message, const QString& planId);
 

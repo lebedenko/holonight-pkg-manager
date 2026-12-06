@@ -53,6 +53,11 @@ std::optional<PlanId> PlanStore::add(const CallerIdentity& owner, holonight_pack
   return plan_id;
 }
 
+std::size_t PlanStore::localPlanCount() const {
+  return static_cast<std::size_t>(
+      std::ranges::count_if(plans_, [](const auto& entry) { return entry.second.request.local.has_value(); }));
+}
+
 PlanLookup PlanStore::find(const PlanId& plan_id, const CallerIdentity& caller) {
   const auto found = plans_.find(plan_id);
   if (found == plans_.end() || found->second.owner != caller) {

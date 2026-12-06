@@ -19,6 +19,7 @@ add_executable(test_holonight_packages_checks
   application/history_presentation_test.cpp
   application/transaction_ports_test.cpp
   application/plan_store_test.cpp
+  application/local_plan_service_test.cpp
   application/plan_service_test.cpp
   application/request_limiter_test.cpp
   application/source_call_scheduler_test.cpp
@@ -449,6 +450,8 @@ add_executable(test_holonight_transaction
   transaction/gpg_keyring_test.cpp
   transaction/history_tag_test.cpp
   transaction/hook_preview_test.cpp
+  transaction/local_install_test.cpp
+  transaction/local_package_test.cpp
   transaction/plan_resolver_test.cpp
   transaction/question_policy_test.cpp
   transaction/upgrade_execute_test.cpp
@@ -483,9 +486,12 @@ add_executable(test_holonight_package_helper
   helper/main.cpp
   helper/helper_config_test.cpp
   helper/helper_dbus_test.cpp
+  helper/helper_local_dbus_test.cpp
   helper/helper_process_test.cpp
   helper/helper_upgrade_dbus_test.cpp
   helper/journal_terminator_test.cpp
+  helper/fd_stager_test.cpp
+  helper/staging_roots_test.cpp
   helper/state_dir_scratch_roots_test.cpp
   helper/wire_types_test.cpp
 )

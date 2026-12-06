@@ -2,6 +2,7 @@
 
 #include "holonight_packages_application/authorizer.h"
 #include "holonight_packages_application/caller_identity.h"
+#include "holonight_packages_application/local_package_stager.h"
 #include "holonight_packages_application/plan_id_generator.h"
 #include "holonight_packages_application/plan_store.h"
 #include "holonight_packages_application/scratch_roots.h"
@@ -26,7 +27,8 @@ namespace holonight_packages_application {
 struct AuthorizationActions {
   std::string install = "org.holonight.packages.install";
   std::string remove = "org.holonight.packages.remove";
-  std::string upgrade = "org.holonight.packages.upgrade";  // system-upgrade REQ-F-039
+  std::string upgrade = "org.holonight.packages.upgrade";              // system-upgrade REQ-F-039
+  std::string install_local = "org.holonight.packages.install-local";  // PrepareLocalPlan, never cached
 };
 
 // Orchestrates the plan life cycle (DESIGN 4): validation, preparation, authorization, re-resolution, execution,
@@ -45,6 +47,12 @@ class PlanService {
     std::reference_wrapper<Terminator> terminator;
     // system-upgrade: where upgrade plans keep their scratch databases. Without it PrepareUpgrade is InternalError.
     ScratchRoots* scratch = nullptr;
+    // PrepareLocalPlan: copies the received package files into a private staging root. Without it the method is
+    // InternalError.
+    LocalPackageStager* stager = nullptr;
+    // One line per local plan request, refusal, preparation and outcome, with the build id; never a path or file
+    // content (local-package design REQ-NF-005).
+    std::function<void(const std::string&)> journal;
   };
 
   struct Prepared {
@@ -63,11 +71,20 @@ class PlanService {
 
   // REQ-F-001: validates, then resolves without authorization. `reply` is called exactly once.
   void prepare(const std::string& unique_name, std::string_view action, const std::vector<std::string>& names,
-               const std::vector<std::string>& optionKeys, PrepareReply reply);
+               const std::vector<holonight_packages_domain::PlanOption>& options, PrepareReply reply);
 
   // system-upgrade REQ-F-001..005: validates the options, creates a scratch root and prepares an upgrade without
   // authorization. Progress goes to the caller with an empty plan ID. `reply` is called exactly once.
   void prepareUpgrade(const std::string& unique_name, const std::vector<std::string>& optionKeys, PrepareReply reply);
+
+  // PrepareLocalPlan (local-package design 5.6): validates, stages the descriptors on the work runner, checks each
+  // staged copy against its expected identity and resolves without authorization. At most two local plans may be
+  // pending; beyond that, and while the slot is taken, the answer is Busy. Every descriptor is closed before `reply`
+  // runs. `reply` is called exactly once.
+  void prepareLocal(const std::string& unique_name, std::string_view build,
+                    std::vector<holonight_packages_domain::LocalPackage> packages,
+                    std::vector<OwnedDescriptor> descriptors, const std::vector<std::string>& selected,
+                    const std::vector<std::string>& optionKeys, PrepareReply reply);
 
   // REQ-F-044..048, REQ-F-065..066. `reply` is called exactly once.
   void execute(const std::string& unique_name, const PlanId& plan_id, ExecuteReply reply);
@@ -129,6 +146,7 @@ class PlanService {
   [[nodiscard]] std::expected<void, holonight_packages_domain::TransactionFailure> cancelActive();
   void finishPreparing(holonight_packages_domain::UpgradePrepareOutcome outcome);
   void abandonPreparation();
+  void journalLocal(const std::string& line) const;
 
   holonight_packages_domain::TransactionEngine* engine_;
   Authorizer* authorizer_;
@@ -142,6 +160,8 @@ class PlanService {
   std::optional<ActiveExecution> active_;
   std::optional<ActivePreparation> preparation_;
   ScratchRoots* scratch_;
+  LocalPackageStager* stager_;
+  std::function<void(const std::string&)> journal_;
   // Shared with the worker thread: the engine's control handle and a cancel that arrived before it was published.
   std::mutex controlMutex_;
   holonight_packages_domain::ExecutionControl* control_ = nullptr;

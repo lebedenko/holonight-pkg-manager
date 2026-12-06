@@ -3,6 +3,7 @@
 #include "dependency_text.h"
 #include "error_mapping.h"
 #include "hook_preview.h"
+#include "local_package.h"
 #include "protected_set.h"
 #include "signature_policy.h"
 #include "version_policy.h"
@@ -17,6 +18,7 @@ namespace holonight_packages_transaction {
 namespace {
 
 using holonight_packages_domain::ChangeKind;
+using holonight_packages_domain::kLocalRepositoryToken;
 using holonight_packages_domain::NeedsDecisionChoice;
 using holonight_packages_domain::PlanAction;
 using holonight_packages_domain::PlannedChange;
@@ -88,7 +90,16 @@ class Resolution {
       : session_(&session), journal_(&journal), request_(&request), mode_(mode), handle_(session.handle()) {}
 
   std::expected<ResolvedPlan, TransactionFailure> run() {
-    return request_->action == PlanAction::Install ? install() : remove();
+    switch (request_->action) {
+      case PlanAction::Install:
+        return install();
+      case PlanAction::InstallLocal:
+        return installLocal();
+      case PlanAction::Remove:
+      case PlanAction::Upgrade:
+        break;
+    }
+    return remove();
   }
 
  private:
@@ -183,7 +194,12 @@ class Resolution {
   // Stage two: let libalpm resolve the dependencies.
   std::expected<ResolvedPlan, TransactionFailure> resolveInstallTransaction(
       const std::vector<alpm_pkg_t*>& pending, const std::set<std::string>& protectedNames) {
-    const int flags = mode_ == ResolveMode::Preview ? ALPM_TRANS_FLAG_NOLOCK : 0;
+    // The PreparePlan option install_reason = "dependency" marks every package of the plan as a dependency
+    // (local-package design REQ-F-047); without it libalpm keeps its default (targets explicit, pulled-in packages
+    // dependencies).
+    const int reason =
+        request_->reason == holonight_packages_domain::InstallReason::Dependency ? ALPM_TRANS_FLAG_ALLDEPS : 0;
+    const int flags = reason | (mode_ == ResolveMode::Preview ? ALPM_TRANS_FLAG_NOLOCK : 0);
     if (!session_->beginTransaction(flags)) {
       return std::unexpected(refuse(mapAlpmError(alpm_errno(handle_), FailureContext::Resolve)));
     }
@@ -351,7 +367,8 @@ class Resolution {
 
   TransactionFailure mapPrepareFailure(alpm_errno_t error, alpm_list_t* data,
                                        const std::set<std::string>& protectedNames) {
-    if (error == ALPM_ERR_UNSATISFIED_DEPS && request_->action == PlanAction::Install) {
+    if (error == ALPM_ERR_UNSATISFIED_DEPS &&
+        (request_->action == PlanAction::Install || request_->action == PlanAction::InstallLocal)) {
       return mapInstallUnsatisfied(data, protectedNames);
     }
     if (error == ALPM_ERR_UNSATISFIED_DEPS) {
@@ -410,6 +427,118 @@ class Resolution {
     }
     if (plan.changes.empty()) {
       return std::unexpected(refuse(TransactionErrorCode::NothingToDo));
+    }
+    sortChanges(plan.changes);
+    std::vector<HookInstallFact> facts;
+    facts.reserve(plan.changes.size());
+    for (const PlannedChange& change : plan.changes) {
+      facts.push_back(HookInstallFact{.name = change.name, .upgrade = !change.old_version.empty()});
+    }
+    plan.hooks = previewHooks(session_->hookDirs(), facts, {}, *journal_);
+    return plan;
+  }
+
+  // ---- install of locally built package files (local-package design 5.6) ----
+
+  // At Execute, a staged copy that is gone or whose digest differs from the one bound at preparation is DigestMismatch,
+  // before anything is loaded (REQ-F-051).
+  [[nodiscard]] std::optional<TransactionFailure> stagedDigestChanged() const {
+    std::vector<std::string> changed;
+    for (const auto& package : request_->local->packages) {
+      if (fileSha256(package.staged) != package.sha256) {
+        changed.push_back(package.name);
+      }
+    }
+    if (changed.empty()) {
+      return std::nullopt;
+    }
+    return refuse(TransactionErrorCode::DigestMismatch, std::move(changed));
+  }
+
+  // The session opens no sync database for this action, so no repository signature level takes part (REQ-F-056). Each
+  // staged copy is loaded and checked against its expected identity; a dependency that is not installed is
+  // PackageNotFound naming it. Updating an installed package of the same name is the point of the plan, so it is not
+  // a partial upgrade; a protected package is still refused.
+  std::expected<ResolvedPlan, TransactionFailure> installLocal() {
+    if (!request_->local || request_->local->packages.empty()) {
+      return std::unexpected(refuse(TransactionErrorCode::InvalidArgument));
+    }
+    if (mode_ == ResolveMode::Execute) {
+      if (auto changed = stagedDigestChanged()) {
+        return std::unexpected(std::move(*changed));
+      }
+    }
+    std::vector<LoadedLocalPackage> loaded;
+    for (const auto& package : request_->local->packages) {
+      auto one = loadLocalPackage(handle_, package);
+      if (!one) {
+        return std::unexpected(std::move(one.error()));
+      }
+      loaded.push_back(std::move(*one));
+    }
+    auto protectedNames = computeProtectedSet(handle_, session_->settings().options.hold_pkgs);
+    if (!protectedNames) {
+      return std::unexpected(protectedNames.error());
+    }
+    std::vector<std::string> protectedTargets;
+    for (const auto& package : request_->local->packages) {
+      if (protectedNames->contains(package.name)) {
+        protectedTargets.push_back(package.name);
+      }
+    }
+    if (!protectedTargets.empty()) {
+      return std::unexpected(refuse(TransactionErrorCode::ProtectedPackage, sortedUnique(std::move(protectedTargets))));
+    }
+    const int flags = mode_ == ResolveMode::Preview ? ALPM_TRANS_FLAG_NOLOCK : 0;
+    if (!session_->beginTransaction(flags)) {
+      return std::unexpected(refuse(mapAlpmError(alpm_errno(handle_), FailureContext::Resolve)));
+    }
+    for (LoadedLocalPackage& package : loaded) {
+      if (alpm_add_pkg(handle_, package.get()) != 0) {
+        session_->releaseTransaction();
+        return std::unexpected(refuse(mapAlpmError(alpm_errno(handle_), FailureContext::Resolve)));
+      }
+      static_cast<void>(package.release());  // the transaction frees a loaded file package when it is released
+    }
+    if (auto prepared = prepare(*protectedNames)) {
+      session_->releaseTransaction();
+      return std::unexpected(std::move(*prepared));
+    }
+    if (auto replacement = detectReplacements()) {
+      session_->releaseTransaction();
+      return std::unexpected(std::move(*replacement));
+    }
+    auto plan = buildLocalPlan();
+    if (mode_ == ResolveMode::Preview || !plan) {
+      session_->releaseTransaction();
+    }
+    return plan;
+  }
+
+  std::expected<ResolvedPlan, TransactionFailure> buildLocalPlan() {
+    alpm_db_t* local = alpm_get_localdb(handle_);
+    const std::set<std::string> requested(request_->names.begin(), request_->names.end());
+    ResolvedPlan plan;
+    plan.action = PlanAction::InstallLocal;
+    for (const alpm_list_t* item = alpm_trans_get_add(handle_); item != nullptr; item = item->next) {
+      auto* package = static_cast<alpm_pkg_t*>(item->data);
+      const std::string name = alpm_pkg_get_name(package);
+      if (!requested.contains(name)) {
+        // With no sync database nothing else can be added; anything else means the plan is not what was asked.
+        return std::unexpected(refuse(TransactionErrorCode::InternalError));
+      }
+      PlannedChange change{
+          .name = name,
+          .kind = ChangeKind::Target,
+          .old_version = {},
+          .new_version = alpm_pkg_get_version(package),
+          .repository = std::string(kLocalRepositoryToken),
+          .download_bytes = 0,
+      };
+      if (alpm_pkg_t* installed = alpm_db_get_pkg(local, name.c_str())) {
+        change.old_version = alpm_pkg_get_version(installed);
+      }
+      plan.changes.push_back(std::move(change));
     }
     sortChanges(plan.changes);
     std::vector<HookInstallFact> facts;

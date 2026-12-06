@@ -6,8 +6,24 @@
 
 #include <QMetaObject>
 
+#include <fcntl.h>
+
 namespace holonight_helper {
 namespace {
+
+// A string variant keeps its value; any other type keeps only the key, which validation then refuses.
+std::vector<holonight_packages_domain::PlanOption> toPlanOptions(const QVariantMap& options) {
+  std::vector<holonight_packages_domain::PlanOption> result;
+  result.reserve(static_cast<std::size_t>(options.size()));
+  for (auto it = options.cbegin(); it != options.cend(); ++it) {
+    holonight_packages_domain::PlanOption option{.key = it.key().toStdString(), .value = std::nullopt};
+    if (it.value().typeId() == QMetaType::QString) {
+      option.value = it.value().toString().toStdString();
+    }
+    result.push_back(std::move(option));
+  }
+  return result;
+}
 
 std::vector<std::string> toStd(const QStringList& values) {
   std::vector<std::string> result;
@@ -67,7 +83,7 @@ void HelperService::preparePlan(const QDBusMessage& message, const QString& acti
                                 const QVariantMap& options) {
   const QString caller = message.service();
   plans_->prepare(
-      caller.toStdString(), action.toStdString(), toStd(names), toStd(options.keys()),
+      caller.toStdString(), action.toStdString(), toStd(names), toPlanOptions(options),
       [this, message, caller](std::expected<holonight_packages_application::PlanService::Prepared,
                                             holonight_packages_domain::TransactionFailure>
                                   result) {
@@ -106,6 +122,47 @@ void HelperService::prepareUpgrade(const QDBusMessage& message, const QVariantMa
                                               QVariant::fromValue(toUpgradeWire(result->plan, result->expires_at)),
                                           });
                          });
+}
+
+void HelperService::prepareLocalPlan(const QDBusMessage& message, const QString& buildId,
+                                     const QList<helper_wire::LocalFileWire>& files, const QStringList& selected,
+                                     const QVariantMap& options) {
+  const QString caller = message.service();
+  std::vector<holonight_packages_domain::LocalPackage> packages;
+  std::vector<holonight_packages_application::OwnedDescriptor> descriptors;
+  packages.reserve(static_cast<std::size_t>(files.size()));
+  descriptors.reserve(static_cast<std::size_t>(files.size()));
+  for (const helper_wire::LocalFileWire& file : files) {
+    packages.push_back(holonight_packages_domain::LocalPackage{
+        .name = file.name.toStdString(),
+        .base = file.base.toStdString(),
+        .version = file.version.toStdString(),
+        .arch = file.arch.toStdString(),
+        .sha256 = file.sha256.toStdString(),
+        .staged = {},
+    });
+    // An invalid descriptor stays -1 and is refused by the stager as PackageFileInvalid.
+    // NOLINTNEXTLINE(cppcoreguidelines-pro-type-vararg,hicpp-vararg): fcntl(2) is variadic.
+    const int own = file.descriptor.isValid() ? ::fcntl(file.descriptor.fileDescriptor(), F_DUPFD_CLOEXEC, 0) : -1;
+    descriptors.emplace_back(own);
+  }
+  plans_->prepareLocal(
+      caller.toStdString(), buildId.toStdString(), std::move(packages), std::move(descriptors), toStd(selected),
+      toStd(options.keys()),
+      [this, message, caller](std::expected<holonight_packages_application::PlanService::Prepared,
+                                            holonight_packages_domain::TransactionFailure>
+                                  result) {
+        if (!result) {
+          reply(message, {QVariant::fromValue(toWire(result.error())), QString(), QVariant::fromValue(PreviewWire{})});
+          return;
+        }
+        watch(caller);
+        reply(message, {
+                           QVariant::fromValue(okStatus()),
+                           QString::fromStdString(result->id),
+                           QVariant::fromValue(toWire(result->plan, result->expires_at)),
+                       });
+      });
 }
 
 void HelperService::execute(const QDBusMessage& message, const QString& planId) {

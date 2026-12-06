@@ -302,6 +302,17 @@ CASES = {
     "f007-second-vercmp": ("F-007", {"src/backends/src/other.cpp": "if (alpm_pkg_vercmp(a, b) > 0) {}\n"}),
     "legit-f007-aur-version-compare": (None, {
         "src/backends/src/alpm_version_compare.cpp": "return alpm_pkg_vercmp(l.c_str(), r.c_str());\n"}),
+    # aur-build-workflow B-006: package files are loaded only where the signature level is decided on purpose.
+    "b006-pkg-load-in-resolver": ("B-006", {
+        "src/transaction/src/plan_resolver.cpp": "alpm_pkg_load(handle, file, 1, 0, &pkg);\n"}),
+    "b006-pkg-load-in-gui": ("B-006", {"apps/packages/app/Leak.cpp": "alpm_pkg_load(h, f, 1, 0, &p);\n"}),
+    "b006-unsigned-level-elsewhere": ("B-006", {
+        "src/transaction/src/execution_driver.cpp": "const int level = kLocalPackageSigLevel;\n"}),
+    "legit-b006-local-package": (None, {
+        "src/transaction/src/local_package.cpp":
+            "constexpr int kLocalPackageSigLevel = 0;\nalpm_pkg_load(h, f, 1, kLocalPackageSigLevel, &p);\n"}),
+    "legit-b006-built-package-reader": (None, {
+        "src/backends/src/alpm_built_package_reader.cpp": "alpm_pkg_load(h, f, 0, 0, &p);\n"}),
 }
 
 

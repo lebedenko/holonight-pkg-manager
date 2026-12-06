@@ -6,6 +6,7 @@ add_library(holonight_packages_application STATIC
   src/history_presentation.cpp
   src/package_list_use_case.cpp
   src/idle_monitor.cpp
+  src/local_package_stager.cpp
   src/orphan_package_filter.cpp
   src/plan_service.cpp
   src/plan_store.cpp
