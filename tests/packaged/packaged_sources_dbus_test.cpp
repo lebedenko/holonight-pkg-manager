@@ -180,8 +180,8 @@ TEST_F(PackagedSourcesDbusTest, SpacingAndSupersedingOverTheBus) {
   const auto search = [this](const QString& query) {
     return callAsync(kRigSources, QStringLiteral("Search"), {QStringLiteral("aur"), query});
   };
-  const auto details = [this](const QString& id) {
-    return callAsync(kRigSources, QStringLiteral("Details"), {QStringLiteral("aur"), id});
+  const auto details = [this](const QString& package_id) {
+    return callAsync(kRigSources, QStringLiteral("Details"), {QStringLiteral("aur"), package_id});
   };
   auto first = search(QStringLiteral("aa"));
   auto old_search = search(QStringLiteral("bb"));

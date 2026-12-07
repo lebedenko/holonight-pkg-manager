@@ -313,10 +313,12 @@ TEST_F(DBusSystemdPortTest, DesktopNameUsesMessageLocaleWithCountryAndModifierFa
   const auto file = root.filePath(QStringLiteral("org.example.Reader.desktop"));
   const QByteArray base = "[Desktop Entry]\nType=Application\nName=Reader\nName[de_DE]=Leser\nExec=reader\n";
   QByteArray names;
-  for (const auto& [field, expected] : {std::pair{"Name[sr]=Language\n", "Language"},
-                                        {"Name[sr@latin]=Modifier\n", "Modifier"},
-                                        {"Name[sr_RS]=Country\n", "Country"},
-                                        {"Name[sr_RS@latin]=Exact\n", "Exact"}}) {
+  for (const auto& [field, expected] : {
+           std::pair{"Name[sr]=Language\n", "Language"},
+           {"Name[sr@latin]=Modifier\n", "Modifier"},
+           {"Name[sr_RS]=Country\n", "Country"},
+           {"Name[sr_RS@latin]=Exact\n", "Exact"},
+       }) {
     names += field;
     writeFixture(file, base + names);
     const auto result = resolve(root, {root.path()});

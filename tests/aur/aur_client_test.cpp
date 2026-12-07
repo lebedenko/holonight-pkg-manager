@@ -270,10 +270,12 @@ TEST(AurClientTest, BackoffUsesHeadersEvenWhenTheBodyExceedsTheCapOrStalls) {
       }
       server.script({response});
       ClientRig rig(loopbackBase(server));
-      AurClient client({.base = loopbackBase(server),
-                        .search_timeout = std::chrono::milliseconds{500},
-                        .search_max_bytes = 128,
-                        .limiter = rig.limiter});
+      AurClient client({
+          .base = loopbackBase(server),
+          .search_timeout = std::chrono::milliseconds{500},
+          .search_max_bytes = 128,
+          .limiter = rig.limiter,
+      });
       const auto result = await([&](auto done) { client.search("tool", std::move(done)); });
       ASSERT_TRUE(result && !result->has_value());
       EXPECT_EQ(result->error().kind, Kind::RateLimited);

@@ -144,9 +144,11 @@ TEST_F(PackagedAurTest, ADisabledCheckLeavesTheStatusFileByteIdentical) {
 
 TEST_F(PackagedAurTest, OptOutDiscardsTheFinalLookupAndRefusesWaitingInteractiveWork) {
   foreign_->set({{.name = "yay", .version = "12.0-1"}});
-  server_.script({ok(multiinfoOf({aurRecord("yay", "12.1-1")})),
-                  {.stall = true},
-                  ok(R"({"version":5,"type":"search","resultcount":0,"results":[]})")});
+  server_.script({
+      ok(multiinfoOf({aurRecord("yay", "12.1-1")})),
+      {.stall = true},
+      ok(R"({"version":5,"type":"search","resultcount":0,"results":[]})"),
+  });
   build();
   runCheck(CheckOrigin::Automatic, 1);
   const auto before = readAll(statusFile());

@@ -29,7 +29,7 @@ class SourceSchedulerTest : public ::testing::Test {
               bool remote = true) {
     scheduler_.submit(
         source, kind, remote, kSpacing,
-        [this, label](TransportAdmission admission) {
+        [this, label](const TransportAdmission& admission) {
           log_.started.emplace_back(label, clock_->now());
           if (admission) {
             admission(now());

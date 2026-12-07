@@ -231,9 +231,11 @@ TEST_F(RuntimeExploreSources, MarkupInADescriptionIsShownLiterally) {
   ASSERT_NE(description, nullptr);
   EXPECT_EQ(description->property("text").toString(), QString::fromStdString(record.description));
   EXPECT_EQ(description->property("textFormat").toInt(), Qt::PlainText);
-  for (const auto& [name, expected] : {std::pair{"exploreRemoteNameTooltip", record.name},
-                                       {"exploreRemoteDescriptionTooltip", record.description},
-                                       {"exploreRemoteVersionTooltip", record.version}}) {
+  for (const auto& [name, expected] : {
+           std::pair{"exploreRemoteNameTooltip", record.name},
+           {"exploreRemoteDescriptionTooltip", record.description},
+           {"exploreRemoteVersionTooltip", record.version},
+       }) {
     auto* tooltip = row(0)->findChild<QObject*>(QString::fromLatin1(name));
     ASSERT_NE(tooltip, nullptr) << name;
     auto* label = tooltip->property("contentItem").value<QQuickItem*>();

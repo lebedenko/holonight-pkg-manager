@@ -67,7 +67,9 @@ std::unique_ptr<AurService> makeAurService(const SourceSettings& settings, const
                       .store = std::make_shared<holonight_packages_persistence::JsonAurStatusStore>(
                           cache_dir / std::string(holonight_packages_persistence::kAurStatusFileName),
                           holonight_packages_persistence::JsonAurStatusStoreHooks{
-                              .before_rename = {}, .enabled = settings.aurEnabledProbe()}),
+                              .before_rename = {},
+                              .enabled = settings.aurEnabledProbe(),
+                          }),
                       .compare = holonight_packages_backends::alpmVersionCompare,
                       .enabled = settings.aurEnabledProbe(),
                       .now =
