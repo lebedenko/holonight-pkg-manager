@@ -1,5 +1,6 @@
 #include "holonight_packages_application/transaction_flow.h"
 
+#include <algorithm>
 #include <array>
 #include <utility>
 
@@ -157,6 +158,21 @@ void TransactionFlow::startPrepare(std::optional<ServiceError> probe_error) {
 bool TransactionFlow::request(const holonight_packages_domain::PlanRequest& request) {
   const bool upgrade = request.action == holonight_packages_domain::PlanAction::Upgrade;
   const bool shape = upgrade ? request.names.empty() : request.names.size() == 1 && !request.names.front().empty();
+  if (!allowNewRequest() || !shape) {
+    return false;
+  }
+  request_ = request;
+  startPrepare();
+  return true;
+}
+
+bool TransactionFlow::requestPlan(const holonight_packages_domain::PlanRequest& request) {
+  using holonight_packages_domain::PlanAction;
+  const bool local = request.action == PlanAction::InstallLocal;
+  const bool shape = request.action != PlanAction::Upgrade && !request.names.empty() &&
+                     std::ranges::none_of(request.names, [](const std::string& name) { return name.empty(); }) &&
+                     (local ? request.local.has_value() && request.local->packages.size() == request.names.size()
+                            : !request.local.has_value());
   if (!allowNewRequest() || !shape) {
     return false;
   }

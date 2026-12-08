@@ -54,7 +54,8 @@ PROCESS_SPAWN = rx(r"\bQProcess\b|\bsystem\s*\(|\bpopen\s*\(|\bexec(?:l|le|lp|v|
 RULES: list[Rule] = [
     Rule("C-001", "libalpm and dbpath names belong in src/backends and the two composition roots only",
          ALPM_NAMES,
-         include=("src/domain", "src/application", "apps", "qml"),
+         # aur-build-workflow: the build libraries take libalpm only through ports filled in the composition root.
+         include=("src/domain", "src/application", "src/build", "src/build_runner", "src/builds_protocol", "apps", "qml"),
          exclude=("apps/packaged/main.cpp", "apps/packages/app/PackagesApplication.cpp",
                   # The helper's command line and its terminator name the database path (the lock file lives there).
                   "apps/helper/main.cpp", "apps/helper/HelperConfig.cpp", "apps/helper/HelperConfig.h",
@@ -141,8 +142,8 @@ RULES: list[Rule] = [
          rx(r"Server\s*=\s*(?!file://)[A-Za-z][A-Za-z0-9+.-]*://"),
          include=("tests/helper", "tests/transaction"),
          suffixes=(".h", ".hpp", ".cpp", ".cc", ".conf", ".in", ".sh", ".py", ".txt", ".md", "")),
-    Rule("U-001", "the GUI calls only the helper's four methods (system-upgrade REQ-C-006)",
-         rx(r"\bcall\(QStringLiteral\(\"(?!(?:PreparePlan|PrepareUpgrade|Execute|Cancel)\")"),
+    Rule("U-001", "the GUI calls only the helper's five methods (system-upgrade REQ-C-006, aur-build-workflow)",
+         rx(r"\bcall\(QStringLiteral\(\"(?!(?:PreparePlan|PrepareUpgrade|PrepareLocalPlan|Execute|Cancel)\")"),
          include=("apps/packages",)),
     Rule("U-002", "no per-package upgrade, multi-select, standalone refresh, scheduled upgrade or downgrade action",
          rx(r"\b(?:upgradePackage|refreshDatabases|syncDatabases|scheduleUpgrade|downgrade|multiSelect|selectAll)\b"),
@@ -155,6 +156,10 @@ RULES: list[Rule] = [
          include=("src/domain", "src/application", "apps/packages", "qml"),
          exclude=("apps/packages/app/DBusTransactionService.h", "apps/packages/app/DBusTransactionService.cpp",
                   "apps/packages/app/HelperWire.h", "apps/packages/app/HelperWire.cpp")),
+    # aur-build-workflow (amended T-001): the build client names only the Builds interface of the session service.
+    Rule("T-001", "DBusBuildsClient uses org.holonight.Packages1.Builds only",
+         rx(r"org\.holonight\.(?:PackageHelper1|Packages1\.(?!Builds\b)\w+)"),
+         include=("apps/packages/app/DBusBuildsClient.h", "apps/packages/app/DBusBuildsClient.cpp")),
     # transaction-history: the log adapter and its port stay Qt-free and libalpm-free (REQ-C-001, REQ-F-034).
     Rule("Y-001", "the pacman log adapter is Qt-free and libalpm-free",
          rx(r"#\s*include\s*[<\"](?:Q|alpm)"),
@@ -251,14 +256,14 @@ RULES: list[Rule] = [
          include=("tests",),
          exclude=("tests/policy", "tests/fixtures/aur", "tests/aur/aur_lookup_test.cpp",
                   "tests/aur/aur_override_test.cpp")),
-    Rule("S-006", "remote results offer no install action (REQ-F-040)",
-         rx(r'qsTr\("[^"]*\bInstall\b|actionKind:\s*"install"|showActions:\s*true|\btransactionController\b|'
-            r"\brequestInstall\b"),
+    # Amended by aur-build-workflow (DESIGN 10.3): Install goes through buildsController, never the repository path.
+    Rule("S-006", "remote results offer no repository install action (REQ-F-040)",
+         rx(r'actionKind:\s*"install"|showActions:\s*true|\btransactionController\b|\brequestInstall\b'),
          include=("qml/explore",),
          name_prefixes=("ExploreRemote",)),
     Rule("S-007", "source texts render as plain text (REQ-F-052)",
          rx(r"\b(?:Text|TextEdit)\.(?:RichText|StyledText)\b"),
-         include=("qml/explore", "qml/updates", "qml/packages")),
+         include=("qml/explore", "qml/updates", "qml/packages", "qml/builds")),
     Rule("S-008", "the privileged side has no AUR or network code (REQ-C-003)",
          rx(r"\b(?i:aur)\b|\bAur[A-Z]\w*|\baur_\w+|\bExternalUpdates\b|QNetwork|rpc/v5"),
          include=("apps/helper", "src/transaction", "src/helper_protocol"),
@@ -274,6 +279,44 @@ RULES: list[Rule] = [
          include=("src", "apps"),
          exclude=("src/transaction/src/local_package.cpp", "src/transaction/src/upgrade_driver.cpp",
                   "src/backends/src/alpm_built_package_reader.cpp")),
+    # aur-build-workflow (DESIGN 10.3). A `system(...)` call with an argument, written as clang-format writes a call;
+    # `QLocale::system()`, a declaration `system()` and prose "the system (...)" are not.
+    # aur-build-workflow REQ-F-006, REQ-F-068 (DESIGN 10.3): the GUI side runs no git, makepkg, systemd-run or network
+    # code. A program name inside a string literal is the giveaway; words that arrive as data are not in the sources.
+    Rule("B-001", "the GUI side runs no process, git, makepkg, systemd-run or network code",
+         rx(r'\bQProcess\b|QNetwork|"(?:[^"\n]*/)?(?:git|makepkg|systemd-run)"|\bmakepkg\b|\bsystemd-run\b'),
+         include=("apps/packages", "src/application", "src/advisor", "src/platform", "qml"),
+         suffixes=(".h", ".hpp", ".cpp", ".cc", ".qml", ".js")),
+    Rule("B-007", "build and review text renders as plain text (REQ-F-061)",
+         rx(r"\b(?:Text|TextEdit)\.(?:RichText|StyledText)\b"),
+         include=("qml/builds",)),
+    Rule("B-004", "the GUI links none of the build libraries",
+         rx(r"\bholonight_packages_build(?:_runner|_store)?\b"),
+         include=("apps/packages/CMakeLists.txt", "src/application/CMakeLists.txt"),
+         suffixes=(".txt",)),
+    Rule("B-005", "PrepareLocalPlan is named only by the helper, its protocol and transaction code, and the GUI adapter",
+         rx(r"^(?!\s*\*)(?:(?!//).)*\bPrepareLocalPlan\b"),  # code, not comments
+         include=("apps", "src", "qml"),
+         exclude=("apps/helper", "src/helper_protocol", "src/transaction",
+                  "apps/packages/app/DBusTransactionService.h", "apps/packages/app/DBusTransactionService.cpp",
+                  "apps/packages/app/HelperWire.h", "apps/packages/app/HelperWire.cpp")),
+    Rule("B-002", "production code starts processes only in the build workflow's QtProcessRunner",
+         rx(r"\bQProcess\b|(?<![\w.>:])(?:(?:std)?::)?system\((?!\s*\))|\bpopen\s*\(|"
+            r"\bexec(?:l|le|lp|v|ve|vp|vpe)\s*\(|\bfork\s*\(|\bposix_spawn"),
+         include=("src", "apps"),
+         exclude=("src/build_runner/src/qt_process_runner.cpp",)),
+    Rule("B-003", "the build workflow never names an AUR helper or a privilege tool as a program",
+         rx(r'"(?:[^"\n]*/)?(?:yay|paru|sudo|pkexec)"'),
+         include=("apps/packaged", "src/build", "src/build_runner", "src/backends")),
+    # aur-build-workflow REQ-F-023: no setting, variable or option skips the review gate.
+    Rule("B-008", "nothing skips the review: no skip, bypass or no-review switch and no HOLONIGHT_*REVIEW* variable",
+         rx(r"(?i:\bskip_?review|\bbypass_?review|\bno_?review\b|--skip-review)|\bHOLONIGHT_\w*REVIEW\w*"),
+         include=("apps", "src", "qml"),
+         suffixes=(".h", ".hpp", ".cpp", ".cc", ".qml", ".js", ".in", ".xml")),
+    # aur-build-workflow REQ-F-064: the journal gets ids, names and codes, never recipe text.
+    Rule("B-009", "build code writes no journal line from a PKGBUILD variable",
+         rx(r"\bq(?:Info|Warning|Debug|Critical)\b[^;]*(?:\bpkgver\b|\bsource=|\bmd5sums\b|\bsha256sums\b)"),
+         include=("apps/packaged", "src/build", "src/build_runner")),
     Rule("B-006", "the unsigned local-package signature level is set only in the local-package check",
          rx(r"\bkLocalPackageSigLevel\b"),
          include=("src", "apps"),

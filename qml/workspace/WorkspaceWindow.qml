@@ -1,7 +1,10 @@
+pragma ComponentBehavior: Bound
+
 import QtQuick
 import QtQuick.Layouts
 import Holonight.Core
 import HolonightPackages
+import "../builds"
 import "../explore"
 import "../history"
 import "../packages"
@@ -27,6 +30,8 @@ Rectangle {
     property ExploreSourcesController exploreSources: null
     property ExternalUpdatesModel externalUpdates: null
     property LinkOpener linkOpener: null
+    // Optional (aur-build-workflow): the AUR build view-model. Null shows no build action, dialog or indicator.
+    property BuildsController buildsController: null
 
     // Installed stays the landing page until the Updates page gains an advisor and update actions.
     property string currentPage: "installed"
@@ -64,6 +69,7 @@ Rectangle {
                 installedPackagesModel: root.installedPackagesModel
                 transactionController: root.transactionController
                 linkOpener: root.linkOpener
+                buildsController: root.buildsController
             }
 
             UpdatesView {
@@ -73,6 +79,7 @@ Rectangle {
                 updateCheckModel: root.updateCheckModel
                 transactionController: root.transactionController
                 externalUpdates: root.externalUpdates
+                buildsController: root.buildsController
             }
 
             ExploreView {
@@ -81,6 +88,7 @@ Rectangle {
                 exploreModel: root.exploreModel
                 transactionController: root.transactionController
                 sourcesController: root.exploreSources
+                buildsController: root.buildsController
             }
 
             HistoryView {
@@ -94,5 +102,31 @@ Rectangle {
     // Inert while transactionController is null.
     TransactionDialog {
         controller: root.transactionController
+    }
+
+    // Inert while buildsController is null.
+    BuildDialog {
+        id: buildDialog
+
+        controller: root.buildsController
+    }
+
+    // A hidden build or the newest retained log (REQ-F-038).
+    Loader {
+        objectName: "buildIndicatorLoader"
+        active: root.buildsController !== null && (root.buildsController.open ? buildDialog.hidden : root.buildsController.retainedLog)
+        anchors.right: parent.right
+        anchors.bottom: parent.bottom
+        anchors.margins: 16
+
+        sourceComponent: BuildIndicator {
+            controller: root.buildsController
+            onShowRequested: {
+                if (!root.buildsController.open) {
+                    root.buildsController.openRetained()
+                }
+                buildDialog.show()
+            }
+        }
     }
 }

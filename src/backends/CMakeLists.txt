@@ -23,7 +23,10 @@ add_library(holonight_packages_backends STATIC
   src/alpm_error_mapping.h
   src/alpm_error_mapping.cpp
   src/alpm_explore_source.cpp
+  src/alpm_built_package_reader.cpp
+  src/alpm_dependency_oracle.cpp
   src/alpm_foreign_package_source.cpp
+  src/alpm_install_state_source.cpp
   src/alpm_update_checker.cpp
   src/alpm_package_source.cpp
   src/alpm_local_package_facts_source.cpp

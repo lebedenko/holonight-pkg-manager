@@ -226,6 +226,12 @@ void PlanService::prepareLocal(const std::string& unique_name, std::string_view 
           reply(std::unexpected(std::move(shared->resolved->error())));
           return;
         }
+        if (!identify(caller.unique_name)) {
+          drop();
+          notifyActivity();
+          reply(std::unexpected(failure(TransactionErrorCode::InternalError)));
+          return;
+        }
         const auto plan_id = store_.add(caller, shared->request, std::move(**shared->resolved));
         notifyActivity();
         if (!plan_id) {

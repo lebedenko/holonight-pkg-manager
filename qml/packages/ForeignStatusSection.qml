@@ -8,8 +8,9 @@ import Holonight.Controls
 import HolonightPackages
 
 // external-sources-aur (REQ-F-031, REQ-F-033, REQ-F-038, REQ-F-052): the cached status of a foreign package, from the
-// `foreignStatus` role (ForeignStatusPresenter). It reads the cache only; the only action is handing an https link to
-// the desktop opener. Every text is plain.
+// `foreignStatus` role (ForeignStatusPresenter). It reads the cache only; it hands an https link to the desktop
+// opener, and (aur-build-workflow REQ-F-052, REQ-F-053) offers Update for an AUR update and Rebuild for a development
+// package through the build view-model. Every text is plain.
 ColumnLayout {
     id: root
 
@@ -17,10 +18,17 @@ ColumnLayout {
     required property var status
     // Opens a link only when it is https; null hides the link buttons.
     property LinkOpener linkOpener: null
+    // The package whose status this is, and the build view-model; null hides Update and Rebuild.
+    property string packageName: ""
+    property BuildsController buildsController: null
 
     readonly property bool hasStatus: root.status !== undefined && root.status !== null
                                       && (root.status.statusText ?? "").length > 0
     readonly property var links: root.hasStatus ? (root.status.links ?? []) : []
+    // "update", "rebuild" or empty; read again whenever the AUR status changes.
+    readonly property string buildAction: root.buildsController !== null && root.buildsController.available
+                                          && root.buildsController.aurStatusRevision >= 0
+                                          ? root.buildsController.actionFor(root.packageName) : ""
 
     visible: root.hasStatus
     spacing: 6
@@ -106,5 +114,14 @@ ColumnLayout {
                 onClicked: root.linkOpener.openIfHttps(linkButton.modelData.url)
             }
         }
+    }
+
+    Controls.Button {
+        objectName: "foreignStatusBuildButton"
+        visible: root.buildAction.length > 0
+        // One build at a time.
+        enabled: root.buildsController !== null && !root.buildsController.open
+        text: root.buildAction === "rebuild" ? qsTr("Rebuild") : qsTr("Update")
+        onClicked: root.buildsController.begin(root.packageName, root.buildAction)
     }
 }

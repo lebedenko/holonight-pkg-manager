@@ -77,6 +77,7 @@ class TransactionService {
   // An empty plan ID cancels this caller's upgrade preparation (system-upgrade REQ-F-032).
   virtual void cancel(const std::string& plan_id, CancelDone done) = 0;
   // An AutoStart probe can authorize one upgrade preparation for the replying owner.
+  virtual void queryIdle(const std::function<void(bool)>& done) { done(false); }
   virtual void queryProtocolVersion(ProbeMode mode, VersionDone done) = 0;
 };
 

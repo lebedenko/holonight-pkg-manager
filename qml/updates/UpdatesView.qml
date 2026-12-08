@@ -18,6 +18,8 @@ Item {
     property TransactionController transactionController: null
     // Optional (external-sources-aur): informational groups of external sources. Null or empty hides them.
     property ExternalUpdatesModel externalUpdates: null
+    // Optional (aur-build-workflow): Update of an external item through a build; null hides it.
+    property BuildsController buildsController: null
 
     property bool active: visible
 
@@ -183,6 +185,7 @@ Item {
 
             sourceComponent: ExternalUpdateGroups {
                 model: root.externalUpdates
+                buildsController: root.buildsController
             }
         }
     }

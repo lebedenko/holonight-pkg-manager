@@ -1,10 +1,11 @@
 # holonight-package-helper
 
 The privileged half of HoloNight Packages: a small system D-Bus service that installs and removes packages from the
-official Arch repositories through libalpm, and upgrades the whole system. It is started by the bus when a client calls
+official Arch repositories through libalpm, upgrades the whole system, and installs package files that the user built
+(`PrepareLocalPlan`, polkit action `org.holonight.packages.install-local`). It is started by the bus when a client calls
 it, authorizes every change through polkit, and exits when it has nothing to do. The design and the requirements are in
-`docs/sdd/package-helper-transactions/` and, for the system upgrade, `docs/sdd/system-upgrade/` (`SPEC.md`,
-`DESIGN.md`, `SPIKES.md`).
+`docs/sdd/package-helper-transactions/`, for the system upgrade `docs/sdd/system-upgrade/` (`SPEC.md`,
+`DESIGN.md`, `SPIKES.md`), and for local package files `docs/sdd/aur-build-workflow/`.
 
 ## What it does and does not do
 
@@ -23,6 +24,13 @@ it, authorizes every change through polkit, and exits when it has nothing to do.
 - It reads `/etc/pacman.conf` only. A caller sends an action and package names (or, for a local plan, descriptors with
   their expected identity) and nothing else, never a path, a repository, a server or a resolved package list.
 - It refuses every install when a repository's `SigLevel` is weaker than `Required` + `TrustedOnly` (or not set at all).
+- A local plan has no network access: it reads only the descriptors it was handed, resolves against the installed
+  packages with no sync database, and downloads nothing. It never builds anything and never reads a
+  path from the caller. Package files carry no repository signature, so a local plan checks the staged copy's
+  SHA-256 and `.PKGINFO` identity instead, and its polkit action `org.holonight.packages.install-local` asks for an
+  administrator password every time (`auth_admin`, never kept).
+- The source of a local file is not the helper's concern: the caller (the HoloNight Packages build service) builds it
+  as the user in a sandbox, and the helper treats it like any other package file it is asked to install.
 
 ## Client contract
 

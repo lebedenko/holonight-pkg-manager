@@ -16,8 +16,9 @@ class UpdateStatusPresentation;
 
 // external-sources-aur (DESIGN 5.7, 6.5, REQ-F-010, REQ-F-012, REQ-F-017): the informational groups of the Updates
 // page, one per external source with a non-zero count in ExternalUpdates. A group carries its source's note and the
-// AUR updates read from aur-status.json. It has no action role: nothing here can start a change, and the system
-// upgrade never reads this model.
+// AUR updates read from aur-status.json. The system upgrade never reads this model. aur-build-workflow (DESIGN 5.8,
+// REQ-F-052): a group of a source that can install has the action "update", and so has each of its items; the action
+// starts a build through BuildsController for one package, never a repository transaction.
 class ExternalUpdatesModel : public QAbstractListModel {
   Q_OBJECT
   QML_ELEMENT
@@ -34,6 +35,7 @@ class ExternalUpdatesModel : public QAbstractListModel {
     StaleRole,
     StaleTextRole,
     ItemsRole,
+    ActionRole,
   };
 
   ExternalUpdatesModel(UpdateStatusPresentation* status, SourceListModel* sources, QObject* parent = nullptr);
@@ -56,10 +58,12 @@ class ExternalUpdatesModel : public QAbstractListModel {
     QString note;
     QString stale_text;  // empty unless a shown item is stale
     QVariantList items;
+    QString action;  // "update" or empty
   };
 
   void rebuild();
   static void addAurItems(Group& group, const holonight_packages_domain::AurStatus& status);
+  static constexpr auto kUpdateAction = "update";
 
   QPointer<UpdateStatusPresentation> status_client_;
   QPointer<SourceListModel> sources_;

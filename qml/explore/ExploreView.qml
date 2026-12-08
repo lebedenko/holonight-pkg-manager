@@ -19,6 +19,8 @@ Item {
     // Optional (external-sources-aur): the remote sources. Null leaves the page exactly as before; set, the source
     // selector is shown and a selected remote source replaces the local results (REQ-F-034, REQ-F-042).
     property ExploreSourcesController sourcesController: null
+    // Optional (aur-build-workflow): Install of a remote record through a build; null hides it.
+    property BuildsController buildsController: null
 
     property bool selected: true
     property bool componentReady: false
@@ -239,6 +241,7 @@ Item {
                     sourceComponent: ExploreRemoteDetails {
                         objectName: "exploreRemoteDetails"
                         controller: root.sourcesController
+                        buildsController: root.buildsController
                     }
                 }
             }

@@ -102,6 +102,22 @@ TEST_F(TransactionFlowPrepare, RejectsRequestsThatAreNotExactlyOneName) {
   EXPECT_EQ(flow.state(), FlowState::Idle);
 }
 
+// aur-build-workflow DESIGN 5.7: the plans of a build may name several packages; the public request stays one name.
+TEST_F(TransactionFlowPrepare, ABuildPlanMayNameSeveralPackagesButKeepsItsShape) {
+  using holonight_packages_domain::LocalInstall;
+  EXPECT_FALSE(flow.requestPlan(PlanRequest{.action = PlanAction::Upgrade, .names = {}}));
+  EXPECT_FALSE(flow.requestPlan(PlanRequest{.action = PlanAction::Install, .names = {"a", ""}}));
+  EXPECT_FALSE(flow.requestPlan(PlanRequest{.action = PlanAction::InstallLocal, .names = {"tool"}}));  // no files
+  PlanRequest stray{.action = PlanAction::Remove, .names = {"cmake"}};
+  stray.local = LocalInstall{.build = "b", .packages = {}};
+  EXPECT_FALSE(flow.requestPlan(stray));  // files only with InstallLocal
+  EXPECT_EQ(service.prepareCalls(), 0U);
+  const PlanRequest many{.action = PlanAction::Install, .names = {"cmake", "ninja"}};
+  EXPECT_TRUE(flow.requestPlan(many));
+  ASSERT_EQ(service.prepareCalls(), 1U);
+  EXPECT_EQ(service.calls().front().request, many);
+}
+
 TEST_F(TransactionFlowPrepare, SecondRequestDuringPreparingLeavesOnePreparePlanCall) {
   ASSERT_TRUE(flow.request(installOf("app")));
   EXPECT_FALSE(flow.request(removeOf("other")));

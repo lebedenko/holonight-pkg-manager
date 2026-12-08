@@ -285,6 +285,8 @@ TEST_F(RuntimeExploreSources, BothLinkButtonsAreShown) {
   EXPECT_EQ(opened_[1], QUrl(QStringLiteral("https://aur.archlinux.org/cgit/aur.git/tree/PKGBUILD?h=yay")));
 }
 
+// aur-build-workflow T-053: the fixture descriptor cannot install and no build view-model is given, so the note shows
+// and there is no Install; RuntimeBuildsActions.ExploreOffersInstallWhenTheSourceCanInstall covers the other case.
 TEST_F(RuntimeExploreSources, NoInstallActionAndTheInstallNoteIsShown) {
   loadExplore();
   searchWith(QStringLiteral("aur"), QStringLiteral("yay"), {aurRecord("yay")});

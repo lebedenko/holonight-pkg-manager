@@ -98,6 +98,7 @@ class PlanService {
   // reports whether the helper may exit right away. After the commit point it returns false and the caller exits once
   // slotBusy() turns false, so a package change is never cut short.
   [[nodiscard]] bool shutdownRequested();
+  void discardPending() { store_.discardPending(); }
 
   // The caller's bus connection went away (REQ-F-012, REQ-F-059).
   void callerGone(const std::string& unique_name);

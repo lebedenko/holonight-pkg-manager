@@ -2,6 +2,7 @@
 
 #include <QDebug>
 #include <QMetaObject>
+#include <QPointer>
 #include <QtLogging>
 
 #include <utility>
@@ -67,4 +68,41 @@ void AurService::publish(const LookupReport& report) {
     counts.insert(QString::fromStdString(source), count);
   }
   emit externalUpdatesChanged(enabled_ && !enabled_() ? QMap<QString, uint>{} : counts);
+}
+
+void AurService::lookup(std::vector<std::string> names, Done done) {
+  // The relay lives on the caller's thread, so the answer is queued to the caller's loop.
+  auto* relay = new QObject();  // NOLINT(cppcoreguidelines-owning-memory): deleted after the answer
+  QMetaObject::invokeMethod(
+      engine_,
+      [engine = engine_, names = std::move(names), relay = QPointer<QObject>(relay), done = std::move(done)] {
+        engine->lookupInfo(names, [relay, done](AurEngine::InfoOutcome outcome) {
+          std::expected<std::vector<Record>, std::string> answer;
+          if (outcome) {
+            std::vector<Record> records;
+            records.reserve(outcome->size());
+            for (const auto& package : *outcome) {
+              records.push_back(Record{
+                  .name = package.name,
+                  .package_base = package.package_base.empty() ? package.name : package.package_base,
+                  .version = package.version,
+              });
+            }
+            answer = std::move(records);
+          } else {
+            answer = std::unexpected(outcome.error());
+          }
+          if (relay.isNull()) {
+            return;
+          }
+          QMetaObject::invokeMethod(
+              relay.data(),
+              [relay, done, answer = std::move(answer)] {
+                done(answer);
+                relay->deleteLater();
+              },
+              Qt::QueuedConnection);
+        });
+      },
+      Qt::QueuedConnection);
 }

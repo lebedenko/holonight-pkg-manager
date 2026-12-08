@@ -3,6 +3,16 @@ include(GoogleTest)
 # Libalpm-free, Qt Quick-free checks executable (REQ-NF-007). Keep it fast: every test has a 10 s TIMEOUT.
 add_executable(test_holonight_packages_checks
   checks_main.cpp
+  build/build_reasons_test.cpp
+  build/build_state_machine_test.cpp
+  build/build_types_test.cpp
+  build/dependency_planning_test.cpp
+  build/git_commands_test.cpp
+  build/log_buffer_test.cpp
+  build/review_listing_test.cpp
+  build/sandbox_command_test.cpp
+  build/srcinfo_test.cpp
+  build/toolchain_test.cpp
   domain/arch_news_test.cpp
   domain/aur_status_test.cpp
   domain/external_source_test.cpp
@@ -15,6 +25,7 @@ add_executable(test_holonight_packages_checks
   domain/execution_facts_test.cpp
   application/advisor_service_test.cpp
   application/arch_news_input_test.cpp
+  application/build_flow_test.cpp
   application/fake_clock_test.cpp
   application/history_presentation_test.cpp
   application/transaction_ports_test.cpp
@@ -34,6 +45,8 @@ add_executable(test_holonight_packages_checks
   persistence/json_update_snapshot_store_test.cpp
   persistence/json_news_cache_store_test.cpp
   persistence/json_aur_status_store_test.cpp
+  persistence/json_build_store_test.cpp
+  persistence/artifact_store_test.cpp
   persistence/check_history_test.cpp
   application/update_check_policy_test.cpp
   application/update_check_scheduler_test.cpp
@@ -51,6 +64,8 @@ target_link_libraries(test_holonight_packages_checks PRIVATE
   holonight_packages_snapshot_store
   holonight_packages_news_cache
   holonight_packages_aur_status_store
+  holonight_packages_build
+  holonight_packages_build_store
   holonight_packages_domain
 )
 gtest_discover_tests(test_holonight_packages_checks
@@ -168,6 +183,15 @@ add_executable(test_holonight_packages
   packaged/packaged_news_test.cpp
   packaged/packaged_dbus_test.cpp
   packaged/sources_protocol_test.cpp
+  packaged/builds_wire_test.cpp
+  packaged/builds_service_test.cpp
+  packaged/packaged_builds_dbus_test.cpp
+  packaged/packaged_builds_rig.h
+  apps/dbus_builds_client_test.cpp
+  apps/builds_controller_test.cpp
+  apps/review_file_model_test.cpp
+  apps/build_log_model_test.cpp
+  apps/build_output_model_test.cpp
   packaged/packaged_sources_dbus_test.cpp
   packaged/packaged_aur_test.cpp
   packaged/packaged_external_updates_test.cpp
@@ -230,6 +254,16 @@ add_executable(test_holonight_packages
   ${PROJECT_SOURCE_DIR}/apps/packages/app/SourcesClient.h
   ${PROJECT_SOURCE_DIR}/apps/packages/app/DBusSourcesClient.h
   ${PROJECT_SOURCE_DIR}/apps/packages/app/DBusSourcesClient.cpp
+  ${PROJECT_SOURCE_DIR}/apps/packages/app/BuildsController.h
+  ${PROJECT_SOURCE_DIR}/apps/packages/app/BuildsController.cpp
+  ${PROJECT_SOURCE_DIR}/apps/packages/app/DBusBuildsClient.h
+  ${PROJECT_SOURCE_DIR}/apps/packages/app/DBusBuildsClient.cpp
+  ${PROJECT_SOURCE_DIR}/apps/packages/app/ReviewFileModel.h
+  ${PROJECT_SOURCE_DIR}/apps/packages/app/ReviewFileModel.cpp
+  ${PROJECT_SOURCE_DIR}/apps/packages/app/BuildLogModel.h
+  ${PROJECT_SOURCE_DIR}/apps/packages/app/BuildLogModel.cpp
+  ${PROJECT_SOURCE_DIR}/apps/packages/app/BuildOutputModel.h
+  ${PROJECT_SOURCE_DIR}/apps/packages/app/BuildOutputModel.cpp
   ${PROJECT_SOURCE_DIR}/apps/packages/app/SourceListModel.h
   ${PROJECT_SOURCE_DIR}/apps/packages/app/SourceListModel.cpp
   ${PROJECT_SOURCE_DIR}/apps/packages/app/RemoteResultsModel.h
@@ -256,6 +290,7 @@ target_include_directories(test_holonight_packages PRIVATE
   ${CMAKE_CURRENT_SOURCE_DIR}/backends
   ${CMAKE_CURRENT_SOURCE_DIR}/support
   ${CMAKE_CURRENT_SOURCE_DIR}/packaged
+  ${CMAKE_CURRENT_SOURCE_DIR}/builds
   ${PROJECT_SOURCE_DIR}/apps/packages/app
   ${PROJECT_SOURCE_DIR}/src/backends/src)
 set_target_properties(test_holonight_packages PROPERTIES AUTOMOC ON)
@@ -270,6 +305,7 @@ target_compile_definitions(test_holonight_packages PRIVATE
 target_link_libraries(test_holonight_packages PRIVATE
   holonight_packages_helper_protocol
   holonight_packages_sources_protocol
+  holonight_packages_builds_protocol
   holonight_package_icons
   GTest::gtest GTest::gmock Qt6::Gui Qt6::Quick Qt6::Qml Qt6::Test Qt6::Concurrent Qt6::DBus
   holonight_packaged_service
@@ -329,9 +365,19 @@ add_test(NAME news_fetcher_not_in_gui
 add_test(NAME aur_not_in_gui
   COMMAND python3 -c "import sys; m=(b'AurClient', b'HardenedHttpGet', b'rpc/v5', b'aur.archlinux.org'); gui=open(sys.argv[1],'rb').read(); svc=open(sys.argv[2],'rb').read(); bad=[x for x in m if x in gui]; sys.exit(('GUI binary contains %r' % bad) if bad else 0 if all(x in svc for x in m) else 'service binary lacks the AUR markers')"
     "$<TARGET_FILE:holonight-packages>" "$<TARGET_FILE:holonight-packaged>")
+# aur-build-workflow REQ-F-006 (policy B-001, B-004): only the service contains the process, git and sandbox code.
+add_test(NAME build_runner_not_in_gui
+  COMMAND python3 -c "import sys; m=(b'QtProcessRunner', b'GitRunner', b'SandboxRunner', b'systemd-run', b'makepkg'); gui=open(sys.argv[1],'rb').read(); svc=open(sys.argv[2],'rb').read(); bad=[x for x in m if x in gui]; sys.exit(('GUI binary contains %r' % bad) if bad else 0 if all(x in svc for x in m) else 'service binary lacks the build markers')"
+    "$<TARGET_FILE:holonight-packages>" "$<TARGET_FILE:holonight-packaged>")
+# aur-build-workflow REQ-C-001, REQ-C-011 (DESIGN 10.4): dependencies, traceability and the repository-wide greps.
+add_test(NAME build_policy
+  COMMAND python3 "${CMAKE_CURRENT_SOURCE_DIR}/policy/test_build_policy.py")
 # external-sources-aur REQ-C-012: the README states the AUR disclosure, the opt-out and the limits.
 add_test(NAME aur_documentation_statements
   COMMAND python3 "${CMAKE_CURRENT_SOURCE_DIR}/policy/test_aur_docs.py")
+# aur-build-workflow REQ-C-012: the READMEs, the user guide and AGENTS.md describe the build workflow.
+add_test(NAME build_documentation
+  COMMAND python3 "${CMAKE_CURRENT_SOURCE_DIR}/policy/test_build_docs.py")
 add_test(NAME runtime_qml_import_policy_fixtures
   COMMAND python3 "${CMAKE_CURRENT_SOURCE_DIR}/runtime/test_import_policy.py")
 
@@ -342,6 +388,9 @@ qt_add_executable(test_runtime_controls
   runtime/test_explore_sources.cpp
   runtime/test_installed_aur.cpp
   runtime/test_updates_external.cpp
+  runtime/test_builds_flow.cpp
+  runtime/test_builds_review.cpp
+  runtime/test_builds_actions.cpp
   apps/installed_packages_view_test.cpp
   history/history_view_test.cpp
   ${PROJECT_SOURCE_DIR}/apps/packages/app/HistoryModel.cpp
@@ -386,7 +435,16 @@ qt_add_executable(test_runtime_controls
   ${PROJECT_SOURCE_DIR}/apps/packages/app/RemoteResultsModel.cpp
   ${PROJECT_SOURCE_DIR}/apps/packages/app/RemoteResultsModel.h
   ${PROJECT_SOURCE_DIR}/apps/packages/app/ExternalUpdatesModel.cpp
-  ${PROJECT_SOURCE_DIR}/apps/packages/app/ExternalUpdatesModel.h)
+  ${PROJECT_SOURCE_DIR}/apps/packages/app/ExternalUpdatesModel.h
+  ${PROJECT_SOURCE_DIR}/apps/packages/app/BuildsController.cpp
+  ${PROJECT_SOURCE_DIR}/apps/packages/app/BuildsController.h
+  ${PROJECT_SOURCE_DIR}/apps/packages/app/ReviewFileModel.cpp
+  ${PROJECT_SOURCE_DIR}/apps/packages/app/ReviewFileModel.h
+  ${PROJECT_SOURCE_DIR}/apps/packages/app/BuildLogModel.cpp
+  ${PROJECT_SOURCE_DIR}/apps/packages/app/BuildLogModel.h
+  ${PROJECT_SOURCE_DIR}/apps/packages/app/BuildOutputModel.cpp
+  ${PROJECT_SOURCE_DIR}/apps/packages/app/BuildOutputModel.h
+  runtime/runtime_builds.h)
 set_target_properties(test_runtime_controls PROPERTIES
   RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/runtime")
 foreach(qml_file IN LISTS HOLONIGHT_PACKAGES_QML_FILES)
@@ -436,6 +494,43 @@ target_include_directories(holonight_transaction_test_support PUBLIC ${CMAKE_CUR
 target_compile_features(holonight_transaction_test_support PUBLIC cxx_std_23)
 target_link_libraries(holonight_transaction_test_support PUBLIC
   holonight_packages_transaction Qt6::Core PkgConfig::Archive)
+
+# aur-build-workflow (DESIGN 10.1): the process-spawning part of the build workflow. Real git runs only on file://
+# fixtures; systemd-run is always the scripted fake, except in the real-unit tests, which skip without a user manager.
+add_executable(test_holonight_packages_builds
+  builds/build_engine_build_test.cpp
+  builds/build_engine_lifecycle_test.cpp
+  builds/build_engine_plan_test.cpp
+  builds/main.cpp
+  builds/git_runner_test.cpp
+  builds/qt_process_runner_test.cpp
+  builds/real_unit_test.cpp
+  builds/sandbox_probe_test.cpp
+)
+target_include_directories(test_holonight_packages_builds PRIVATE
+  ${CMAKE_CURRENT_SOURCE_DIR}/support
+  ${CMAKE_CURRENT_SOURCE_DIR}/application)
+target_compile_features(test_holonight_packages_builds PRIVATE cxx_std_23)
+target_link_libraries(test_holonight_packages_builds PRIVATE
+  GTest::gtest GTest::gmock Qt6::Core Qt6::Test holonight_packages_build_runner)
+gtest_discover_tests(test_holonight_packages_builds
+  TEST_PREFIX "holonight_packages_builds."
+  DISCOVERY_MODE PRE_TEST
+  PROPERTIES TIMEOUT 120)
+
+# aur-build-workflow T-019, T-020: the libalpm adapters of the build workflow against temporary fixture worlds.
+add_executable(test_holonight_build_backends
+  backends/alpm_built_package_reader_test.cpp
+  backends/alpm_dependency_oracle_test.cpp
+  backends/alpm_install_state_source_test.cpp
+)
+target_compile_features(test_holonight_build_backends PRIVATE cxx_std_23)
+target_link_libraries(test_holonight_build_backends PRIVATE
+  GTest::gtest GTest::gmock GTest::gtest_main holonight_packages_backends holonight_transaction_test_support)
+gtest_discover_tests(test_holonight_build_backends
+  TEST_PREFIX "holonight_build_backends."
+  DISCOVERY_MODE PRE_TEST
+  PROPERTIES TIMEOUT 30)
 
 # The privileged transaction core runs against temporary fixture roots only (REQ-C-009, REQ-C-010).
 add_executable(test_holonight_transaction

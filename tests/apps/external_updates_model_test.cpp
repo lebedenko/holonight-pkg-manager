@@ -88,7 +88,9 @@ TEST_F(ExternalUpdatesModelTest, TheUpgradeRequestCarriesNoExternalNames) {
   EXPECT_EQ(model_->data(group, ExternalUpdatesModel::StaleTextRole).toString(),
             QStringLiteral("Some AUR data may be out of date: HTTP 503"));
   EXPECT_EQ(status_->count(), 7);  // the repository count is untouched by the AUR updates
-  EXPECT_FALSE(model_->roleNames().values().contains(QByteArrayLiteral("action")));
+  // aur-build-workflow: the action role exists, and is empty for a source that cannot install (the fixture's AUR).
+  EXPECT_TRUE(model_->roleNames().values().contains(QByteArrayLiteral("action")));
+  EXPECT_TRUE(model_->data(group, ExternalUpdatesModel::ActionRole).toString().isEmpty());
 
   holonight_packages_testing::FakeTransactionService transactions;
   holonight_packages_testing::FakePackageListRefresh refresh;
@@ -124,6 +126,44 @@ TEST_F(ExternalUpdatesModelTest, InstalledNewerOffersNoItem) {
 
   service_->setExternalUpdates({{QStringLiteral("aur"), 0U}});  // a zero count has no group
   ASSERT_TRUE(QTest::qWaitFor([&] { return model_->count() == 0; }, kRigWaitMs));
+}
+
+// aur-build-workflow T-047 (REQ-F-052, REQ-F-060): with an AUR source that can install, only an AurUpdate item has
+// the update action; InstalledNewer, Development and UpToDate have neither an item nor an action, and the repository
+// count stays the repository count.
+TEST_F(ExternalUpdatesModelTest, InstalledNewerAndAnUpdateActionAreAbsent) {
+  auto descriptors = listSourcesFixture();
+  descriptors.back().can_install = true;
+  sources_client_.setDescriptors(descriptors);
+  build({.with_aur = false});
+  connectGui();
+  service_->setExternalUpdates({{QStringLiteral("aur"), 1U}});
+  model_->setStatus(AurStatus{
+      .link_templates = {},
+      .entries =
+          {
+              aurEntry("newer", AurClassification::InstalledNewer),
+              aurEntry("dev-git", AurClassification::Development),
+              aurEntry("same", AurClassification::UpToDate),
+              aurEntry("update", AurClassification::AurUpdate),
+          },
+  });
+  ASSERT_TRUE(QTest::qWaitFor([&] { return model_->count() == 1; }, kRigWaitMs));
+  EXPECT_EQ(model_->data(model_->index(0), ExternalUpdatesModel::ActionRole).toString(), QStringLiteral("update"));
+  const QVariantList items = model_->data(model_->index(0), ExternalUpdatesModel::ItemsRole).toList();
+  ASSERT_EQ(items.size(), 1);
+  EXPECT_EQ(items.front().toMap().value(QStringLiteral("name")).toString(), QStringLiteral("update"));
+  EXPECT_EQ(items.front().toMap().value(QStringLiteral("action")).toString(), QStringLiteral("update"));
+  EXPECT_EQ(status_->count(), 7);
+
+  descriptors.back().can_install = false;  // AUR support switched off: no action
+  sources_client_.setDescriptors(descriptors);
+  ASSERT_TRUE(QTest::qWaitFor(
+      [&] { return model_->data(model_->index(0), ExternalUpdatesModel::ActionRole).toString().isEmpty(); },
+      kRigWaitMs));
+  const QVariantList after = model_->data(model_->index(0), ExternalUpdatesModel::ItemsRole).toList();
+  ASSERT_EQ(after.size(), 1);
+  EXPECT_TRUE(after.front().toMap().value(QStringLiteral("action")).toString().isEmpty());
 }
 
 // A service from before the external sources: Count and State only, no ExternalUpdates property.

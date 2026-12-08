@@ -1,6 +1,10 @@
 add_library(holonight_packages_domain STATIC
   src/arch_news.cpp
   src/aur_status.cpp
+  src/build_pipeline.cpp
+  src/build_ports.cpp
+  src/build_types.cpp
+  src/file_descriptor.cpp
   src/external_source.cpp
   src/explore_source.cpp
   src/history_source.cpp

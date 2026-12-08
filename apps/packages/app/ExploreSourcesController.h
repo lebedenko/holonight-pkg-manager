@@ -35,6 +35,8 @@ class ExploreSourcesController : public QObject {
   Q_PROPERTY(bool localSelected READ localSelected NOTIFY currentSourceChanged)
   Q_PROPERTY(QString trustNotice READ trustNotice NOTIFY currentSourceChanged)
   Q_PROPERTY(QString installNote READ installNote NOTIFY currentSourceChanged)
+  // The remote source can install its records (aur-build-workflow REQ-F-052): Explore offers Install through builds.
+  Q_PROPERTY(bool canInstall READ canInstall NOTIFY currentSourceChanged)
   Q_PROPERTY(State state READ state NOTIFY stateChanged)
   Q_PROPERTY(QString stateText READ stateText NOTIFY stateChanged)
   Q_PROPERTY(QString errorMessage READ errorMessage NOTIFY stateChanged)
@@ -71,6 +73,7 @@ class ExploreSourcesController : public QObject {
   [[nodiscard]] bool localSelected() const;
   [[nodiscard]] QString trustNotice() const;
   [[nodiscard]] QString installNote() const;
+  [[nodiscard]] bool canInstall() const;
   [[nodiscard]] State state() const { return state_; }
   [[nodiscard]] QString stateText() const;
   [[nodiscard]] QString errorMessage() const { return error_message_; }

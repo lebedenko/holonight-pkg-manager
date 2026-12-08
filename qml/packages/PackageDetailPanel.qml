@@ -13,6 +13,8 @@ PackageDetailFrame {
     property TransactionController transactionController: null
     // Optional (external-sources-aur): opens the links of a foreign package's status; null hides them.
     property LinkOpener linkOpener: null
+    // Optional (aur-build-workflow): Update and Rebuild of a foreign package; null hides them.
+    property BuildsController buildsController: null
 
     hasSelection: root.filterModel.currentRow >= 0
     detailContent: detailContentComponent
@@ -55,6 +57,8 @@ PackageDetailFrame {
                         objectName: "foreignStatusSection"
                         status: root.currentPackage.foreignStatus ?? ({})
                         linkOpener: root.linkOpener
+                        packageName: root.currentPackage.name
+                        buildsController: root.buildsController
                         Layout.fillWidth: true
                     }
 

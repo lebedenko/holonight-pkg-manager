@@ -28,6 +28,7 @@ void ExternalUpdatesModel::addAurItems(Group& group, const holonight_packages_do
         {QStringLiteral("installedVersion"), QString::fromStdString(entry.installed_version)},
         {QStringLiteral("newVersion"), QString::fromStdString(entry.aur_version)},
         {QStringLiteral("stale"), !entry.last_error.empty()},
+        {QStringLiteral("action"), group.action},
     });
     if (stale_error.isEmpty() && !entry.last_error.empty()) {
       stale_error = QString::fromStdString(entry.last_error);
@@ -69,6 +70,9 @@ void ExternalUpdatesModel::rebuild() {
       if (const auto descriptor = sources_ ? sources_->find(it.key().toStdString()) : std::nullopt) {
         group.label = QString::fromStdString(descriptor->label);
         group.note = QString::fromStdString(descriptor->updates_note);
+        if (descriptor->can_install) {
+          group.action = QLatin1String(kUpdateAction);
+        }
       }
       if (it.key() == QLatin1String(kAurId) && aur_status_) {
         addAurItems(group, *aur_status_);
@@ -106,6 +110,8 @@ QVariant ExternalUpdatesModel::data(const QModelIndex& index, int role) const {
       return !group.stale_text.isEmpty();
     case StaleTextRole:
       return group.stale_text;
+    case ActionRole:
+      return group.action;
     case ItemsRole:
       return group.items;
     default:
@@ -116,6 +122,6 @@ QVariant ExternalUpdatesModel::data(const QModelIndex& index, int role) const {
 QHash<int, QByteArray> ExternalUpdatesModel::roleNames() const {
   return {
       {SourceIdRole, "sourceId"}, {LabelRole, "label"},         {CountRole, "count"}, {NoteRole, "note"},
-      {StaleRole, "stale"},       {StaleTextRole, "staleText"}, {ItemsRole, "items"},
+      {StaleRole, "stale"},       {StaleTextRole, "staleText"}, {ItemsRole, "items"}, {ActionRole, "action"},
   };
 }

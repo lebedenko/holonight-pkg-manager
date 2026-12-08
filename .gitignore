@@ -41,6 +41,9 @@ CTestTestfile.cmake
 _deps/
 build-*/
 build/
+# Source directories of the build library and its tests (aur-build-workflow), not build trees.
+!/src/build/
+!/tests/build/
 cmake-build-*/
 cmake_install.cmake
 compile_commands.json

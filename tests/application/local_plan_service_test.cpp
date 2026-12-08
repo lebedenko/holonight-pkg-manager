@@ -170,6 +170,29 @@ class LocalPlanServiceTest : public ::testing::Test {
   PlanService service;
 };
 
+TEST_F(LocalPlanServiceTest, DisconnectDuringStagingDiscardsTheRootAndReleasesTheSlot) {
+  runner.deferred = true;
+  std::vector<OwnedDescriptor> descriptors;
+  descriptors.push_back(descriptor());
+  bool refused = false;
+  service.prepareLocal(":1.10", kBuild, {package("tool")}, std::move(descriptors), {"tool"}, {},
+                       [&refused](const auto& result) { refused = !result; });
+  ASSERT_TRUE(service.slotBusy());
+  identities.forget(":1.10");
+  service.callerGone(":1.10");
+  runner.runPending();
+  EXPECT_TRUE(refused);
+  EXPECT_FALSE(service.slotBusy());
+  EXPECT_EQ(stager.discarded.size(), 1U);
+}
+
+TEST_F(LocalPlanServiceTest, ShutdownDiscardsPreparedLocalRoots) {
+  ASSERT_TRUE(prepareLocal({package("tool")}, {"tool"}).prepared);
+  ASSERT_TRUE(service.shutdownRequested());
+  service.discardPending();
+  EXPECT_EQ(stager.discarded.size(), 1U);
+}
+
 TEST_F(LocalPlanServiceTest, APreparedLocalPlanResolvesTheStagedCopiesAndClosesTheDescriptors) {
   const auto outcome = prepareLocal({package("tool"), package("tool-libs")}, {"tool", "tool-libs"});
   ASSERT_TRUE(outcome.prepared.has_value());

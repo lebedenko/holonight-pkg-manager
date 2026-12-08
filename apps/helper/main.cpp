@@ -136,5 +136,7 @@ int main(int argc, char* argv[]) {
     return kExitFailure;
   }
   idle.evaluate();
-  return QCoreApplication::exec();
+  const int status = QCoreApplication::exec();
+  plans.discardPending();
+  return status;
 }

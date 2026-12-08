@@ -9,7 +9,8 @@
          (id, label, available, unavailable_reason, trust, remote, has_details, can_install,
           trust_notice, updates_note, install_note). trust: "distribution" or "community".
          "repositories" is described here but searched in process by the application: Search and Details
-         for it return LocalSource. can_install is false for every source in this version. -->
+         for it return LocalSource. can_install is true for "aur" while it is available (its packages are built
+         through org.holonight.Packages1.Builds) and false for every other source. -->
     <method name="ListSources">
       <arg direction="out" name="sources" type="a(ssbssbbbsss)"/>
     </method>

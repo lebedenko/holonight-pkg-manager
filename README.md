@@ -22,8 +22,9 @@ control, and `holonight-packaged` checks online on a schedule: it refreshes a pr
 `$XDG_CACHE_HOME/holonight-packages/checkdb`, never the system databases. A read-only **History** page lists past
 transactions from the pacman log (`LogFile` in `pacman.conf`, normally `/var/log/pacman.log`), newest first, with
 their origin (`pacman`, or `Packages` for runs tagged by the helper), package changes, hooks and warnings; it never
-writes to the log. Per-package updates and AUR support are not implemented; see `apps/packages/README.md` for the
-manual verification checklist.
+writes to the log. AUR packages can be built and installed one at a time, after you review their recipe (see
+[Building AUR packages](#building-aur-packages)); per-package updates of repository packages are not implemented. See
+`apps/packages/README.md` for the manual verification checklist.
 
 ## Requirements
 
@@ -96,6 +97,10 @@ The code is a modular monolith with dependency direction toward the domain:
 | `holonight_packages_aur` | The AUR RPC client, parser, lookup runner and `AurSource` (Qt Network); linked only by `holonight-packaged` and tests, never by the GUI |
 | `holonight_packages_aur_status_store` | libalpm-free JSON store for the AUR status of foreign packages (`aur-status.json` next to the update snapshot); the GUI only reads it |
 | `holonight_packages_sources_protocol` | Qt D-Bus wire types of the `org.holonight.Packages1.Sources` interface shared by the service and the GUI |
+| `holonight_packages_build` | The AUR build rules: `.SRCINFO` parsing, dependency and toolchain planning, the review listing, the sandbox command and the build state machine; Qt-free, links only the domain |
+| `holonight_packages_build_runner` | The only production code that starts processes: `git`, `systemd-run` and the build engine; linked only by `holonight-packaged` and tests, never by the GUI |
+| `holonight_packages_build_store` | The build records, approvals, logs and ready-to-install artifacts under `$XDG_STATE_HOME/holonight-packages/` |
+| `holonight_packages_builds_protocol` | Qt D-Bus wire types of the `org.holonight.Packages1.Builds` interface shared by the service and the GUI |
 | `holonight_packages_persistence` | Cache (e.g. `AlpmConnectionCache`) and settings |
 | `holonight_packages_platform` | The advisor's read-only fact collectors (`/proc`, `/sys`, kernel modules, DKMS, the `SystemdPort` interface); plain C++, no Qt |
 | `holonight_packages_helper_protocol` | Qt D-Bus wire types and codecs shared by the GUI and privileged helper |
@@ -183,13 +188,64 @@ What the AUR data means:
 
 - AUR packages are user-produced build recipes. They are not reviewed by Arch Linux; review the PKGBUILD before you
   build one.
-- HoloNight Packages does not install AUR packages. **Explore** shows AUR results and their details only, and the
-  **Updates** page lists AUR updates for information next to the repository updates; **Update system** never
-  includes them. Use an AUR helper such as `yay` to install or update them.
+- HoloNight Packages installs AUR packages only through a reviewed build (next section), one package at a time.
+  **Update system** never includes AUR updates; the **Updates** page lists them next to the repository updates, each
+  with its own **Update** button.
 - AUR data can be stale after a failed lookup: the previous status is kept and marked "may be out of date" with the
   error, until a later lookup succeeds.
 - Development packages (names ending in `-git`, `-svn`, `-hg`, `-bzr`, `-fossil`, `-cvs` or `-darcs`) are not
   compared, because their version comes from the build.
+
+### Building AUR packages
+
+**Install…** on an AUR record in **Explore**, **Update** on an AUR update (in the **Installed** details or on the
+**Updates** page) and **Rebuild** on a development package (`-git` and similar) start a build. One build runs at a
+time. Each step needs your action; nothing is built or installed without it.
+
+1. **Build tools.** If `git` or a member of `base-devel` is missing, the dialog names the missing packages and offers
+   one helper plan that installs them from the official repositories. They are installed explicitly and are never
+   offered for removal later.
+2. **Trust notice.** Before the review the dialog shows this notice:
+
+   > AUR packages are user-written build recipes. They are not reviewed by Arch Linux. Install scripts (.install
+   > files) and package files run or install as root when the package is installed. The build sandbox does not
+   > protect the install step. Read the recipe before you approve it.
+
+3. **Review.** `holonight-packaged` clones the recipe and pins its commit. The review lists every file of that commit,
+   the `.install` files and the `PKGBUILD` first; a binary file shows only its size and SHA-256. An update or a
+   rebuild of a package you approved before shows the changes since the approved commit first, and the full text of
+   any file on request. All text is shown as plain text, and links in it are not opened. There is no way to skip the
+   review. **Approve this commit and build** approves exactly the commit you reviewed; **Cancel** approves nothing.
+4. **Dependencies.** Dependencies that are missing but available in the official repositories are installed by a
+   second helper plan, with its own confirmation, after the approval and before the build, as dependencies.
+   A dependency that is only in the AUR, or nowhere, refuses the build before anything is installed, and the dialog
+   lists the dependencies with the class of each.
+5. **Build.** `makepkg` runs as you, in a transient systemd user unit: your home directory is hidden except the build
+   directory, `/tmp` and the process list are private, no new privileges can be gained, and memory (8 GiB), CPU,
+   the number of tasks (4096) and the run time (2 hours) are limited. The network is reachable, because the recipe
+   downloads its sources. If the sandbox cannot be applied, the build is refused; it never runs without it. The log
+   is shown live and you can **Hide** the dialog: the build goes on, also when the application is closed, and the
+   dialog shows it again later. **Cancel build** stops it.
+6. **Install.** The built packages are listed with their versions; the requested one is preselected, and for an
+   update the other installed packages of the same recipe as well. **Install…** shows the files and the trust notice
+   again, and the helper's confirmation installs exactly those files (polkit asks every time). If you do not
+   install, the built package waits for 7 days; **Discard** deletes it. Installing built packages needs a helper of
+   protocol version 4; with an older helper **Install…** is disabled with the text "Update the package helper to
+   install built packages".
+7. **Cleanup.** After an install, a failed build or a cancel, the dialog offers to remove the build-only dependencies
+   that the build installed and that nothing else requires, through a remove plan with its own confirmation.
+   **Keep them** removes nothing.
+
+A build can be refused before it starts. The reasons include: AUR support is disabled; the name is not a valid
+package name, is not in the AUR, or is in an official repository; the package is already installed (use **Update**);
+the build tools are missing; the `.SRCINFO` is missing or invalid; the architecture is not supported; dependencies are
+not in the official repositories; the recipe is too large to review; another build is running; a built package of
+the same recipe is waiting to be installed or discarded; there is not enough disk space; or the build sandbox cannot
+be applied. A running build fails when it times out, when its log grows too large, when the built package does not
+match the reviewed recipe, or when the service restarts during the build.
+
+Build records, approvals, logs and waiting packages are kept under `$XDG_STATE_HOME/holonight-packages/`
+(`~/.local/state/holonight-packages/`); the build directories are temporary and removed after each build.
 
 ## Installed application
 

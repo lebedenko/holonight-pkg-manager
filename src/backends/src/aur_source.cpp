@@ -110,7 +110,7 @@ SourceDescriptor aurDescriptor(bool has_cache_directory, bool enabled) {
       .trust = SourceTrust::Community,
       .remote = true,
       .has_details = true,
-      .can_install = false,
+      .can_install = available,  // aur-build-workflow D-21: built and installed through the Builds interface
       .trust_notice = std::string(kAurTrustNotice),
       .updates_note = std::string(kAurUpdatesNote),
       .install_note = std::string(kAurInstallNote),
@@ -305,6 +305,42 @@ void AurEngine::details(const std::string& record_id, std::function<void(Details
         }));
       },
       std::move(admission));
+}
+
+struct InfoRequest {
+  std::vector<std::vector<std::string>> batches;
+  std::size_t next = 0;
+  std::vector<AurPackage> packages;
+  std::function<void(AurEngine::InfoOutcome)> done;
+};
+
+void AurEngine::lookupInfo(std::vector<std::string> names, std::function<void(InfoOutcome)> done) {
+  auto request = std::make_shared<InfoRequest>();
+  request->batches = AurLookupRunner::batches(names);
+  request->done = std::move(done);
+  nextInfoBatch(request);
+}
+
+void AurEngine::nextInfoBatch(const std::shared_ptr<InfoRequest>& request) {
+  if (!enabled()) {
+    request->done(std::unexpected(disabledError().message));
+    return;
+  }
+  if (request->next == request->batches.size()) {
+    request->done(std::move(request->packages));
+    return;
+  }
+  std::vector<std::string> batch = request->batches[request->next++];
+  client_->multiinfo(std::move(batch), [this, request](AurResult result) {
+    if (!result) {
+      request->done(std::unexpected(result.error().text));
+      return;
+    }
+    for (AurPackage& package : result->packages) {
+      request->packages.push_back(std::move(package));
+    }
+    nextInfoBatch(request);
+  });
 }
 
 AurSource::AurSource(AurEngine* engine, std::function<bool()> enabled, QObject* relay,

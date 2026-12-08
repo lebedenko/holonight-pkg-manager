@@ -12,6 +12,8 @@ namespace {
 using holonight_packages_application::FlowAction;
 using holonight_packages_application::FlowNotice;
 using holonight_packages_application::FlowState;
+using holonight_packages_application::HelperPlanEnd;
+using holonight_packages_application::HelperPlanPurpose;
 using holonight_packages_domain::PlanAction;
 using holonight_packages_domain::PlanRequest;
 using holonight_packages_domain::ProgressPhase;
@@ -102,6 +104,81 @@ void TransactionController::onFlowChanged() {
   }
   emit changed();
   emit progressChanged();
+  watchPlan(state);  // last: `done` may open the next plan
+}
+
+void TransactionController::watchPlan(FlowState state) {
+  if (!plan_watch_) {
+    return;
+  }
+  const auto code = flow_.failure() ? std::optional{flow_.failure()->code} : std::nullopt;
+  const bool busy = code == holonight_packages_domain::TransactionErrorCode::Busy;
+  switch (state) {
+    case FlowState::Succeeded:
+      plan_watch_->end = HelperPlanEnd::Succeeded;
+      return;
+    case FlowState::Refused:
+      plan_watch_->end = busy ? HelperPlanEnd::Busy : HelperPlanEnd::Refused;
+      return;
+    case FlowState::Failed:
+      plan_watch_->end = busy ? HelperPlanEnd::Busy : HelperPlanEnd::Failed;
+      return;
+    case FlowState::Cancelled:
+      plan_watch_->end = HelperPlanEnd::Dismissed;  // cancelled before the point of no return: nothing changed
+      return;
+    case FlowState::Unknown:
+      plan_watch_->end = HelperPlanEnd::Unknown;
+      return;
+    case FlowState::HelperUnavailable:
+      plan_watch_->end = HelperPlanEnd::HelperUnavailable;
+      return;
+    case FlowState::Previewed:
+      if (flow_.notice() == FlowNotice::NotAuthorized) {
+        plan_watch_->end = HelperPlanEnd::NotAuthorized;
+      }
+      return;
+    case FlowState::Preparing:
+    case FlowState::Authorizing:
+    case FlowState::Executing:
+      return;
+    case FlowState::Idle:
+      break;
+  }
+  auto done = std::move(plan_watch_->done);
+  const HelperPlanEnd end = plan_watch_->end;
+  plan_watch_.reset();
+  done(end);
+}
+
+bool TransactionController::requestPlan(const PlanRequest& request, HelperPlanPurpose purpose,
+                                        std::function<void(HelperPlanEnd)> done) {
+  if (plan_watch_ || !allowAction()) {
+    return false;
+  }
+  plan_watch_ = PlanWatch{.purpose = purpose, .done = std::move(done), .end = HelperPlanEnd::Dismissed};
+  if (!flow_.requestPlan(request)) {
+    plan_watch_.reset();
+    return false;
+  }
+  return true;
+}
+
+bool TransactionController::localInstallAvailable() const { return helper_version_ && *helper_version_ >= 4; }
+
+void TransactionController::probeForBuild(std::function<void()> done) {
+  const std::weak_ptr<int> alive = alive_;
+  service_.queryProtocolVersion(holonight_packages_domain::ProbeMode::AutoStart,
+                                [this, alive, done = std::move(done)](holonight_packages_domain::VersionReply reply) {
+                                  if (alive.expired()) {
+                                    return;
+                                  }
+                                  helper_observed_ = true;
+                                  helper_version_ = reply ? std::optional{*reply} : std::nullopt;
+                                  emit changed();
+                                  if (done) {
+                                    done();
+                                  }
+                                });
 }
 
 void TransactionController::syncRows() {
@@ -178,6 +255,18 @@ QString TransactionController::title() const {
                                                  : messages::upgradeText(messages::UpgradeKey::Title);
   }
   const QString name = packageName();
+  if (plan_watch_) {
+    switch (plan_watch_->purpose) {
+      case HelperPlanPurpose::Toolchain:
+        return tr("Install build tools");
+      case HelperPlanPurpose::Dependencies:
+        return tr("Install build dependencies");
+      case HelperPlanPurpose::LocalInstall:
+        return tr("Install built package %1").arg(name);
+      case HelperPlanPurpose::Cleanup:
+        return tr("Remove build dependencies");
+    }
+  }
   return flow_.currentRequest().action == PlanAction::Remove ? tr("Remove %1").arg(name) : tr("Install %1").arg(name);
 }
 
@@ -225,6 +314,10 @@ QString TransactionController::noticeText() const {
       return messages::noteText(messages::Note::CloseUnavailable);
     case FlowNotice::None:
       break;
+  }
+  if (plan_watch_ && plan_watch_->purpose == HelperPlanPurpose::LocalInstall && local_notice_ &&
+      flow_.state() == FlowState::Previewed) {
+    return local_notice_();  // the trust notice, again at the point of installation (REQ-F-022)
   }
   return hasHookWarning() ? messages::noteText(messages::Note::HookWarning) : QString();
 }

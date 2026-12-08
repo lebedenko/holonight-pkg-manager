@@ -14,7 +14,7 @@ namespace helper_wire {
 // Pure decoders: they never throw and never hand a raw helper string to the caller. A reply that cannot be trusted
 // (wrong argument count or signature, an unparseable change) gives ServiceError::Kind::NoReply, which the flow shows
 // as Unknown for Execute. An unknown status code gives InternalError with no names (REQ-F-047).
-// `expected_action` is the wire name of the requested action ("install" or "remove").
+// `expected_action` is the wire name of the requested action ("install", "remove" or "install_local").
 [[nodiscard]] holonight_packages_domain::PrepareReply decodePrepareReply(const QDBusMessage& reply,
                                                                          std::string_view expected_action);
 // The reply of PrepareUpgrade: status, plan ID and the upgrade preview (system-upgrade REQ-F-019).

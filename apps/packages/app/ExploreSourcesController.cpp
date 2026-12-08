@@ -64,6 +64,11 @@ QString ExploreSourcesController::installNote() const {
                                                                       : QString();
 }
 
+bool ExploreSourcesController::canInstall() const {
+  const auto descriptor = currentDescriptor();
+  return descriptor && descriptor->remote && descriptor->can_install;
+}
+
 QString ExploreSourcesController::retryAtText() const {
   if (!retry_at_) {
     return {};

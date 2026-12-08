@@ -5,10 +5,12 @@
 #include <QDBusArgument>
 #include <QDBusMessage>
 #include <QElapsedTimer>
+#include <QThread>
 
 #include <filesystem>
 #include <fstream>
 #include <iterator>
+#include <optional>
 #include <set>
 #include <string>
 
@@ -18,6 +20,7 @@ namespace {
 using holonight_aur_testing::aurRecord;
 using holonight_aur_testing::multiinfoOf;
 using holonight_news_testing::ok;
+using holonight_news_testing::status;
 using holonight_packages_application::CheckOrigin;
 
 std::string readAll(const std::filesystem::path& file) {
@@ -209,6 +212,48 @@ TEST_F(PackagedAurTest, TheFullFeatureAddsExactlyAurStatusJsonToTheStateDirector
     names.insert(entry.path().filename().string());
   }
   EXPECT_EQ(names, (std::set<std::string>{"aur-status.json"}));
+}
+
+// aur-build-workflow T-033 (DESIGN 5.6): the build engine's info lookup goes through the same client and limiter as the
+// 4a lookup, and answers on the caller's loop.
+TEST_F(PackagedAurTest, LookupInfoAnswersOnTheCallersLoopAndSharesTheLimiter) {
+  server_.script({
+      ok(multiinfoOf({aurRecord("tool", "1.0-1", R"(,"PackageBase":"tool-base")"), aurRecord("lib", "2.0-1")})),
+      status(429, "Too Many Requests", {{"Retry-After", "3600"}}),
+  });
+  build();
+
+  std::optional<std::expected<std::vector<holonight_packages_domain::AurInfoPort::Record>, std::string>> answer;
+  QThread* answered_on = nullptr;
+  aur_->lookup({"tool", "lib"}, [&](auto result) {
+    answered_on = QThread::currentThread();
+    answer = std::move(result);
+  });
+  EXPECT_FALSE(answer.has_value());  // never inline
+  ASSERT_TRUE(QTest::qWaitFor([&] { return answer.has_value(); }, kRigWaitMs));
+  EXPECT_EQ(answered_on, QThread::currentThread());
+  ASSERT_TRUE(answer->has_value()) << answer->error();
+  using Record = holonight_packages_domain::AurInfoPort::Record;
+  EXPECT_EQ(**answer, (std::vector<Record>{{.name = "tool", .package_base = "tool-base", .version = "1.0-1"},
+                                           {.name = "lib", .package_base = "lib", .version = "2.0-1"}}));
+  ASSERT_EQ(server_.requests().size(), 1U);
+  EXPECT_TRUE(server_.requests().front().target.contains("/rpc/v5/info?"));
+  EXPECT_TRUE(server_.requests().front().target.contains("arg%5B%5D=tool"));
+
+  // A 429 to the build's lookup backs off the 4a lookup too: no further request reaches the AUR.
+  answer.reset();
+  aur_->lookup({"tool"}, [&](auto result) { answer = std::move(result); });
+  ASSERT_TRUE(QTest::qWaitFor([&] { return answer.has_value(); }, kRigWaitMs));
+  EXPECT_FALSE(answer->has_value());
+  ASSERT_EQ(server_.requests().size(), 2U);
+  foreign_->set({{.name = "tool", .version = "1.0-1"}});
+  runCheck(CheckOrigin::Automatic, 1);
+  EXPECT_EQ(server_.requests().size(), 2U);
+  answer.reset();
+  aur_->lookup({"lib"}, [&](auto result) { answer = std::move(result); });
+  ASSERT_TRUE(QTest::qWaitFor([&] { return answer.has_value(); }, kRigWaitMs));
+  EXPECT_FALSE(answer->has_value());
+  EXPECT_EQ(server_.requests().size(), 2U);
 }
 
 }  // namespace

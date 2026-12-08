@@ -80,9 +80,9 @@ TEST_F(PackagedSourcesDbusTest, ListSourcesReturnsRepositoriesAndAurWithTrustAnd
   EXPECT_EQ(sources[1].trust, SourceTrust::Community);
   EXPECT_TRUE(sources[1].available);
   EXPECT_FALSE(sources[1].trust_notice.empty());
-  for (const SourceDescriptor& source : sources) {
-    EXPECT_FALSE(source.can_install) << source.id;
-  }
+  // aur-build-workflow D-21: the AUR can install (through the Builds interface) while it is available.
+  EXPECT_FALSE(sources[0].can_install);
+  EXPECT_TRUE(sources[1].can_install);
   EXPECT_EQ(property(kRigSources, QStringLiteral("ProtocolVersion")).toUInt(), 1U);
 }
 

@@ -2,6 +2,7 @@
 
 #include "AdvisorController.h"
 #include "TransactionRowModel.h"
+#include "holonight_packages_application/build_flow.h"
 #include "holonight_packages_application/package_list_refresh.h"
 #include "holonight_packages_application/transaction_flow.h"
 #include "holonight_packages_domain/transaction_service.h"
@@ -19,7 +20,7 @@
 
 // The transaction view-model (SPEC glossary): it owns a TransactionFlow, turns its state into QML properties and
 // texts, and owns the row models of the dialogs. It holds no D-Bus type: everything goes through the port.
-class TransactionController : public QObject {
+class TransactionController : public QObject, public holonight_packages_application::HelperPlans {
   Q_OBJECT
   QML_NAMED_ELEMENT(TransactionController)
   QML_UNCREATABLE("TransactionController is provided by the application")
@@ -145,6 +146,21 @@ class TransactionController : public QObject {
   // The Updates page asks the protocol version without starting the helper.
   Q_INVOKABLE void probeHelper();
 
+  // aur-build-workflow (DESIGN 5.7): the helper side of a build. Each plan opens the usual dialog with a title for its
+  // purpose; `done` runs once when that dialog closes, with the last result it showed (a polkit denial keeps the
+  // confirmation open and ends as NotAuthorized when it is closed).
+  bool requestPlan(const holonight_packages_domain::PlanRequest& request,
+                   holonight_packages_application::HelperPlanPurpose purpose,
+                   std::function<void(holonight_packages_application::HelperPlanEnd)> done) override;
+  // Protocol 4 or later (PrepareLocalPlan, the install_reason option). False until a probe answered.
+  [[nodiscard]] bool localInstallAvailable() const override;
+  // Probes the helper with auto start, for a build that is about to need it.
+  void probeForBuild(std::function<void()> done = {});
+  [[nodiscard]] bool localInstallUnsupported() const { return helper_version_ && *helper_version_ < 4; }
+  void queryHelperIdle(const std::function<void(bool)>& done) { service_.queryIdle(done); }
+  // The trust notice shown on the confirmation of the built files (the AUR descriptor's text).
+  void setLocalInstallNotice(std::function<QString()> notice) { local_notice_ = std::move(notice); }
+
   // For WindowCloseGuard (not invokable from QML).
   [[nodiscard]] holonight_packages_application::CloseDecision handleCloseRequest();
 
@@ -177,5 +193,13 @@ class TransactionController : public QObject {
   quint64 passive_probe_generation_ = 0;
   bool upgrade_probe_pending_ = false;
   AdvisorController* advisor_ = nullptr;
+  struct PlanWatch {
+    holonight_packages_application::HelperPlanPurpose purpose;
+    std::function<void(holonight_packages_application::HelperPlanEnd)> done;
+    holonight_packages_application::HelperPlanEnd end = holonight_packages_application::HelperPlanEnd::Dismissed;
+  };
+  void watchPlan(holonight_packages_application::FlowState state);
+  std::optional<PlanWatch> plan_watch_;
+  std::function<QString()> local_notice_;
   std::shared_ptr<int> alive_ = std::make_shared<int>(0);
 };

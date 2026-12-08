@@ -71,6 +71,8 @@ class PlanStore {
   void consume(const PlanId& plan_id);  // removes the plan (REQ-F-008, REQ-F-010)
   void discard(const PlanId& plan_id) { consume(plan_id); }
 
+  // Shutdown after the worker is idle: release all remaining plans and their staging roots.
+  void discardPending();
   // A bound caller disconnected: removes its Pending plans (REQ-F-012). Returns how many.
   std::size_t discardPendingFor(std::string_view unique_name);
   // Removes expired Pending plans. Returns how many.

@@ -9,12 +9,15 @@ import HolonightPackages
 import "../packages"
 
 // Details of the selected remote record (REQ-F-037, REQ-F-038, REQ-F-040, REQ-F-052): the common fields, the facts
-// list of the source's extras, one button per link, and the source's install note in place of any action. Every text
+// list of the source's extras, one button per link, and either the source's install note or, when the source can
+// install and builds are available, Install through the build view-model (aur-build-workflow REQ-F-052). Every text
 // is plain and comes from the controller.
 PackageDetailFrame {
     id: root
 
     required property ExploreSourcesController controller
+    // Optional: the build view-model; null leaves only the install note.
+    property BuildsController buildsController: null
 
     hasSelection: root.controller.currentRow >= 0
     detailContent: detailContentComponent
@@ -107,6 +110,16 @@ PackageDetailFrame {
                                 onClicked: root.controller.openLink(linkButton.modelData.url)
                             }
                         }
+                    }
+
+                    Controls.Button {
+                        objectName: "exploreRemoteBuildButton"
+                        visible: root.controller.canInstall && root.buildsController !== null
+                                 && root.buildsController.available && root.currentRecord.installed !== true
+                        // One build at a time.
+                        enabled: root.buildsController !== null && !root.buildsController.open
+                        text: qsTr("Install…")
+                        onClicked: root.buildsController.begin(root.currentRecord.name, "install")
                     }
 
                     HnLabel {

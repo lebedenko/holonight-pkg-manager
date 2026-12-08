@@ -1,5 +1,6 @@
 #pragma once
 
+#include "holonight_packages_domain/file_descriptor.h"
 #include "holonight_packages_domain/package.h"
 #include "holonight_packages_domain/transaction_error.h"
 
@@ -7,6 +8,7 @@
 #include <cstdint>
 #include <expected>
 #include <filesystem>
+#include <memory>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -37,6 +39,9 @@ struct LocalPackage {
   std::string arch;
   std::string sha256;  // 64 lowercase hex characters
   std::filesystem::path staged;
+  // The GUI side (aur-build-workflow DESIGN 5.7): a read-only descriptor of the built file, sent in place of a path.
+  // Shared so that a request can be copied; equal when it is the same descriptor object.
+  std::shared_ptr<const FileDescriptor> descriptor;
 
   bool operator==(const LocalPackage&) const = default;
 };

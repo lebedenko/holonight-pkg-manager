@@ -14,6 +14,8 @@ Item {
     property TransactionController transactionController: null
     // Optional (external-sources-aur): opens the links of a foreign package's status; null hides them.
     property LinkOpener linkOpener: null
+    // Optional (aur-build-workflow): Update and Rebuild of a foreign package; null hides them.
+    property BuildsController buildsController: null
 
     readonly property bool hasPackages: root.installedPackagesModel.status === InstalledPackagesModel.Loaded
                                         && root.installedPackagesModel.totalPackageCount > 0
@@ -94,6 +96,7 @@ Item {
                     filterModel: installedFilter
                     transactionController: root.transactionController
                     linkOpener: root.linkOpener
+                    buildsController: root.buildsController
                     Layout.minimumHeight: 200
                     objectName: "packageDetailPanel"
                     Layout.preferredWidth: 300

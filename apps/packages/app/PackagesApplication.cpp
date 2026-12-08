@@ -2,6 +2,8 @@
 
 #include "AdvisorController.h"
 #include "AurStatusReader.h"
+#include "BuildsController.h"
+#include "DBusBuildsClient.h"
 #include "DBusOwnerTracker.h"
 #include "DBusSourcesClient.h"
 #include "DBusSystemdPort.h"
@@ -155,6 +157,20 @@ PackagesApplication::PackagesApplication(int& argc, char** argv) : QGuiApplicati
   list_refresh_->setHistoryTarget(history_model_.get());
   transaction_controller_ = std::make_unique<TransactionController>(*transaction_service_, *list_refresh_);
 
+  // AUR builds (aur-build-workflow DESIGN 5.7): the GUI runs no build tools and no network code (REQ-F-006). It calls
+  // holonight-packaged's Builds interface and installs the built files through the helper (plan (b)). The trust
+  // notice is the AUR descriptor's text from ListSources; it is shown before the review and again at installation.
+  const auto aur_notice = [sources = explore_sources_->sources()] {
+    const auto aur = sources->find("aur");
+    return aur ? aur->trust_notice : std::string();
+  };
+  transaction_controller_->setLocalInstallNotice([aur_notice] { return QString::fromStdString(aur_notice()); });
+  builds_client_ = std::make_unique<DBusBuildsClient>(owner);
+  builds_controller_ = std::make_unique<BuildsController>(*builds_client_, *transaction_controller_, aur_notice);
+  QObject::connect(aur_status_reader_.get(), &AurStatusReader::statusChanged, builds_controller_.get(),
+                   [this] { builds_controller_->setAurStatus(aur_status_reader_->latest()); });
+  builds_controller_->setAurStatus(aur_status_reader_->latest());
+
   // The deterministic advisor (deterministic-advisor DESIGN 3, 7): unprivileged and read-only, it reads the host only
   // when a preview opens, never at startup. This is the only place that names the host's roots.
   advisor_runner_ = std::make_unique<QtConcurrentWorkRunner>();
@@ -214,6 +230,7 @@ PackagesApplication::PackagesApplication(int& argc, char** argv) : QGuiApplicati
       {QStringLiteral("transactionController"), QVariant::fromValue(transaction_controller_.get())},
       {QStringLiteral("exploreSources"), QVariant::fromValue(explore_sources_.get())},
       {QStringLiteral("externalUpdates"), QVariant::fromValue(external_updates_model_.get())},
+      {QStringLiteral("buildsController"), QVariant::fromValue(builds_controller_.get())},
       {QStringLiteral("linkOpener"), QVariant::fromValue(link_opener_.get())},
   };
   if (arguments().contains(QStringLiteral("--updates"))) {
@@ -237,6 +254,8 @@ PackagesApplication::~PackagesApplication() {
   // The view holds QML references to the controller; the guard is a child of the view. Destroy them first.
   close_guard_.reset();
   view_.reset();
+  builds_controller_.reset();  // its flow refers to the transaction controller and the client
+  builds_client_.reset();
   transaction_controller_.reset();
   advisor_controller_.reset();
   advisor_service_.reset();

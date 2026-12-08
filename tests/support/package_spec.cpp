@@ -160,7 +160,7 @@ std::string localDescEntry(const PackageSpec& spec, InstallReason reason) {
   out << "%NAME%\n"
       << spec.name << "\n\n%VERSION%\n"
       << spec.version << "\n\n%BASE%\n"
-      << spec.name << "\n\n%DESC%\n"
+      << (spec.base.empty() ? spec.name : spec.base) << "\n\n%DESC%\n"
       << spec.description << "\n\n%URL%\nhttps://example.invalid/" << spec.name << "\n\n%ARCH%\n"
       << spec.architecture << "\n\n%BUILDDATE%\n"
       << kBuildDate << "\n\n%INSTALLDATE%\n"

@@ -129,7 +129,13 @@ holonight_packages_domain::PrepareReply decodePrepareReply(const QDBusMessage& r
     return std::unexpected(noReply());
   }
   holonight_packages_domain::ResolvedPlan plan;
-  plan.action = preview.action == QLatin1String("remove") ? PlanAction::Remove : PlanAction::Install;
+  if (preview.action == QLatin1String("remove")) {
+    plan.action = PlanAction::Remove;
+  } else if (preview.action == QLatin1String("install_local")) {
+    plan.action = PlanAction::InstallLocal;
+  } else {
+    plan.action = PlanAction::Install;
+  }
   for (const PlanItemWire& item : preview.targets) {
     plan.changes.push_back(toChange(item, ChangeKind::Target));
   }

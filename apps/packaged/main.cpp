@@ -1,6 +1,7 @@
 #include "ArchNewsService.h"
 #include "AurService.h"
 #include "BuildIdentity.h"
+#include "BuildWiring.h"
 #include "PackagedConfig.h"
 #include "SignalHandler.h"
 #include "SourceRegistry.h"
@@ -13,7 +14,10 @@
 #include "holonight_packages_application/update_check_scheduler.h"
 #include "holonight_packages_application/update_check_service.h"
 #include "holonight_packages_application/update_monitor.h"
+#include "holonight_packages_backends/alpm_built_package_reader.h"
+#include "holonight_packages_backends/alpm_dependency_oracle.h"
 #include "holonight_packages_backends/alpm_foreign_package_source.h"
+#include "holonight_packages_backends/alpm_install_state_source.h"
 #include "holonight_packages_backends/alpm_update_checker.h"
 #include "holonight_packages_backends/alpm_update_source.h"
 #include "holonight_packages_backends/alpm_version_compare.h"
@@ -39,11 +43,18 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <sys/utsname.h>
 
 namespace {
 
 constexpr int kExitNameTaken = 0;
 constexpr int kExitFailure = 1;
+
+// The machine architecture (uname -m), for the build dependency plan; empty when unknown.
+std::string machineName() {
+  utsname info{};
+  return ::uname(&info) == 0 ? std::string(static_cast<const char*>(info.machine)) : std::string();
+}
 
 // external-sources-aur (DESIGN 5.6): the AUR lookup and search service, with its files next to the snapshot.
 std::unique_ptr<AurService> makeAurService(const SourceSettings& settings, const std::filesystem::path& cache_dir,
@@ -257,12 +268,30 @@ int main(int argc, char* argv[]) {
     QTextStream(stderr) << "holonight-packaged: no session bus\n";
     return kExitFailure;
   }
+
+  // AUR builds (aur-build-workflow DESIGN 5.5): the Builds interface on the same object, with its own "build" thread.
+  const std::string root = parser.value(root_option).toStdString();
+  const auto builds = wireBuilds(
+      service, aur.get(), source_settings,
+      {
+          .oracle = std::make_shared<holonight_packages_backends::AlpmDependencyOracle>(
+              root, dbpath.toStdString(), machineName(), parser.value(conf_option).toStdString()),
+          .installed =
+              std::make_shared<holonight_packages_backends::AlpmInstallStateSource>(root, dbpath.toStdString()),
+          .reader = std::make_shared<holonight_packages_backends::AlpmBuiltPackageReader>(root, dbpath.toStdString()),
+      },
+      bus);
+
   if (!service.registerOn(bus)) {
     QTextStream(stderr) << "holonight-packaged: " << service.error() << '\n';
     // Another instance already serves the name; that is the expected outcome of racing activations.
     return bus.interface() != nullptr && bus.interface()->isServiceRegistered(UpdateStatusService::kServiceName)
                ? kExitNameTaken
                : kExitFailure;
+  }
+
+  if (auto* host = builds->host(); host != nullptr) {
+    host->recover();
   }
 
   SignalHandler termination;

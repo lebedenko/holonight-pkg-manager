@@ -42,6 +42,7 @@ tasks:
     cmds:
     - python3 scripts/check-layering.py
     - python3 tests/policy/test_layering_policy.py
+    - python3 tests/policy/test_build_policy.py
   qmltypes-check:
     desc: Build and verify generated QML metadata
     cmds:

@@ -68,7 +68,7 @@ class AurSourceTest : public ::testing::Test {
   QObject context_;
 };
 
-TEST_F(AurSourceTest, DescriptorCarriesTheNoticesAndNoInstall) {
+TEST_F(AurSourceTest, DescriptorCarriesCanInstallTrueWhileEnabled) {
   const auto engine = makeEngine({.url = fixtureDirectoryUrl(), .rejection = {}});
   const AurSource source(engine.get(), [this] { return enabled_.load(); }, &context_);
 
@@ -80,22 +80,24 @@ TEST_F(AurSourceTest, DescriptorCarriesTheNoticesAndNoInstall) {
   EXPECT_EQ(descriptor.trust, SourceTrust::Community);
   EXPECT_TRUE(descriptor.remote);
   EXPECT_TRUE(descriptor.has_details);
-  EXPECT_FALSE(descriptor.can_install);
-  EXPECT_NE(descriptor.trust_notice.find("not reviewed"), std::string::npos);
-  EXPECT_NE(descriptor.updates_note.find("AUR helper"), std::string::npos);
-  EXPECT_NE(descriptor.install_note.find("not supported"), std::string::npos);
+  EXPECT_TRUE(descriptor.can_install);
+  EXPECT_EQ(descriptor.trust_notice, kAurTrustNotice);
+  EXPECT_NE(descriptor.updates_note.find("one package at a time"), std::string::npos);
+  EXPECT_EQ(descriptor.install_note, "Building from the AUR is not available right now.");
   EXPECT_EQ(source.interactivePolicy().min_spacing, std::chrono::milliseconds{1000});
   EXPECT_EQ(source.interactivePolicy().min_query_length, 2U);
 
   enabled_ = false;
   EXPECT_FALSE(source.descriptor().available);
   EXPECT_EQ(source.descriptor().unavailable_reason, "AUR is disabled");
+  EXPECT_FALSE(source.descriptor().can_install);
 }
 
 TEST_F(AurSourceTest, WithoutACacheDirectoryTheSourceIsUnavailableAndMakesNoRequest) {
   AurSource source(nullptr, [] { return true; }, nullptr);
   EXPECT_FALSE(source.descriptor().available);
   EXPECT_EQ(source.descriptor().unavailable_reason, "AUR needs a cache directory");
+  EXPECT_FALSE(source.descriptor().can_install);
 
   const auto result = await<SearchOutcome>([&](auto done) { source.search("tool", &context_, std::move(done)); });
   ASSERT_TRUE(result && !result->has_value());
@@ -336,6 +338,21 @@ TEST_F(AurSourceTest, ALookupDuringALookupCoalescesIntoOneFollowUp) {
   EXPECT_EQ(finished, 2);
   EXPECT_EQ(foreign->calls(), 2);
   EXPECT_EQ(server.requests().size(), 2U);
+}
+
+// aur-build-workflow REQ-F-022, D-21.
+TEST_F(AurSourceTest, TheNoticeStatesTheFourFacts) {
+  const auto engine = makeEngine({.url = fixtureDirectoryUrl(), .rejection = {}});
+  const AurSource source(engine.get(), [this] { return enabled_.load(); }, &context_);
+  const std::string notice = source.descriptor().trust_notice;
+  for (const char* fact : {
+           "user-written build recipes",
+           "not reviewed by Arch Linux",
+           "run or install as root when the package is installed",
+           "The build sandbox does not protect the install step",
+       }) {
+    EXPECT_NE(notice.find(fact), std::string::npos) << fact;
+  }
 }
 
 }  // namespace

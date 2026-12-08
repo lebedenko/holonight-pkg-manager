@@ -20,6 +20,8 @@ class TransactionController;
 class WindowCloseGuard;
 class AdvisorController;
 class AurStatusReader;
+class BuildsController;
+class DBusBuildsClient;
 class DBusSourcesClient;
 class ExploreSourcesController;
 class ExternalUpdatesModel;
@@ -71,6 +73,9 @@ class PackagesApplication : public QGuiApplication {
   std::unique_ptr<holonight_packages_application::AdvisorService> advisor_service_;
   std::unique_ptr<AdvisorController> advisor_controller_;
   std::unique_ptr<TransactionController> transaction_controller_;
+  // aur-build-workflow (DESIGN 5.7): builds run in holonight-packaged; the GUI calls its Builds interface only.
+  std::unique_ptr<DBusBuildsClient> builds_client_;
+  std::unique_ptr<BuildsController> builds_controller_;
   std::unique_ptr<QQuickView> view_;
   std::unique_ptr<WindowCloseGuard> close_guard_;
   bool ready_ = false;

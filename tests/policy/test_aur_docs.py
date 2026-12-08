@@ -16,7 +16,8 @@ STATEMENTS = {
         r"aur support is on by default\..*names of all foreign packages.*to aur\.archlinux\.org",
     "how to disable AUR support": r"to disable aur support",
     "AUR packages are not reviewed by Arch Linux": r"aur packages .{0,80}not reviewed by arch linux",
-    "the application does not install AUR packages": r"does not install aur packages",
+    # aur-build-workflow: AUR packages are installed only through a reviewed build.
+    "AUR packages are installed only through a reviewed build": r"installs aur packages only through a reviewed build",
     "AUR data can be stale after a failed lookup": r"aur data can be stale after a failed lookup",
 }
 

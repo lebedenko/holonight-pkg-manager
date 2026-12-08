@@ -141,6 +141,12 @@ CASES = {
     "h005-compare-versions": ("H-005", {"src/transaction/src/x.cpp": "int compareVersions(const char*, const char*);\n"}),
     "h005-vercmp-in-domain": ("H-005", {"src/domain/src/x.cpp": "int vercmp(a, b);\n"}),
     "legit-prepare-upgrade-method": (None, {"apps/helper/dbus/x.xml": '<method name="PrepareUpgrade"/>\n'}),
+    # aur-build-workflow: the helper says "local package", never the source of the file (H-006, S-008).
+    "h006-aur-word-in-helper-comment": ("H-006", {"apps/helper/LocalPlan.cpp": "// stages the aur build output\n"}),
+    "legit-h006-local-package-wording": (None, {
+        "apps/helper/LocalPlan.cpp": "// stages the local package file from its descriptor\n"}),
+    # aur-build-workflow C-001: libalpm stays in src/backends and the composition roots, not in the build code.
+    "c001-alpm-in-build-runner": ("C-001", {"src/build_runner/src/leak.cpp": "alpm_db_get_pkg(db, name);\n"}),
     "h006-refresh-method": ("H-006", {"apps/helper/dbus/x.xml": '<method name="RefreshDatabases"/>\n'}),
     "h006-sync-method": ("H-006", {"apps/helper/dbus/x.xml": '<method name="SyncDatabases"/>\n'}),
     "h006-rescan-method": ("H-006", {"apps/helper/dbus/x.xml": '<method name="RescanDatabases"/>\n'}),
@@ -285,8 +291,13 @@ CASES = {
         "tests/aur/aur_client_test.cpp":
             'EXPECT_EQ(search.toString(), u"https://aur.archlinux.org/rpc/v5/search/x?by=name-desc");\n',
         "tests/support/fake_sources_client.h": '{.label = "View on AUR", .url = "https://aur.archlinux.org/packages/{name}"},\n'}),
-    "s006-install-button-on-remote-details": ("S-006", {
-        "qml/explore/ExploreRemoteDetails.qml": 'Controls.Button { text: qsTr("Install") }\n'}),
+    "s006-repository-install-on-remote-details": ("S-006", {
+        "qml/explore/ExploreRemoteDetails.qml": "Controls.Button { onClicked: transactionController.requestInstall(n) }\n"}),
+    "s006-install-kind-on-remote-details": ("S-006", {
+        "qml/explore/ExploreRemoteDetails.qml": 'PackageDetailContent { actionKind: "install" }\n'}),
+    "legit-remote-build-install": (None, {
+        "qml/explore/ExploreRemoteDetails.qml":
+            'Controls.Button { text: qsTr("Install…"); onClicked: root.buildsController.begin(n, "install") }\n'}),
     "s006-remote-details-with-actions": ("S-006", {
         "qml/explore/ExploreRemoteDetails.qml": "PackageDetailContent { showActions: true }\n"}),
     "legit-remote-installed-marker": (None, {
@@ -294,6 +305,9 @@ CASES = {
         "qml/explore/ExploreDetailPanel.qml": 'PackageDetailContent { showActions: true; actionKind: "install" }\n'}),
     "s007-rich-text-in-explore": ("S-007", {"qml/explore/Leak.qml": "Text { textFormat: Text.RichText }\n"}),
     "s007-styled-text-in-updates": ("S-007", {"qml/updates/Leak.qml": "Text { textFormat: Text.StyledText }\n"}),
+    "b007-rich-text-in-builds": ("B-007", {"qml/builds/Leak.qml": "TextArea { textFormat: TextEdit.RichText }\n"}),
+    "b007-styled-text-in-review": ("B-007", {"qml/builds/ReviewLeak.qml": "Text { textFormat: Text.StyledText }\n"}),
+    "legit-plain-text-in-builds": (None, {"qml/builds/Plain.qml": "TextArea { textFormat: TextEdit.PlainText }\n"}),
     "s008-aur-in-helper": ("S-008", {"apps/helper/HelperService.cpp": "AurStatus status;\n"}),
     "s008-network-in-transaction": ("S-008", {"src/transaction/src/leak.cpp": "#include <QNetworkReply>\n"}),
     "s008-external-updates-in-protocol": ("S-008", {
@@ -313,6 +327,71 @@ CASES = {
             "constexpr int kLocalPackageSigLevel = 0;\nalpm_pkg_load(h, f, 1, kLocalPackageSigLevel, &p);\n"}),
     "legit-b006-built-package-reader": (None, {
         "src/backends/src/alpm_built_package_reader.cpp": "alpm_pkg_load(h, f, 0, 0, &p);\n"}),
+    # aur-build-workflow B-001: the GUI side runs no process, git, makepkg or network code.
+    "b001-qprocess-in-gui": ("B-001", {"apps/packages/app/BuildsController.cpp": "QProcess process;\n"}),
+    "b001-git-program-in-application": ("B-001", {
+        "src/application/src/build_flow.cpp": 'const char* program = "/usr/bin/git";\n'}),
+    "b001-makepkg-in-qml": ("B-001", {"qml/builds/BuildPage.qml": 'Text { text: "makepkg runs" }\n'}),
+    "b001-network-in-gui": ("B-001", {"apps/packages/app/Fetch.cpp": "QNetworkAccessManager manager;\n"}),
+    "legit-b001-service-runs-git": (None, {
+        "src/build_runner/src/git_runner.cpp": 'const char* program = "/usr/bin/git";\n'}),
+    "legit-b001-digit-word": (None, {"apps/packages/app/Format.cpp": "int digits = 0;  // a git-like id is data\n"}),
+    # aur-build-workflow B-004: the GUI links none of the build libraries.
+    "b004-gui-links-runner": ("B-004", {
+        "apps/packages/CMakeLists.txt": "target_link_libraries(holonight-packages PRIVATE holonight_packages_build_runner)\n"}),
+    "b004-application-links-store": ("B-004", {
+        "src/application/CMakeLists.txt": "target_link_libraries(x PUBLIC holonight_packages_build_store)\n"}),
+    "legit-b004-builds-protocol": (None, {
+        "apps/packages/CMakeLists.txt": "target_link_libraries(holonight-packages PRIVATE holonight_packages_builds_protocol)\n"}),
+    # aur-build-workflow B-005: PrepareLocalPlan stays in the helper, its protocol and the GUI adapter.
+    "b005-local-plan-in-controller": ("B-005", {
+        "apps/packages/app/TransactionController.cpp": 'call(QStringLiteral("PrepareLocalPlan"));\n'}),
+    "b005-local-plan-in-packaged": ("B-005", {"apps/packaged/BuildHost.cpp": 'const char* method = "PrepareLocalPlan";\n'}),
+    "legit-b005-comment": (None, {"src/domain/include/holonight_packages_domain/x.h": "// the files of PrepareLocalPlan\n"}),
+    "legit-b005-adapter": (None, {
+        "apps/packages/app/DBusTransactionService.cpp": 'message = call(QStringLiteral("PrepareLocalPlan"));\n'}),
+    # aur-build-workflow U-001 (amended) and T-001 (amended).
+    "u001-unknown-helper-method": ("U-001", {
+        "apps/packages/app/DBusTransactionService.cpp": 'call(QStringLiteral("InstallFile"));\n'}),
+    "legit-u001-local-plan": (None, {
+        "apps/packages/app/DBusTransactionService.cpp": 'call(QStringLiteral("PrepareLocalPlan"));\n'}),
+    "t001-builds-client-names-helper": ("T-001", {
+        "apps/packages/app/DBusBuildsClient.cpp": 'constexpr auto kName = "org.holonight.PackageHelper1";\n'}),
+    "t001-builds-client-names-sources": ("T-001", {
+        "apps/packages/app/DBusBuildsClient.cpp": '// calls org.holonight.Packages1.Sources\n'}),
+    "legit-t001-builds-interface": (None, {
+        "apps/packages/app/DBusBuildsClient.cpp": '// org.holonight.Packages1.Builds on "org.holonight.Packages1"\n'}),
+    # aur-build-workflow B-002: one production file starts processes.
+    "b002-qprocess-in-packaged": ("B-002", {"apps/packaged/BuildHost.cpp": "QProcess process;\n"}),
+    "b002-system-in-backends": ("B-002", {"src/backends/src/leak.cpp": 'std::system("git clone x");\n'}),
+    "b002-bare-system-in-build": ("B-002", {"src/build/src/leak.cpp": 'system("makepkg");\n'}),
+    "b002-fork-in-build-runner": ("B-002", {"src/build_runner/src/git_runner.cpp": "pid_t child = fork();\n"}),
+    "legit-b002-process-runner": (None, {
+        "src/build_runner/src/qt_process_runner.cpp": "QProcess process;\nprocess.start();\n"}),
+    "legit-b002-locale-system": (None, {
+        "apps/packages/app/Format.cpp": "auto locale = QLocale::system();\nstatic Options system();\n// reads the system (no defaults)\n"}),
+    # aur-build-workflow B-003: no AUR helper or privilege tool as a program name.
+    "b003-sudo-in-build-runner": ("B-003", {
+        "src/build_runner/src/build_engine.cpp": 'spec.arguments = {"/usr/bin/sudo", "pacman"};\n'}),
+    "b003-yay-in-packaged": ("B-003", {"apps/packaged/BuildWiring.cpp": 'const char* helper = "yay";\n'}),
+    "legit-b003-comment": (None, {
+        "src/build/src/sandbox_command.cpp": "// NoNewPrivileges: sudo cannot gain rights in the unit.\n"}),
+    # aur-build-workflow B-008: nothing skips the review gate.
+    "b008-skip-review-option": ("B-008", {
+        "src/build_runner/src/build_engine.cpp": "if (options_.skipReview) { return start(build); }\n"}),
+    "b008-review-variable": ("B-008", {
+        "apps/packaged/BuildWiring.cpp": 'qEnvironmentVariableIsSet("HOLONIGHT_NO_REVIEW");\n'}),
+    "b008-cli-flag-in-qml": ("B-008", {"qml/builds/BuildReviewPage.qml": 'property string flag: "--skip-review"\n'}),
+    # aur-build-workflow B-009: no recipe text in the journal.
+    "b009-pkgver-in-journal": ("B-009", {
+        "apps/packaged/BuildJournal.cpp": 'qInfo().noquote() << "pkgver" << QString::fromStdString(version);\n'}),
+    "b009-sources-in-runner": ("B-009", {
+        "src/build_runner/src/build_engine.cpp": 'qWarning() << "source=" << line;\n'}),
+    "legit-b009-journal-line": (None, {
+        "apps/packaged/BuildJournal.cpp":
+            'qInfo().noquote() << "holonight-packaged:" << QString::fromStdString(buildJournalLine(entry));\n'}),
+    "legit-b008-review-words": (None, {
+        "src/build_runner/src/build_engine.cpp": "// The review idle timer; reviewFiles() keeps the review open.\n"}),
 }
 
 

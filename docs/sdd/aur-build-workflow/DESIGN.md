@@ -98,7 +98,7 @@ All names are new unless the column says "changed". Namespaces follow the target
 | `src/persistence/include/holonight_packages_persistence/state_locations.h`, `src/state_locations.cpp` | `holonight_packages_build_store` | new | `appStateDir(env)` (`$XDG_STATE_HOME/holonight-packages`, else `$HOME/.local/state/holonight-packages`), `buildStateDir()`, `buildCacheDir()`, `artifactDir()` |
 | `.../json_build_store.h`, `src/json_build_store.cpp` | same | new | `JsonBuildStore : BuildStore`: build records, approval records, retention |
 | `.../artifact_store.h`, `src/artifact_store.cpp` | same | new | `ArtifactStore`: move-in, hash, size accounting, expiry, `open fd` |
-| `src/backends/include/holonight_packages_backends/alpm_dependency_oracle.h`, `src/alpm_dependency_oracle.cpp` | `holonight_packages_backends` | new | `AlpmDependencyOracle : DependencyOracle` over `AlpmConnectionCache` |
+| `src/backends/include/holonight_packages_backends/alpm_dependency_oracle.h`, `src/alpm_dependency_oracle.cpp` | `holonight_packages_backends` | new | `AlpmDependencyOracle : DependencyOracle` over configured, read-only libalpm repositories |
 | `.../alpm_built_package_reader.h`, `src/alpm_built_package_reader.cpp` | same | new | `AlpmBuiltPackageReader : BuiltPackageReader` (`alpm_pkg_load`, no signature check) |
 | `.../alpm_install_state_source.h`, `src/alpm_install_state_source.cpp` | same | new | `AlpmInstallStateSource : InstallStateSource` (reason, required-by, installed siblings of a pkgbase) |
 | `src/backends/src/aur_source.cpp`, `.../aur_source.h` | `holonight_packages_aur` | changed | descriptor texts and `can_install` (D-21); `AurService::lookupInfo` (section 5.5) |
@@ -241,7 +241,7 @@ class AurInfoPort {                                                  // implemen
 | ready | installing | `BeginInstall` |
 | ready | cancelled | `Discard` (reason `discarded`) or expiry after 7 days (reason `expired`) |
 | installing | installed | `EndInstall("installed")` |
-| installing | ready | `EndInstall` with any other outcome; service restart |
+| installing | ready | `EndInstall` with any other outcome, install caller disconnect, or service restart |
 
 `failed`, `cancelled` and `installed` are final. Every other pair is refused with `wrong_state` and changes nothing. "Active" for REQ-F-033 means planning, reviewing, building or installing.
 
@@ -251,7 +251,7 @@ class AurInfoPort {                                                  // implemen
 - The dependency set of a build is the union of: `makedepends` and `checkdepends` of the `pkgbase` section, and `depends` of the `pkgbase` section and of every `pkgname` section. The union is conservative for split packages (G-B13). The same name in two kinds yields two entries.
 - `parseDependency(text)` splits `name`, operator (`<`, `<=`, `=`, `>=`, `>`) and version. Anything else after the name is part of the version and goes to libalpm unchanged.
 - `planDependencies(entries, oracle, aurNames)` classifies each entry in this order: `Self` (the name or a `provides` of a `pkgname` of this recipe), `Installed` (`installedSatisfier`), `Sync` (`syncSatisfier`; `target` is the satisfier's package name, `repository` its repository), then `AurOnly` or `NotFound` from the exact-name AUR info result `aurNames`. The AUR is asked once, in one batch, only for the entries that the databases did not satisfy. No AUR record is ever followed to a second lookup (REQ-F-010).
-- With more than one sync provider and none installed, the oracle returns the package whose name equals the dependency, else the first provider in database order. This is the default choice of `pacman -S` (D-11). The helper then never meets `NeedsDecision`, because it receives concrete names.
+- The oracle considers configured repositories in pacman.conf order. It chooses an exact name first, or the first provider if there is no exact name. For either candidate name it checks the first configured package of that name, which is the package the helper will select. A version or provides mismatch refuses the plan with the dependency and repository. The helper receives concrete bare names.
 - `buildOnlyNames()` returns the `target` of every `Sync` entry whose kind is `Makedepends` or `Checkdepends` and whose name is not also a `Depends` entry of any output. Only these are build-only (glossary, REQ-F-012). Runtime dependencies are installed by plan (a) but never offered for cleanup.
 - `planToolchain(oracle)` returns the missing names: `git` if not installed, plus every member of `groupOrMetaMembers("base-devel")` that is not installed. With a group the members are the group packages. With a package called `base-devel` the members are its dependency names (F-10). The result is a list of package names for the helper (REQ-F-024).
 
@@ -355,6 +355,18 @@ Object `/org/holonight/Packages1` on the session bus, owned by `holonight-packag
     <method name="Plan">
       <arg direction="in" name="pkgname" type="s"/>
       <arg direction="in" name="intent" type="s"/>
+      <arg direction="out" name="result" type="(ss)"/>
+      <arg direction="out" name="summary" type="(ssssssssbxx)"/>
+      <arg direction="out" name="review_kind" type="s"/>
+      <arg direction="out" name="baseline" type="s"/>
+      <arg direction="out" name="dependencies" type="a(sssss)"/>
+      <arg direction="out" name="outputs" type="a(ssssbbt)"/>
+      <arg direction="out" name="missing_official" type="as"/>
+    </method>
+
+    <!-- Read-only snapshot of the pinned review plan. -->
+    <method name="GetReviewPlan">
+      <arg direction="in" name="build_id" type="s"/>
       <arg direction="out" name="result" type="(ss)"/>
       <arg direction="out" name="summary" type="(ssssssssbxx)"/>
       <arg direction="out" name="review_kind" type="s"/>
@@ -498,7 +510,7 @@ Object `/org/holonight/Packages1` on the session bus, owned by `holonight-packag
 
 Notes on the interface:
 
-- **Delayed replies.** `Plan`, `GetReviewFiles`, `GetReviewText` and `Start` use `setDelayedReply(true)` and answer from the completion callback (REQ-F-062). The other methods read the engine's published snapshot (section 7) and answer at once.
+- **Delayed replies.** `Plan`, `GetReviewPlan`, `GetReviewFiles`, `GetReviewText` and `Start` use `setDelayedReply(true)` and answer from the completion callback (REQ-F-062). The other methods read the engine's published snapshot (section 7) and answer at once.
 - **Log flow control (G-B10).** The service sends a `LogLine` per line, targeted to attached clients only, with a token bucket of 2 000 lines per second and a burst of 2 000. A line that the bucket does not admit is still stored and numbered. The client detects the gap and calls `Attach(after_seq)`. A closed GUI costs nothing because no client is attached. `QDBusServiceWatcher` removes a client that left.
 - **Introspection source.** `BuildsAdaptor` carries `Q_CLASSINFO("D-Bus Introspection", ...)` with the interface element above, generated by CMake from the checked-in file (the pattern of `SourcesIntrospection.h.in`). The D-Bus test compares members and argument types of the live introspection with the file (the stricter helper of 4a).
 - **Marshalling.** `holonight_packages_builds_protocol` (`builds_wire`) owns `BuildSummaryWire`, `DependencyWire`, `OutputWire`, `ReviewFileWire`, `ResultWire`, `LogLineWire`, `ArtifactFileWire` (with `QDBusUnixFileDescriptor`), the converters to the domain types, `qDBusRegisterMetaType` for each and its `QList`, and `kProtocolVersion = 1`. A decoder never throws; a wrong signature becomes `BadResponse` in the client.
@@ -735,9 +747,9 @@ struct BuildEngineOptions {
 5. On exit 0: confirm the unit is gone (`UserUnitManager::exists`), move each regular file of `box/pkgdest` into `C/artifacts/<id>/` (rename on the same file system; refuse symlinks and special files; at most 16 files), hash, read `.PKGINFO` through `AlpmBuiltPackageReader`, run the output checks (section 4.4), write `artifact.json`, write state `ready`, remove the work directory.
 6. `cancel(id)`: stop the unit if one exists, remove the work directory, write `cancelled`, then the GUI offers the cleanup.
 7. `beginInstall`, `endInstall`, `discard`, `cleanup`: small store and artifact operations; `beginInstall` opens each selected file read-only with `O_RDONLY|O_CLOEXEC|O_NOFOLLOW`, checks `fstat` regular and size and SHA-256 against the record, and returns the descriptors.
-8. Recovery at start (`BuildHost::recover()`, before the first call is served): a `building` record: stop its unit if `exists`, write `failed` with `service_restarted`, remove the work directory (REQ-F-046); `planning` or `reviewing`: write `cancelled` with `service_restarted`, remove the work directory; `installing`: write `ready`; delete work directories that have no record; sweep expired artifacts.
+8. Register the exported object and acquire the service name before calling `BuildHost::recover()`. Recovery uses the connected session bus and finishes before the event loop serves requests. A process that loses the name race exits without touching build records. For a `building` record, confirm that the recorded unit is inactive before persisting `failed` with `service_restarted` and removing the work directory. A failed lookup or stop preserves the record and work directory. For `planning` or `reviewing`, persist `cancelled` before removing work. Recover `installing` to `ready` with `install_outcome_unknown` and retain its artifact.
 
-`UpdateStatusService`, `main.cpp` and the other adaptors are not touched. `wireBuilds(UpdateStatusService&, AurService*, const SourceSettings&, paths...)` in `BuildWiring.cpp` constructs the stores, the oracle (an own `AlpmConnectionCache` for the real root and dbpath), the reader, the engine options, the host, the service and the adaptor, and returns a handle that `main.cpp` keeps alive. Without a cache directory or without a state directory it registers the interface with every method answering `build_unavailable` (the AUR entry of `Sources` is already unavailable then). `AurService::lookupInfo(names, done)` is a thin new method that queues a `multiinfo` request on the `aur` thread through the existing `AurClient` and `RequestLimiter` (the 1 000 requests per 24 h budget is shared) and answers on the caller's loop.
+`wireBuilds(UpdateStatusService&, AurService*, const SourceSettings&, paths...)` in `BuildWiring.cpp` constructs the stores, the oracle (a read-only handle for the configured root, dbpath and pacman.conf), the reader, the engine options, the host, the service and the adaptor, and returns a handle that `main.cpp` keeps alive. Without a cache directory or without a state directory it registers the interface with every method answering `build_unavailable` (the AUR entry of `Sources` is already unavailable then). `AurService::lookupInfo(names, done)` is a thin new method that queues a `multiinfo` request on the `aur` thread through the existing `AurClient` and `RequestLimiter` (the 1 000 requests per 24 h budget is shared) and answers on the caller's loop.
 
 `BuildJournal` writes one line per build request, refusal, state change and install with `qInfo().noquote()`, which the user service sends to the journal: `holonight-packaged: build <id> pkgbase=<p> state=<s> outcome=<ok|refused|failed> reason=<code>`. It takes no PKGBUILD text (a grep rule, REQ-F-064).
 
@@ -771,13 +783,13 @@ struct BuildEngineOptions {
 
 1. `begin(pkgname, intent)`: `CheckToolchain`; non-empty gives `ToolchainOffer` with the names (REQ-F-024); the user confirms the toolchain plan (explicit reason, names from the service, never through plan (a)); on success the flow checks again; the user may dismiss, which ends the flow.
 2. `Notice`: the trust notice from the `AurSource` descriptor (`ListSources`), then "Continue" calls `Plan` (REQ-F-022). The text is never in QML.
-3. `Reviewing`: `GetReviewFiles`, text on demand; "Approve this commit" calls `Approve(id, commit)`; closing the review calls `Cancel` and writes no approval (REQ-F-021).
+3. `Reviewing`: on reattach, fetch `GetReviewPlan` before `GetReviewFiles`. Request text on demand, apply only the current selection’s reply, and disable approval during a read or after an error until the user retries or selects another entry; "Approve this commit" calls `Approve(id, commit)`; closing the review calls `Cancel` and writes no approval (REQ-F-021).
 4. `Approved`: `missing_official` non-empty: plan (a) through `requestPlan(Install, names, reason Dependency)` (helper protocol below 4: the same plan without the option, with a notice, D-10); it runs only after `Approve` returned (REQ-F-011). Then `Start`.
 5. `Building`: attach, log view, Cancel. State `ready` arrives by `StateChanged`.
 6. `Ready` and `ConfirmingInstall`: `GetArtifacts`, the selection (preselected by the service; installed siblings pre-checked for an update, REQ-F-042), the trust notice, "Install…" and "Discard". "Install…" is disabled with the text "Update the package helper to install built packages" when the helper version is below 4 (REQ-F-067). Cancelling here makes no helper call (REQ-F-054).
-7. `Staging`: `BeginInstall(selected)` gives the descriptors and identities; `requestPlan(InstallLocal, ...)` sends `PrepareLocalPlan`; the helper's confirmation page shows the staged versions and the notice; "Confirm" runs `Execute` (polkit); `EndInstall(outcome)`.
+7. `Staging`: `BeginInstall(selected)` binds the handoff to its D-Bus caller and gives that caller the descriptors and identities; `requestPlan(InstallLocal, ...)` sends `PrepareLocalPlan`; the helper's confirmation page shows the staged versions and the notice; "Confirm" runs `Execute` (polkit); `EndInstall(outcome)`.
 8. After `Installed`, `Failed` or `Cancelled`: `GetCleanup`; a non-empty answer offers a remove plan through `requestPlan(Remove, names)` (its own confirmation and polkit prompt, REQ-F-044); `DismissCleanup` ends the offer.
-9. Outcomes of plan (b): `NotAuthorized` shows "not authorized", `EndInstall("not_authorized")`, state `Ready` (REQ-F-057). `Busy` shows the existing helper text, `EndInstall("busy")`, no automatic retry (REQ-F-058). A timeout is `Unknown`, not failure (REQ-NF-002).
+9. Outcomes of plan (b): `NotAuthorized` shows "not authorized", `EndInstall("not_authorized")`, state `Ready` (REQ-F-057). `Busy` shows the existing helper text, `EndInstall("busy")`, no automatic retry (REQ-F-058). A helper timeout, lost handoff caller, or daemon restart during the handoff retains the artifact with an unknown outcome. The GUI shows that result and enables an explicit retry after the helper reports idle or the bus confirms that it has no owner (REQ-NF-002).
 10. Reattach: at startup and after an owner change `list` runs; a build that is `planning`, `reviewing`, `building`, `ready` or `installing` is shown by the indicator; `Attach(0)` fills the log (REQ-F-038).
 
 ### 5.8 QML (`qml/builds`, `import QtQuick.Controls as Controls`, qualified)
@@ -839,10 +851,8 @@ Same as 6.1 with these differences. `intent` is `update` or `rebuild`. The servi
 ### 6.3 Cancel
 
 ```
- GUI Cancel(id) -> engine: state building -> write cancelled (persisted first)
-                   UserUnitManager.stop(unit) [StopUnit, wait <= 40 s, KillUnit SIGKILL if still there]
-                   runner kills the systemd-run client if it does not exit in 5 s
-                   remove C/builds/<id>/ ; journal line
+ GUI Cancel(id) -> engine: confirm unit inactive [StopUnit, bounded wait, KillUnit if needed]
+                   persist cancelled, terminate the systemd-run client and remove C/builds/<id>/
  StateChanged(cancelled) -> GUI: GetCleanup -> remove offer
 ```
 
@@ -852,7 +862,7 @@ A cancel in `planning` kills the git child and removes the work directory. A can
 
 ```
  holonight-packaged killed while "building"            restart: BuildHost::recover()
-   unit keeps running or ends; pipe closed              record says building -> units.exists(unit)? yes -> stop
+   unit keeps running or ends; pipe closed              record says building -> confirm inactive or stop
    (makepkg gets SIGPIPE on its next write)             write failed(service_restarted); remove work dir; journal
  GUI: owner changed -> list() -> shows failed + reason; GetCleanup -> offer
 ```
@@ -1228,3 +1238,9 @@ Rationale: group A is the only change to a privileged process, so it comes first
 - The real user manager and real `git` run in `test_holonight_packages_builds`; they skip with a printed reason on a host without a user manager or namespaces, and the container acceptance runs them with `HOLONIGHT_REQUIRE_USERNS=1` only where the image allows it (otherwise the VM gate covers them, and the README records which).
 - No test reaches a remote host; `file://` fixtures, loopback, fakes and fixture roots only (REQ-C-007, REQ-C-008).
 - A change to this design that moves a component between targets, adds a D-Bus member, adds a helper code, or changes a field of a JSON schema needs this document updated in the same commit. Phase 4a documents are not edited (REQ-C-006).
+
+### Review follow-up acceptance
+
+The build slot covers the asynchronous AUR lookup, review, build, and install handoff. A ready artifact blocks another build of its pkgbase. State notifications and external side effects follow successful persistence. Official dependency targets use pacman.conf order and the exact package the helper would select for each bare name. An incompatible package reports its dependency and repository.
+
+On reconnect, the GUI restores an active build before a ready artifact. When neither exists, the indicator offers the newest completed build with a retained log. Ready and result pages load logs through `Attach`.

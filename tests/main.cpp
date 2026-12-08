@@ -1,7 +1,11 @@
+#include "BuildLogModel.h"
+#include "BuildOutputModel.h"
+#include "BuildsController.h"
 #include "ExploreSourcesController.h"
 #include "ExternalUpdatesModel.h"
 #include "LinkOpener.h"
 #include "RemoteResultsModel.h"
+#include "ReviewFileModel.h"
 #include "SourceListModel.h"
 #include "UpdateCheckModel.h"
 #include "UpdateStatusPresentation.h"
@@ -33,6 +37,15 @@ int main(int argc, char* argv[]) {
                                                    QStringLiteral("Provided by the test"));
   qmlRegisterUncreatableType<LinkOpener>("HolonightPackages", 1, 0, "LinkOpener",
                                          QStringLiteral("Provided by the test"));
+  // aur-build-workflow: the build dialog and the build actions of the pages.
+  qmlRegisterUncreatableType<BuildsController>("HolonightPackages", 1, 0, "BuildsController",
+                                               QStringLiteral("Provided by the test"));
+  qmlRegisterUncreatableType<ReviewFileModel>("HolonightPackages", 1, 0, "ReviewFileModel",
+                                              QStringLiteral("Provided by the test"));
+  qmlRegisterUncreatableType<BuildLogModel>("HolonightPackages", 1, 0, "BuildLogModel",
+                                            QStringLiteral("Provided by the test"));
+  qmlRegisterUncreatableType<BuildOutputModel>("HolonightPackages", 1, 0, "BuildOutputModel",
+                                               QStringLiteral("Provided by the test"));
   testing::InitGoogleMock(&argc, argv);
   return RUN_ALL_TESTS();
 }

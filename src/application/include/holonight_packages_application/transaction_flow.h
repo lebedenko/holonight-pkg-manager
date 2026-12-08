@@ -71,6 +71,10 @@ class TransactionFlow {
 
   // User intents. Each does nothing when the current state does not allow it (REQ-F-030).
   bool request(const holonight_packages_domain::PlanRequest& request);  // REQ-F-001, 002
+  // aur-build-workflow DESIGN 5.7: the plans of a build (tools, build dependencies, the built files, the cleanup) may
+  // name several packages. Install, Remove or InstallLocal only; `local` is set exactly for InstallLocal, with one
+  // file per name.
+  bool requestPlan(const holonight_packages_domain::PlanRequest& request);
   // system-upgrade: a full system upgrade, which takes no package names (REQ-F-080).
   bool requestUpgrade(std::optional<holonight_packages_domain::ServiceError> probe_error = std::nullopt);
   // The PartialUpgradeRequired refusal of an install: back to Idle, then the upgrade; the install is not retried.

@@ -2,7 +2,8 @@
 
 The Qt Quick GUI of HoloNight Packages. It shows the Installed, Updates, Explore and History pages and can **install** one
 official-repository package (Explore details panel), **remove** one (Installed details panel), or **update the whole
-system** ("Update system…" on the Updates page). It never changes
+system** ("Update system…" on the Updates page). It also builds and installs AUR packages one at a time through
+`holonight-packaged` (see "How an AUR build runs"). It never changes
 packages itself: every change is a request to the privileged `holonight-package-helper` on the system bus
 (`apps/helper/README.md` has the helper's client contract). The design and the requirements are in
 `docs/sdd/gui-package-transactions/` and, for the system upgrade, `docs/sdd/system-upgrade/` (`SPEC.md`, `DESIGN.md`,
@@ -21,6 +22,35 @@ packages itself: every change is a request to the privileged `holonight-package-
    that the window cannot be closed until the transaction ends.
 4. The dialog ends in a result (done, failed, cancelled, outcome unknown, or helper unavailable) with a fixed message
    per code, and the Installed list and the Explore index are re-read. The selected Explore details update their Installed indicator too.
+
+## How an AUR build runs
+
+The design and the requirements are in `docs/sdd/aur-build-workflow/`. The GUI runs no build tools and no network
+code: `BuildsController` drives a `BuildFlow` over the session D-Bus interface `org.holonight.Packages1.Builds` of
+`holonight-packaged`, with asynchronous calls only (status 10 s, plan 120 s, review 30 s, start 120 s, cancel 60 s).
+Every package change of the flow is a helper plan with its own confirmation dialog and polkit prompt:
+
+1. **Toolchain plan.** `CheckToolchain` names missing `git` and `base-devel` members; the GUI offers one install plan
+   for them, with the reason explicit.
+2. **Trust notice, plan and review.** The notice text comes from the AUR source descriptor (`ListSources`), never from
+   the QML. `Plan` clones the recipe and pins its commit; the review lists the files at that commit (the diff since
+   the approved commit for an update or rebuild) and shows all text as plain text. Only `Approve(id, commit)` approves.
+3. **Plan (a).** After the approval, the missing official dependencies are installed by one helper plan with several
+   names and the option `install_reason = "dependency"`. A helper older than protocol 4 installs them explicitly, and
+   the dialog says so.
+4. **Build.** `Start` runs `makepkg` in a transient user unit (`systemd-run --user`) with `ProtectHome=tmpfs` and the
+   build directory bound in, `PrivateTmp`, `PrivatePIDs`, `NoNewPrivileges`, `MemoryMax` (8 GiB), `CPUQuota` (75 % per
+   CPU, at least 100 %), `TasksMax` (4096) and `RuntimeMaxSec`, with the service's own 2-hour timeout. The network is
+   allowed. A sandbox that cannot be applied refuses the build; it never runs unsandboxed. The log streams as
+   `LogLine` signals; the service keeps the last 5 000 lines (1 MiB), and `Attach` refills the view after a reattach.
+   The build goes on when the GUI closes.
+5. **Plan (b).** `BeginInstall(selected)` hands the GUI read-only descriptors of the chosen built files, and the GUI
+   sends them to the helper's `PrepareLocalPlan`; the helper's confirmation shows the staged versions and the trust
+   notice. `EndInstall` reports the outcome; anything but success keeps the built package for 7 days. A helper older
+   than protocol 4 disables **Install…** with "Update the package helper to install built packages".
+6. **Cleanup.** After an install, a failure or a cancel, `GetCleanup` names the build-only dependencies that nothing
+   requires; removing them is one helper remove plan with several names. The toolchain and packages that were
+   installed explicitly before the build are never offered.
 
 ## How a system upgrade runs
 

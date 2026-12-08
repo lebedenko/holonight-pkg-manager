@@ -60,6 +60,16 @@ qt_add_executable(holonight-packages
   app/SourcesClient.h
   app/DBusSourcesClient.h
   app/DBusSourcesClient.cpp
+  app/BuildsController.h
+  app/BuildsController.cpp
+  app/DBusBuildsClient.h
+  app/DBusBuildsClient.cpp
+  app/ReviewFileModel.h
+  app/ReviewFileModel.cpp
+  app/BuildLogModel.h
+  app/BuildLogModel.cpp
+  app/BuildOutputModel.h
+  app/BuildOutputModel.cpp
   app/SourceListModel.h
   app/SourceListModel.cpp
   app/RemoteResultsModel.h
@@ -103,12 +113,14 @@ qt_add_qml_module(holonight-packages
           app/HistoryModel.h app/HistoryFilterModel.h
           app/UpdateStatusPresentation.h app/UpdateCheckModel.h app/TransactionController.h app/TransactionRowModel.h
           app/AdvisorController.h app/AdvisorReportView.h
+          app/BuildsController.h app/ReviewFileModel.h app/BuildLogModel.h app/BuildOutputModel.h
   RESOURCES ${HOLONIGHT_PACKAGES_RESOURCES}
 )
 
 target_link_libraries(holonight-packages PRIVATE
   holonight_packages_settings
   holonight_packages_helper_protocol
+  holonight_packages_builds_protocol
   holonight_package_icons
   HolonightQt::Controls
   holonight_packages_domain

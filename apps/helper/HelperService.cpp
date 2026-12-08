@@ -146,17 +146,17 @@ void HelperService::prepareLocalPlan(const QDBusMessage& message, const QString&
     const int own = file.descriptor.isValid() ? ::fcntl(file.descriptor.fileDescriptor(), F_DUPFD_CLOEXEC, 0) : -1;
     descriptors.emplace_back(own);
   }
+  watch(caller);
   plans_->prepareLocal(
       caller.toStdString(), buildId.toStdString(), std::move(packages), std::move(descriptors), toStd(selected),
       toStd(options.keys()),
-      [this, message, caller](std::expected<holonight_packages_application::PlanService::Prepared,
-                                            holonight_packages_domain::TransactionFailure>
-                                  result) {
+      [this, message](std::expected<holonight_packages_application::PlanService::Prepared,
+                                    holonight_packages_domain::TransactionFailure>
+                          result) {
         if (!result) {
           reply(message, {QVariant::fromValue(toWire(result.error())), QString(), QVariant::fromValue(PreviewWire{})});
           return;
         }
-        watch(caller);
         reply(message, {
                            QVariant::fromValue(okStatus()),
                            QString::fromStdString(result->id),

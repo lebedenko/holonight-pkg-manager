@@ -35,6 +35,9 @@ class FakeTransactionService final : public holonight_packages_domain::Transacti
   FakeTransactionService& operator=(FakeTransactionService&&) = delete;
   ~FakeTransactionService() override = default;
 
+  void queryIdle(const std::function<void(bool)>& done) override { done(idle); }
+  bool idle = false;
+
   void setProgressHandler(ProgressHandler handler) override { progress_ = std::move(handler); }
 
   void preparePlan(const holonight_packages_domain::PlanRequest& request, PrepareDone done) override {

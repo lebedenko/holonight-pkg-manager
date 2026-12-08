@@ -91,6 +91,12 @@ void PlanStore::consume(const PlanId& plan_id) {
   }
 }
 
+void PlanStore::discardPending() {
+  while (!plans_.empty()) {
+    consume(plans_.begin()->first);
+  }
+}
+
 std::size_t PlanStore::discardPendingFor(std::string_view unique_name) {
   std::vector<StoredPlan> gone;
   std::erase_if(plans_, [unique_name, &gone](auto& entry) {

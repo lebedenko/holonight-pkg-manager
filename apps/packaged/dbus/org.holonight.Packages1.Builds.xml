@@ -1,0 +1,182 @@
+<!DOCTYPE node PUBLIC "-//freedesktop//DTD D-BUS Object Introspection 1.0//EN"
+ "http://www.freedesktop.org/standards/dbus/1.0/introspect.dtd">
+<node>
+  <interface name="org.holonight.Packages1.Builds">
+    <!-- 1: this interface. A client that reads another value treats the interface as absent. -->
+    <property name="ProtocolVersion" type="u" access="read"/>
+
+    <!-- Common types.
+         result: (code, text). code is empty for success, else a reason code. text is the display text produced by
+         the service; the client shows it and never builds its own.
+         summary: (id, pkgbase, pkgname, kind, state, reason, reason_text, commit, approved, started_at, ended_at).
+         kind: "install", "update" or "rebuild". state: "planning", "reviewing", "building", "ready", "installing",
+         "installed", "failed" or "cancelled". Times are Unix seconds, 0 when unset.
+         dependency: (text, kind, class, repository, target). kind: "depends", "makedepends" or "checkdepends".
+         class: "installed", "sync", "aur_only", "not_found" or "self".
+         output: (pkgname, version, arch, kind, preselected, installed, size). kind: "regular" or "debug". size is 0
+         before the build and the file size after it. -->
+
+    <!-- The names that git or the base-devel members need and that are not installed. Read-only check of the local
+         database. Call this before Plan: Plan needs git. -->
+    <method name="CheckToolchain">
+      <arg direction="out" name="missing" type="as"/>
+    </method>
+
+    <!-- Starts a build of the AUR package that has this package name. intent: "install", "update" or "rebuild".
+         The reply is delayed (probe, AUR lookup, clone, planning); use a call timeout of at least 120 seconds. On
+         success result.code is empty and the build is in state "reviewing". On a refusal result.code is the reason;
+         summary.id is empty when no record was created, and dependencies lists the unsatisfied entries.
+         review_kind: "full", "diff" or "full_baseline_missing". baseline: the approved commit that the diff
+         starts from, empty for "full". missing_official: the package names that plan (a) installs, in order. -->
+    <method name="Plan">
+      <arg direction="in" name="pkgname" type="s"/>
+      <arg direction="in" name="intent" type="s"/>
+      <arg direction="out" name="result" type="(ss)"/>
+      <arg direction="out" name="summary" type="(ssssssssbxx)"/>
+      <arg direction="out" name="review_kind" type="s"/>
+      <arg direction="out" name="baseline" type="s"/>
+      <arg direction="out" name="dependencies" type="a(sssss)"/>
+      <arg direction="out" name="outputs" type="a(ssssbbt)"/>
+      <arg direction="out" name="missing_official" type="as"/>
+    </method>
+    <method name="GetReviewPlan">
+      <arg direction="in" name="build_id" type="s"/>
+      <arg direction="out" name="result" type="(ss)"/>
+      <arg direction="out" name="summary" type="(ssssssssbxx)"/>
+      <arg direction="out" name="review_kind" type="s"/>
+      <arg direction="out" name="baseline" type="s"/>
+      <arg direction="out" name="dependencies" type="a(sssss)"/>
+      <arg direction="out" name="outputs" type="a(ssssbbt)"/>
+      <arg direction="out" name="missing_official" type="as"/>
+    </method>
+
+    <!-- The files of the pinned commit, with the install files first, then PKGBUILD, .SRCINFO, then the rest in path
+         order. file: (path, kind, change, size, sha256, detail). kind: "text", "binary", "symlink", "submodule" or
+         "other". change: "added", "modified", "deleted" or "unchanged" (always "unchanged" for review_kind "full").
+         sha256 is set for "binary" and "other". detail is the link target of a "symlink". The position in the array
+         is the file index used by GetReviewText. Delayed reply. -->
+    <method name="GetReviewFiles">
+      <arg direction="in" name="build_id" type="s"/>
+      <arg direction="out" name="result" type="(ss)"/>
+      <arg direction="out" name="files" type="a(ssstss)"/>
+    </method>
+
+    <!-- The text of one file by index. view: "file" is the file at the pinned commit; "diff" is the diff against the
+         baseline. At most 256 KiB are returned; truncated is true when there is more and total is the full size.
+         A binary file answers result.code "not_text". Delayed reply. -->
+    <method name="GetReviewText">
+      <arg direction="in" name="build_id" type="s"/>
+      <arg direction="in" name="file_index" type="u"/>
+      <arg direction="in" name="view" type="s"/>
+      <arg direction="out" name="result" type="(ss)"/>
+      <arg direction="out" name="text" type="s"/>
+      <arg direction="out" name="truncated" type="b"/>
+      <arg direction="out" name="total" type="t"/>
+    </method>
+
+    <!-- Writes the approval record. commit must equal the pinned commit of the build. -->
+    <method name="Approve">
+      <arg direction="in" name="build_id" type="s"/>
+      <arg direction="in" name="commit" type="s"/>
+      <arg direction="out" name="result" type="(ss)"/>
+    </method>
+
+    <!-- Starts the build of an approved commit. The reply ends when the sandbox unit has started or the start was
+         refused; the build itself reports through StateChanged and LogLine. Delayed reply, at least 120 seconds. -->
+    <method name="Start">
+      <arg direction="in" name="build_id" type="s"/>
+      <arg direction="out" name="result" type="(ss)"/>
+    </method>
+
+    <!-- Stops the unit if one runs, removes the work directory, sets "cancelled". Valid in planning, reviewing and
+         building. Use a call timeout of at least 60 seconds. -->
+    <method name="Cancel">
+      <arg direction="in" name="build_id" type="s"/>
+      <arg direction="out" name="result" type="(ss)"/>
+    </method>
+
+    <!-- Registers the caller for targeted LogLine signals of this build and returns the buffered lines, in order.
+         after_seq 0 returns everything still kept; a larger value returns only lines with a greater sequence number
+         (gap refill). For a build that has ended, the lines are the tail of the kept log file. dropped: lines that are
+         no longer available. next_seq: the sequence number of the last line returned (or after_seq when none).
+         live: true while the build runs. -->
+    <method name="Attach">
+      <arg direction="in" name="build_id" type="s"/>
+      <arg direction="in" name="after_seq" type="t"/>
+      <arg direction="out" name="result" type="(ss)"/>
+      <arg direction="out" name="next_seq" type="t"/>
+      <arg direction="out" name="dropped" type="u"/>
+      <arg direction="out" name="lines" type="a(ts)"/>
+      <arg direction="out" name="live" type="b"/>
+    </method>
+
+    <method name="Detach">
+      <arg direction="in" name="build_id" type="s"/>
+    </method>
+
+    <!-- Every kept build, newest first: running, ready, and ended within the retention of the logs. -->
+    <method name="ListBuilds">
+      <arg direction="out" name="builds" type="a(ssssssssbxx)"/>
+    </method>
+
+    <!-- The outputs of a ready build. -->
+    <method name="GetArtifacts">
+      <arg direction="in" name="build_id" type="s"/>
+      <arg direction="out" name="result" type="(ss)"/>
+      <arg direction="out" name="outputs" type="a(ssssbbt)"/>
+    </method>
+
+    <!-- Moves a ready build to "installing" and returns one read-only file descriptor for each selected pkgname,
+         with the identity that the helper must check. file: (pkgname, pkgbase, version, arch, sha256, descriptor).
+         The client passes the descriptors to the helper and nothing else; no path is ever returned. -->
+    <method name="BeginInstall">
+      <arg direction="in" name="build_id" type="s"/>
+      <arg direction="in" name="selected" type="as"/>
+      <arg direction="out" name="result" type="(ss)"/>
+      <arg direction="out" name="files" type="a(sssssh)"/>
+    </method>
+
+    <!-- outcome: "installed", "not_authorized", "busy", "refused", "failed" or "unknown". "installed" moves the
+         build to "installed". Every other value moves it back to "ready", so the artifact stays and the user can
+         retry. -->
+    <method name="EndInstall">
+      <arg direction="in" name="build_id" type="s"/>
+      <arg direction="in" name="outcome" type="s"/>
+      <arg direction="out" name="result" type="(ss)"/>
+    </method>
+
+    <!-- Deletes the artifact files and the artifact record, keeps the log. A ready build becomes "cancelled". -->
+    <method name="Discard">
+      <arg direction="in" name="build_id" type="s"/>
+      <arg direction="out" name="result" type="(ss)"/>
+    </method>
+
+    <!-- The recorded build-only dependencies that are still installed with reason "dependency", are not in the
+         toolchain, and are required by no installed package. -->
+    <method name="GetCleanup">
+      <arg direction="in" name="build_id" type="s"/>
+      <arg direction="out" name="packages" type="as"/>
+    </method>
+
+    <!-- Forgets the recorded build-only dependencies of the build. -->
+    <method name="DismissCleanup">
+      <arg direction="in" name="build_id" type="s"/>
+    </method>
+
+    <!-- Emitted once for every state change, to all clients. -->
+    <signal name="StateChanged">
+      <arg name="build_id" type="s"/>
+      <arg name="state" type="s"/>
+      <arg name="reason" type="s"/>
+      <arg name="reason_text" type="s"/>
+    </signal>
+
+    <!-- Sent only to the unique names that called Attach for this build (a targeted signal). seq starts at 1 for
+         each build. A client that sees a gap in seq calls Attach with its last seq. -->
+    <signal name="LogLine">
+      <arg name="build_id" type="s"/>
+      <arg name="seq" type="t"/>
+      <arg name="text" type="s"/>
+    </signal>
+  </interface>
+</node>

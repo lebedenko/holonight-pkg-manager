@@ -38,6 +38,7 @@
 #include <chrono>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <gtest/gtest.h>
 #include <memory>
 #include <optional>
@@ -99,6 +100,8 @@ struct RigOptions {
   std::shared_ptr<FakeRemoteSource> fake;
   std::chrono::milliseconds aur_timeout{5000};
   bool with_sources_interface = true;  // false: an older service that owns the name without Sources
+  // Runs after the interfaces are created and before the name is owned, as main.cpp exports every interface first.
+  std::function<void()> before_register;
 };
 
 class PackagedSourcesRig : public ::testing::Test {
@@ -192,6 +195,9 @@ class PackagedSourcesRig : public ::testing::Test {
     if (options.with_sources_interface) {
       new SourcesAdaptor(service_.get(), sources_.get(), registry_.get(),
                          [service = service_.get()] { return service->connection(); });
+    }
+    if (options.before_register) {
+      options.before_register();
     }
     ASSERT_TRUE(service_->registerOn(service_connection_)) << service_->error().toStdString();
     monitor_->start();

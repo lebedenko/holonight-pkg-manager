@@ -4,10 +4,15 @@
 #include <QElapsedTimer>
 #include <QFile>
 #include <QSet>
+#include <QTemporaryDir>
 #include <QTimer>
 #include <QXmlStreamReader>
 
+#include <fcntl.h>
+#include <memory>
 #include <optional>
+#include <sys/stat.h>
+#include <unistd.h>
 
 namespace {
 
@@ -639,6 +644,168 @@ TEST(HelperProtocol, VersionTwoKeepsEveryMemberOfVersionOneUnchanged) {
     EXPECT_TRUE(members.contains(line)) << line.toStdString();
   }
   EXPECT_EQ(lines, 17);
+}
+
+// aur-build-workflow T-045 (REQ-F-047, REQ-F-048, REQ-C-005): the build plans the GUI sends to the helper.
+class DBusTransactionServiceTest : public DBusTransactionServiceCalls {
+ protected:
+  // A built package file in the test's temporary directory, opened read-only as BeginInstall hands it out.
+  std::shared_ptr<const FileDescriptor> builtFile(const QString& name, const QByteArray& content) {
+    const QString path = dir_.filePath(name);
+    QFile file(path);
+    EXPECT_TRUE(file.open(QIODevice::WriteOnly));
+    file.write(content);
+    file.close();
+    QFile reader(path);
+    EXPECT_TRUE(reader.open(QIODevice::ReadOnly));
+    const int descriptor = ::dup(reader.handle());  // the test owns this copy; Qt closes its own
+    EXPECT_GE(descriptor, 0);
+    return std::make_shared<const FileDescriptor>(descriptor);
+  }
+
+  static QVariantMap optionsOf(const QVariantList& arguments, qsizetype index) {
+    return qdbus_cast<QVariantMap>(arguments.at(index));
+  }
+
+  QTemporaryDir dir_;
+};
+
+TEST_F(DBusTransactionServiceTest, PlanASendsTheOption) {
+  FakeHelperObject& fake = startFakeHelper();
+  fake.setProtocolVersion(4);
+  fake.script(QStringLiteral("PreparePlan"), {.mode = Mode::Immediate, .delay_ms = 0, .reply = preparedReply()});
+  const auto service = makeService();
+  Captured<PrepareReply> prepared;
+  service->preparePlan(
+      PlanRequest{.action = PlanAction::Install, .names = {"cmake", "ninja"}, .reason = InstallReason::Dependency},
+      [&](PrepareReply reply) { prepared.reply = std::move(reply); });
+  ASSERT_TRUE(waitFor([&] { return prepared.done(); }));
+  ASSERT_TRUE(prepared.reply->has_value());
+  EXPECT_TRUE(fake.rejected().isEmpty());
+  ASSERT_EQ(fake.argumentsOf(QStringLiteral("PreparePlan")).size(), 1);
+  const QVariantList sent = fake.argumentsOf(QStringLiteral("PreparePlan")).front();
+  EXPECT_EQ(sent.at(1).toStringList(), (QStringList{QStringLiteral("cmake"), QStringLiteral("ninja")}));
+  const QVariantMap options = optionsOf(sent, 2);
+  ASSERT_EQ(options.size(), 1);
+  EXPECT_EQ(options.value(QStringLiteral("install_reason")).toString(), QStringLiteral("dependency"));
+}
+
+// D-10: for a helper below protocol 4 the build flow asks for an explicit install, which sends an empty map.
+TEST_F(DBusTransactionServiceTest, OlderHelperPlanAHasNoOption) {
+  FakeHelperObject& fake = startFakeHelper();
+  fake.setProtocolVersion(3);
+  fake.script(QStringLiteral("PreparePlan"), {.mode = Mode::Immediate, .delay_ms = 0, .reply = preparedReply()});
+  const auto service = makeService();
+  Captured<PrepareReply> prepared;
+  service->preparePlan(PlanRequest{.action = PlanAction::Install, .names = {"cmake"}},
+                       [&](PrepareReply reply) { prepared.reply = std::move(reply); });
+  ASSERT_TRUE(waitFor([&] { return prepared.done(); }));
+  ASSERT_TRUE(prepared.reply->has_value());
+  const QVariantList sent = fake.argumentsOf(QStringLiteral("PreparePlan")).front();
+  EXPECT_TRUE(optionsOf(sent, 2).isEmpty());
+  // A remove never carries the option, whatever the request says.
+  Captured<PrepareReply> removed;
+  fake.script(QStringLiteral("PreparePlan"), {.mode = Mode::Immediate, .delay_ms = 0, .reply = preparedReply()});
+  service->preparePlan(
+      PlanRequest{.action = PlanAction::Remove, .names = {"cmake"}, .reason = InstallReason::Dependency},
+      [&](PrepareReply reply) { removed.reply = std::move(reply); });
+  ASSERT_TRUE(waitFor([&] { return removed.done(); }));
+  EXPECT_TRUE(optionsOf(fake.argumentsOf(QStringLiteral("PreparePlan")).back(), 2).isEmpty());
+}
+
+TEST_F(DBusTransactionServiceTest, PlanBSendsDescriptorsAndNoPath) {
+  ASSERT_TRUE(dir_.isValid());
+  FakeHelperObject& fake = startFakeHelper();
+  fake.setProtocolVersion(4);
+  helper_wire::PreviewWire preview = installPreview();
+  preview.action = QStringLiteral("install_local");
+  fake.script(QStringLiteral("PrepareLocalPlan"), {
+                                                      .mode = Mode::Immediate,
+                                                      .delay_ms = 0,
+                                                      .reply =
+                                                          {
+                                                              QVariant::fromValue(helper_wire::StatusWire{}),
+                                                              QStringLiteral("plan-9"),
+                                                              QVariant::fromValue(preview),
+                                                          },
+                                                  });
+  const auto service = makeService();
+  EXPECT_EQ(service->timeouts().prepare_local_ms, 120'000);
+
+  const std::string build(32, 'b');
+  const std::string digest(64, 'f');
+  LocalInstall local{.build = build, .packages = {}};
+  local.packages.push_back({
+      .name = "tool",
+      .base = "tool",
+      .version = "1.0-1",
+      .arch = "x86_64",
+      .sha256 = digest,
+      .staged = {},
+      .descriptor = builtFile(QStringLiteral("tool.pkg"), "package tool 1.0-1"),
+  });
+  Captured<PrepareReply> prepared;
+  service->preparePlan(
+      PlanRequest{
+          .action = PlanAction::InstallLocal,
+          .names = {"tool"},
+          .reason = InstallReason::Explicit,
+          .local = local,
+      },
+      [&](PrepareReply reply) { prepared.reply = std::move(reply); });
+  ASSERT_TRUE(waitFor([&] { return prepared.done(); }));
+  ASSERT_TRUE(prepared.reply->has_value());
+  EXPECT_EQ((*prepared.reply)->plan_id, "plan-9");
+  EXPECT_EQ((*prepared.reply)->plan.action, PlanAction::InstallLocal);
+  EXPECT_TRUE(fake.rejected().isEmpty());
+  EXPECT_EQ(fake.calls(QStringLiteral("PreparePlan")), 0);
+
+  ASSERT_EQ(fake.argumentsOf(QStringLiteral("PrepareLocalPlan")).size(), 1);
+  const QVariantList sent = fake.argumentsOf(QStringLiteral("PrepareLocalPlan")).front();
+  ASSERT_EQ(sent.size(), 4);
+  EXPECT_EQ(sent.at(0).toString(), QString::fromStdString(build));
+  const auto files = qdbus_cast<QList<helper_wire::LocalFileWire>>(sent.at(1));
+  ASSERT_EQ(files.size(), 1);
+  const helper_wire::LocalFileWire& file = files.front();
+  for (const QString& text : {file.name, file.base, file.version, file.arch, file.sha256}) {
+    EXPECT_FALSE(text.contains(u'/')) << text.toStdString();  // no path crosses the bus
+  }
+  EXPECT_EQ(file.sha256, QString::fromStdString(digest));
+  ASSERT_TRUE(file.descriptor.isValid());
+  std::string content(64, '\0');
+  const auto read = ::pread(file.descriptor.fileDescriptor(), content.data(), content.size(), 0);
+  ASSERT_GT(read, 0);
+  content.resize(static_cast<std::size_t>(read));
+  EXPECT_EQ(content, "package tool 1.0-1");
+  EXPECT_EQ(sent.at(2).toStringList(), QStringList{QStringLiteral("tool")});
+  EXPECT_TRUE(optionsOf(sent, 3).isEmpty());
+}
+
+TEST_F(DBusTransactionServiceTest, ALocalRequestWithoutADescriptorIsNotSent) {
+  FakeHelperObject& fake = startFakeHelper();
+  const auto service = makeService();
+  LocalInstall local{.build = std::string(32, 'b'), .packages = {}};
+  local.packages.push_back({
+      .name = "tool",
+      .base = "tool",
+      .version = "1.0-1",
+      .arch = "x86_64",
+      .sha256 = std::string(64, 'f'),
+      .staged = {},
+      .descriptor = nullptr,
+  });
+  Captured<PrepareReply> prepared;
+  service->preparePlan(
+      PlanRequest{
+          .action = PlanAction::InstallLocal,
+          .names = {"tool"},
+          .reason = InstallReason::Explicit,
+          .local = local,
+      },
+      [&](PrepareReply reply) { prepared.reply = std::move(reply); });
+  ASSERT_TRUE(waitFor([&] { return prepared.done(); }));
+  EXPECT_FALSE(prepared.reply->has_value());
+  EXPECT_EQ(fake.calls(QStringLiteral("PrepareLocalPlan")), 0);
 }
 
 }  // namespace

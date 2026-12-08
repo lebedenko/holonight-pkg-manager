@@ -11,23 +11,29 @@
 #include <QPointer>
 
 #include <chrono>
+#include <expected>
 #include <functional>
+#include <memory>
 #include <string>
 #include <string_view>
 #include <vector>
 
 namespace holonight_packages_aur {
 
+struct InfoRequest;  // one lookupInfo call in flight
+
 // external-sources-aur (DESIGN 5.4, 8): everything about the AUR that a user reads is produced here, as data.
 inline constexpr std::string_view kAurLabel = "AUR";
 inline constexpr std::string_view kAurDisabledReason = "AUR is disabled";
 inline constexpr std::string_view kAurNoCacheReason = "AUR needs a cache directory";
+// aur-build-workflow DESIGN 8 (D-21, REQ-F-022): the four facts of the trust notice.
 inline constexpr std::string_view kAurTrustNotice =
-    "AUR packages are user-produced build recipes. They are not reviewed by Arch Linux. Review the PKGBUILD before "
-    "building.";
+    "AUR packages are user-written build recipes. They are not reviewed by Arch Linux. Install scripts (.install "
+    "files) and package files run or install as root when the package is installed. The build sandbox does not "
+    "protect the install step. Read the recipe before you approve it.";
 inline constexpr std::string_view kAurUpdatesNote =
-    "Not part of Update system…. Update these with an AUR helper such as yay.";
-inline constexpr std::string_view kAurInstallNote = "Installing from the AUR is not supported yet. Use an AUR helper.";
+    "Not part of Update system…. Update one package at a time from this list.";
+inline constexpr std::string_view kAurInstallNote = "Building from the AUR is not available right now.";
 inline constexpr std::chrono::milliseconds kAurMinSpacing{1000};  // REQ-F-027
 inline constexpr std::size_t kAurMinQueryLength = 2;              // REQ-F-025
 
@@ -65,6 +71,10 @@ class AurEngine : public QObject {
               TransportAdmission admission = {});
   void details(const std::string& record_id, std::function<void(holonight_packages_application::DetailsOutcome)> done,
                TransportAdmission admission = {});
+  // aur-build-workflow DESIGN 5.6: the info records of `names` for a build plan, in batches sent one after another
+  // through the shared client and limiter. `done` runs once on the engine thread; the error is the failure text.
+  using InfoOutcome = std::expected<std::vector<AurPackage>, std::string>;
+  void lookupInfo(std::vector<std::string> names, std::function<void(InfoOutcome)> done);
 
  public slots:
   void runLookup();
@@ -81,6 +91,7 @@ class AurEngine : public QObject {
 
  private:
   [[nodiscard]] bool enabled() const;
+  void nextInfoBatch(const std::shared_ptr<InfoRequest>& request);
 
   std::function<bool()> enabled_;
   AurClient* client_ = nullptr;  // child of this

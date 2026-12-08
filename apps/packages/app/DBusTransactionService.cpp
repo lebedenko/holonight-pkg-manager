@@ -7,6 +7,7 @@
 #include <QDBusPendingCall>
 #include <QDBusPendingCallWatcher>
 #include <QDBusPendingReply>
+#include <QDBusUnixFileDescriptor>
 #include <QDBusVariant>
 #include <QTimer>
 #include <QVariantMap>
@@ -127,6 +128,34 @@ void DBusTransactionService::send(const QDBusMessage& message, int timeout_ms, D
   });
 }
 
+// aur-build-workflow REQ-F-048: each built file goes as a read-only descriptor with its expected identity; no path
+// crosses the bus. The selection is the request's names. nullopt when a file has no descriptor.
+std::optional<QDBusMessage> DBusTransactionService::localPlanMessage(
+    const holonight_packages_domain::PlanRequest& request) {
+  if (!request.local) {
+    return std::nullopt;
+  }
+  QList<helper_wire::LocalFileWire> files;
+  files.reserve(static_cast<qsizetype>(request.local->packages.size()));
+  for (const auto& package : request.local->packages) {
+    if (!package.descriptor || !package.descriptor->valid()) {
+      return std::nullopt;
+    }
+    files.push_back({
+        .name = QString::fromStdString(package.name),
+        .base = QString::fromStdString(package.base),
+        .version = QString::fromStdString(package.version),
+        .arch = QString::fromStdString(package.arch),
+        .sha256 = QString::fromStdString(package.sha256),
+        .descriptor = QDBusUnixFileDescriptor(package.descriptor->get()),  // duplicated by Qt
+    });
+  }
+  QDBusMessage message = call(QStringLiteral("PrepareLocalPlan"));
+  message << QString::fromStdString(request.local->build) << QVariant::fromValue(files) << toQStringList(request.names)
+          << QVariantMap{};
+  return message;
+}
+
 void DBusTransactionService::preparePlan(const holonight_packages_domain::PlanRequest& request, PrepareDone done) {
   if (request.action == holonight_packages_domain::PlanAction::Upgrade) {
     const auto owner = std::exchange(upgrade_owner_, std::nullopt);
@@ -164,11 +193,30 @@ void DBusTransactionService::preparePlan(const holonight_packages_domain::PlanRe
     return;
   }
   active_owner_.clear();
-  QDBusMessage message = call(QStringLiteral("PreparePlan"));
   const std::string action{holonight_packages_domain::planActionName(request.action)};
-  // Exactly the declared arguments: an action, the names and an empty options map (REQ-C-004).
-  message << QString::fromStdString(action) << toQStringList(request.names) << QVariantMap{};
-  send<PrepareReply>(message, timeouts_.prepare_ms, std::move(done), [this, action](const QDBusMessage& reply) {
+  QDBusMessage message;
+  int timeout_ms = timeouts_.prepare_ms;
+  if (request.action == holonight_packages_domain::PlanAction::InstallLocal) {
+    auto local = localPlanMessage(request);
+    if (!local) {
+      postUnavailable<PrepareReply>(std::move(done));
+      return;
+    }
+    message = std::move(*local);
+    timeout_ms = timeouts_.prepare_local_ms;
+  } else {
+    message = call(QStringLiteral("PreparePlan"));
+    // Exactly the declared arguments: an action, the names and the options map (REQ-C-004). The only option is
+    // install_reason for the build dependencies of plan (a) (aur-build-workflow REQ-F-047); an explicit install sends
+    // an empty map, which every helper version accepts.
+    QVariantMap options;
+    if (request.action == holonight_packages_domain::PlanAction::Install &&
+        request.reason == holonight_packages_domain::InstallReason::Dependency) {
+      options.insert(QStringLiteral("install_reason"), QStringLiteral("dependency"));
+    }
+    message << QString::fromStdString(action) << toQStringList(request.names) << options;
+  }
+  send<PrepareReply>(message, timeout_ms, std::move(done), [this, action](const QDBusMessage& reply) {
     PrepareReply decoded = helper_wire::decodePrepareReply(reply, action);
     if (decoded) {
       active_plan_id_ = decoded->plan_id;
@@ -284,6 +332,29 @@ QString DBusTransactionService::runningBuildId(const QDBusConnection& connection
     return {};
   }
   return reply.arguments().front().value<QDBusVariant>().variant().toString();
+}
+
+void DBusTransactionService::queryIdle(const std::function<void(bool)>& done) {
+  withConnection([this, idle_done = done] mutable {
+    if (!bus_) {
+      idle_done(false);
+      return;
+    }
+    auto get = QDBusMessage::createMethodCall(QLatin1String(kServiceName), QLatin1String(kObjectPath),
+                                              QStringLiteral("org.freedesktop.DBus.Properties"), QStringLiteral("Get"));
+    get.setAutoStartService(false);
+    get << QLatin1String(kInterfaceName) << QStringLiteral("Busy");
+    auto* call = new QDBusPendingCallWatcher(bus_->asyncCall(get, timeouts_.probe_ms), this);
+    connect(call, &QDBusPendingCallWatcher::finished, this,
+            [done = std::move(idle_done)](QDBusPendingCallWatcher* finished) {
+              const QDBusPendingReply<QDBusVariant> reply = *finished;
+              finished->deleteLater();
+              const QVariant busy = reply.isValid() ? reply.value().variant() : QVariant{};
+              done((busy.typeId() == QMetaType::Bool && !busy.toBool()) ||
+                   reply.error().name() == u"org.freedesktop.DBus.Error.NameHasNoOwner" ||
+                   reply.error().name() == u"org.freedesktop.DBus.Error.ServiceUnknown");
+            });
+  });
 }
 
 void DBusTransactionService::queryProtocolVersion(holonight_packages_domain::ProbeMode mode, VersionDone done) {
