@@ -1,5 +1,6 @@
 #include "build_engine_rig.h"
 
+#include <fstream>
 #include <gmock/gmock.h>
 #include <gtest/gtest.h>
 
@@ -90,7 +91,14 @@ TEST(BuildEngineLifecycleTest, CancelStopsTheUnitOnceAndRemovesTheWorkDirectory)
   rig.recipe("tool");
   rig.unit_stall = true;
   const std::string build = rig.startBuild("tool");
+  ASSERT_FALSE(build.empty());
   ASSERT_TRUE(std::filesystem::exists(rig.work(build)));
+  // A stopped makepkg leaves its package directory without read and write permission (VM gate, 2026-12-08).
+  const auto pkgdir = rig.work(build) / "box" / "build" / "tool" / "pkg";
+  std::filesystem::create_directories(pkgdir / "tool" / "usr");
+  std::ofstream(pkgdir / "tool" / "usr" / "file") << "x";
+  std::filesystem::permissions(pkgdir, std::filesystem::perms::owner_exec | std::filesystem::perms::group_exec |
+                                           std::filesystem::perms::others_exec);
   EXPECT_TRUE(rig.engine().cancel(build).ok());
   QTest::qWait(50);  // a late finished event changes nothing
   EXPECT_THAT(rig.units->stops, ElementsAre("holonight-build-" + build));
@@ -101,6 +109,34 @@ TEST(BuildEngineLifecycleTest, CancelStopsTheUnitOnceAndRemovesTheWorkDirectory)
   ASSERT_FALSE(rig.states.empty());
   EXPECT_EQ(rig.states.back().state, BuildState::Cancelled);
   EXPECT_EQ(rig.engine().cancel(build).reason, BuildReason::WrongState);
+}
+
+TEST(BuildEngineLifecycleTest, WorkCleanupLeavesSymlinkTargetsUntouched) {
+  BuildEngineRig rig;
+  rig.recipe("tool");
+  rig.unit_stall = true;
+  const std::string build = rig.startBuild("tool");
+  ASSERT_FALSE(build.empty());
+
+  const auto target = rig.cache / "outside-work";
+  std::filesystem::create_directory(target);
+  std::ofstream(target / "keep") << "x";
+  const auto targetMode = std::filesystem::perms::owner_read | std::filesystem::perms::owner_exec;
+  std::filesystem::permissions(target, targetMode);
+
+  const auto pkgdir = rig.work(build) / "box" / "build" / "tool" / "pkg";
+  std::filesystem::create_directories(pkgdir);
+  std::filesystem::create_directory_symlink(target, pkgdir / "link");
+  std::filesystem::permissions(pkgdir, std::filesystem::perms::owner_exec | std::filesystem::perms::group_exec |
+                                           std::filesystem::perms::others_exec);
+
+  const auto cancelled = rig.engine().cancel(build);
+  const auto modeAfterCleanup = std::filesystem::status(target).permissions();
+  std::filesystem::permissions(target, std::filesystem::perms::owner_all, std::filesystem::perm_options::add);
+  EXPECT_TRUE(cancelled.ok());
+  EXPECT_FALSE(std::filesystem::exists(rig.work(build)));
+  EXPECT_EQ(modeAfterCleanup, targetMode);
+  EXPECT_TRUE(std::filesystem::is_regular_file(target / "keep"));
 }
 
 BuildRecord kept(int number, BuildState state, const std::string& pkgbase) {

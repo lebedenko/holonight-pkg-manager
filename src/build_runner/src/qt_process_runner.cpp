@@ -134,6 +134,10 @@ class QtRunningProcess final : public holonight_packages_build::RunningProcess {
  private:
   void forward() {
     for (const auto channel : {QProcess::StandardOutput, QProcess::StandardError}) {
+      // A merged process has no error channel: selecting it leaves QIODevice without a read buffer.
+      if (channel == QProcess::StandardError && process_->processChannelMode() == QProcess::MergedChannels) {
+        continue;
+      }
       process_->setReadChannel(channel);
       const QByteArray bytes = process_->readAll();
       if (!bytes.isEmpty() && events_.output && !reported_) {

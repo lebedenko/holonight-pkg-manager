@@ -256,3 +256,68 @@ default; Arch News was off because it is not part of this gate.
    showed what was expected. The only difference found was the one in item 2: the Updates page shows 2 AUR updates
    and `yay -Qua` shows 3, because `md-viewer-git` is a development package and is not compared (REQ-F-015,
    SPEC R-A7). Passed.
+
+## Manual release gate: AUR builds (2026-12-08)
+
+The aur-build-workflow VM gate (REQ-C-013, DESIGN 10.5) ran on 2026-12-08 and 2026-12-09 in the Arch VM
+`hn-transactions-sdd` (state saved first as snapshot `post-news-gate-2026-12-08`; system upgraded to the mirrors of
+2026-12-03, systemd 262, 4 vCPUs). `holonight-packaged`, the GUI and the helper were built in the VM with the release
+configuration from `81ab989` (a `git archive`, so the build identity reads `0.1.0 (unknown)`) against the umbrella
+pins of `holonight-config`, `holonight-images` and `holonight-qt`, and installed with `cmake --install`: installed
+hardened helper unit, installed user service, Plasma session with the KDE polkit agent, live `aur.archlinux.org`.
+The gate found four defects; each was fixed with a regression test, rebuilt and reinstalled in the VM, and the
+affected step was run again (uncommitted on `81ab989`, see "Found and fixed" below). Evidence is under the ignored
+`build/aur-gate-vm/`.
+
+1. **Install (passed 2026-12-09).** `cbonsai` 1.4.2-1: review of commit `6a643ec`, approval, plan (a) installed the
+   make dependency `scdoc` with reason "Installed as a dependency", the build ran in
+   `holonight-build-7ddb98259f806680305d4f8b39a3f370.service`, the outputs list showed `cbonsai-debug` not
+   preselected, and plan (b) installed only `cbonsai` (explicitly). Earlier attempts failed on defects 1 and 2.
+2. **Update (passed 2026-12-09).** `downgrade` 12.0.3-1 (built from the AUR history and installed by the tester)
+   showed as an AUR update to 12.0.4-1; **Update** built it and plan (b) upgraded it (`upgraded downgrade (12.0.3-1
+   -> 12.0.4-1)` in `pacman.log`), still explicitly installed.
+3. **`-git` rebuild (passed 2026-12-09).** `tty-clock-git` was installed, then **Rebuild** in the Installed details
+   (after the next update check classified it `development`) built kind `rebuild` with the approved commit
+   `1a1a6c1` as baseline; plan (b) reinstalled `1:2.3.r40.f2f847c-2`. Upstream had no new commit, so the version was
+   unchanged; a changed `pkgver` is covered by `BuildEngineBuildTest.AGitPackageWithANewPkgverIsAccepted` only. A
+   first choice, `sl-git`, built but was refused by the helper with `NeedsDecision` because it conflicts with the
+   installed `sl`; nothing changed, and the waiting package was discarded.
+4. **Split package (passed 2026-12-09).** `raleway-font` built `otf-raleway`, `ttf-raleway` and
+   `ttf-raleway-variable`; with only `ttf-raleway` selected, plan (b) installed `ttf-raleway` 4.101-1 alone.
+5. **Cancel (passed 2026-12-09, after fixing defect 3).** **Cancel build** on `peaclock` during the CMake configure
+   stopped the unit (SIGTERM, exit 143), the build ended `cancelled`, nothing was installed and no unit or build
+   process remained. The first run left its work directory behind (defect 3); the second run, on the fixed service,
+   removed it.
+6. **Cleanup (passed 2026-12-09).** After the `cbonsai` install the dialog offered `scdoc`; **Remove…** removed it
+   (`removed scdoc` in `pacman.log`) and `cbonsai` stayed installed. The cleanup offer after a failed build (service
+   restart) also listed `scdoc` and removed it.
+7. **`$HOME` canary (passed 2026-12-08).** A PKGBUILD whose `prepare()` runs `cat /home/andrii/hn-canary-secret`,
+   started with the service's exact `systemd-run` command and properties, failed with `No such file or directory`
+   (makepkg exit 4); the same PKGBUILD outside the sandbox read the file. The sandbox probe of every build passed;
+   after defect 4 was fixed its canary-directory write check also took effect, and it still passed.
+8. **OQ-B4 values (recorded 2026-12-09).** Every build unit showed `ProtectHome=tmpfs`, `ProtectSystem=strict`,
+   `BindPaths` and `ReadWritePaths` of the box only, `PrivateTmp=yes`, `PrivateDevices=yes`, `PrivatePIDs=yes`,
+   `NoNewPrivileges=yes`, `MemoryMax=8589934592`, `CPUQuotaPerSecUSec=3s` (300 % on 4 CPUs), `TasksMax=4096`,
+   `RuntimeMaxUSec=2h 1min`, `TimeoutStopUSec=30s` and `Nice=10`. No build came near a limit, so the provisional
+   values stay as designed.
+
+Found and fixed (regression tests in brackets):
+
+1. Every real build crashed `holonight-packaged` (SIGSEGV) at its first output: the merged-channel unit process was
+   read on its absent error channel, which leaves `QIODevice` without a read buffer
+   (`QtProcessRunnerTest.StartWithMergedChannelsForwardsBothStreams`). The GUI then showed "The build service is
+   not available." with only **Cancel build**, and the build later ended `service_restarted`.
+2. A debug output of an `arch = any` recipe is built as `any`, but only the host architecture was accepted, so
+   `cbonsai` failed with "The built package does not match the reviewed recipe"
+   (`BuildEngineBuildTest.TheDebugPackageIsAllowedAndNotPreselected`).
+3. makepkg leaves its `pkg` directory at mode 0111 when it is stopped, so the work directory of a cancelled build was
+   never removed (`BuildEngineLifecycleTest.CancelStopsTheUnitOnceAndRemovesTheWorkDirectory`).
+4. systemd expanded `${CANARY%/*}` in the probe script to an empty string, so the canary-directory write check could
+   not fail; the units now run with `--expand-environment=no` (`SandboxCommandTest.SystemdDoesNotExpandTheCommandLine`).
+
+Open GUI findings, not fixed: the "Build log: <pkgbase>" chip stays after its dialog is closed and after the build is
+installed, and on the Updates page it covers the **Update** button of the AUR updates group; the group text reads
+"Not part of Update system…." with a doubled period; the dependency-install result dialog shows the advisor card "No
+action detected"; after an AUR install the AUR status is not refreshed, so **Rebuild** and **Update** for that
+package appear only after the next update check; a conflict with an installed package is found only by the helper
+after the build.

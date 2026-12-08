@@ -126,5 +126,21 @@ TEST(SandboxCommandTest, ProbeCodesAndCommand) {
   EXPECT_EQ(probe.back(), std::string(probeScript()));
 }
 
+// systemd expands ${...} in the command line of a unit, and `${CANARY%/*}` of the probe script became an empty
+// string, so the canary-directory write check could not fail (VM gate, 2026-12-08). Both commands turn expansion off
+// before the separator.
+TEST(SandboxCommandTest, SystemdDoesNotExpandTheCommandLine) {
+  EXPECT_THAT(probeScript(), HasSubstr("${CANARY%/*}"));
+  for (const auto& command : {
+           probeUnitCommand(settings(), "0123abcd", "/home/u/.cache/holonight-packages/probe-canary"),
+           buildUnitCommand(settings(), kId, "tool"),
+       }) {
+    const auto separator = std::ranges::find(command, "--");
+    const auto expand = std::ranges::find(command, "--expand-environment=no");
+    ASSERT_NE(separator, command.end());
+    EXPECT_LT(expand, separator);
+  }
+}
+
 }  // namespace
 }  // namespace holonight_packages_build

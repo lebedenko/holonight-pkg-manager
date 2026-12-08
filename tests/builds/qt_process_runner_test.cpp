@@ -73,6 +73,26 @@ TEST(QtProcessRunnerTest, KillSendsTermThenKillAndClearsTheEnvironment) {
   EXPECT_GE(elapsed.elapsed(), 450);
 }
 
+// The build unit runs with merged channels (SandboxRunner). Reading the absent error channel of a merged process
+// dereferenced a null read buffer on the first output chunk (VM gate, 2026-12-08).
+TEST(QtProcessRunnerTest, StartWithMergedChannelsForwardsBothStreams) {
+  QtProcessRunner runner(200ms);
+  std::string output;
+  std::optional<ProcessResult> finished;
+  ProcessSpec spec = shell("echo out; echo err >&2; sleep 0.05; echo late");
+  spec.merge_channels = true;
+  auto process = runner.start(spec, ProcessEvents{
+                                        .output = [&](std::string_view chunk) { output += chunk; },
+                                        .finished = [&](const ProcessResult& result) { finished = result; },
+                                    });
+  ASSERT_TRUE(QTest::qWaitFor([&] { return finished.has_value(); }, 5000));
+  EXPECT_EQ(finished->outcome, ProcessOutcome::Exited);
+  EXPECT_EQ(finished->exit_code, 0);
+  EXPECT_THAT(output, HasSubstr("out\n"));
+  EXPECT_THAT(output, HasSubstr("err\n"));
+  EXPECT_THAT(output, HasSubstr("late\n"));
+}
+
 TEST(QtProcessRunnerTest, OutputLimitInterruptAndStartFailure) {
   QtProcessRunner runner(200ms);
   const ProcessResult limited =

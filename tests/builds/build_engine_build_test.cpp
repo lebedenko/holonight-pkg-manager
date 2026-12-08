@@ -11,6 +11,7 @@ using holonight_packages_domain::BuildReason;
 using holonight_packages_domain::BuildState;
 using holonight_packages_domain::OutputKind;
 using holonight_packages_testing::BuildEngineRig;
+using holonight_packages_testing::GitFixture;
 using holonight_packages_testing::readFile;
 using ::testing::Contains;
 using ::testing::ElementsAre;
@@ -189,14 +190,55 @@ TEST(BuildEngineBuildTest, TheDebugPackageIsAllowedAndNotPreselected) {
   rig.builds("tool");
   rig.builds("tool-debug", "1.0-1", "x86_64", "tool");
   const std::string build = rig.startBuild("tool");
-  ASSERT_TRUE(rig.waitForState(build, BuildState::Ready)) << static_cast<int>(rig.record(build)->reason);
+  ASSERT_FALSE(build.empty());
+  const bool ready = rig.waitForState(build, BuildState::Ready);
+  const auto record = rig.record(build);
+  ASSERT_TRUE(ready) << "Build reason: " << (record ? std::to_string(static_cast<int>(record->reason)) : "no record");
+  ASSERT_TRUE(record.has_value());
   const auto outputs = rig.engine().outputs(build);
   ASSERT_EQ(outputs.size(), 2U);
   const auto debug = std::ranges::find(outputs, "tool-debug", &OutputInfo::pkgname);
   ASSERT_NE(debug, outputs.end());
   EXPECT_EQ(debug->kind, OutputKind::Debug);
   EXPECT_FALSE(debug->preselected);
-  EXPECT_THAT(rig.record(build)->outputs, Contains("tool-debug"));
+  EXPECT_THAT(record->outputs, Contains("tool-debug"));
+
+  // makepkg gives the debug output of an `arch = any` recipe the architecture `any` (cbonsai, VM gate 2026-12-08).
+  BuildEngineRig anyArch;
+  anyArch.aur.add("tool");
+  anyArch.fixture.commit("tool",
+                         {
+                             {"PKGBUILD", holonight_packages_testing::GitFixture::pkgbuild("tool")},
+                             {".SRCINFO", holonight_packages_testing::GitFixture::srcinfo("tool", "1.0", "any")},
+                         });
+  anyArch.builds("tool", "1.0-1", "any");
+  anyArch.builds("tool-debug", "1.0-1", "any", "tool");
+  const std::string anyBuild = anyArch.startBuild("tool");
+  ASSERT_FALSE(anyBuild.empty());
+  const bool anyReady = anyArch.waitForState(anyBuild, BuildState::Ready);
+  const auto anyRecord = anyArch.record(anyBuild);
+  ASSERT_TRUE(anyReady) << "Build reason: "
+                        << (anyRecord ? std::to_string(static_cast<int>(anyRecord->reason)) : "no record");
+  const auto anyOutputs = anyArch.engine().outputs(anyBuild);
+  const auto anyDebug = std::ranges::find(anyOutputs, "tool-debug", &OutputInfo::pkgname);
+  ASSERT_NE(anyDebug, anyOutputs.end());
+  EXPECT_EQ(anyDebug->kind, OutputKind::Debug);
+  EXPECT_FALSE(anyDebug->preselected);
+
+  // The debug output follows the recipe's architecture like any other output.
+  BuildEngineRig hostDebug;
+  hostDebug.aur.add("tool");
+  hostDebug.fixture.commit("tool",
+                           {
+                               {"PKGBUILD", holonight_packages_testing::GitFixture::pkgbuild("tool")},
+                               {".SRCINFO", holonight_packages_testing::GitFixture::srcinfo("tool", "1.0", "any")},
+                           });
+  hostDebug.builds("tool", "1.0-1", "any");
+  hostDebug.builds("tool-debug", "1.0-1", "x86_64", "tool");
+  const std::string hostBuild = hostDebug.startBuild("tool");
+  ASSERT_FALSE(hostBuild.empty());
+  ASSERT_TRUE(hostDebug.waitForState(hostBuild, BuildState::Failed));
+  EXPECT_EQ(hostDebug.record(hostBuild)->reason, BuildReason::PackageInvalid);
 
   // Another stray package of the same base is not.
   BuildEngineRig other;
@@ -204,8 +246,59 @@ TEST(BuildEngineBuildTest, TheDebugPackageIsAllowedAndNotPreselected) {
   other.builds("tool");
   other.builds("tool-extra", "1.0-1", "x86_64", "tool");
   const std::string failed = other.startBuild("tool");
+  ASSERT_FALSE(failed.empty());
   ASSERT_TRUE(other.waitForState(failed, BuildState::Failed));
   EXPECT_EQ(other.record(failed)->reason, BuildReason::PackageInvalid);
+}
+
+TEST(BuildEngineBuildTest, SingleOutputDebugAcceptsTheBaseOrPackageArchitecture) {
+  for (const std::string arch : {"x86_64", "any"}) {
+    SCOPED_TRACE(arch);
+    BuildEngineRig rig;
+    rig.aur.add("tool");
+    rig.fixture.commit("tool", {
+                                   {"PKGBUILD", GitFixture::pkgbuild("tool")},
+                                   {".SRCINFO", GitFixture::srcinfo("tool") + "\tarch = any\n"},
+                               });
+    rig.builds("tool", "1.0-1", "any");
+    rig.builds("tool-debug", "1.0-1", arch, "tool");
+    const std::string build = rig.startBuild("tool");
+    ASSERT_FALSE(build.empty());
+    ASSERT_TRUE(rig.waitForState(build, BuildState::Ready));
+    const auto outputs = rig.engine().outputs(build);
+    const auto debug = std::ranges::find(outputs, "tool-debug", &OutputInfo::pkgname);
+    ASSERT_NE(debug, outputs.end());
+    EXPECT_EQ(debug->kind, OutputKind::Debug);
+    EXPECT_FALSE(debug->preselected);
+  }
+}
+
+TEST(BuildEngineBuildTest, SplitOutputDebugRequiresTheBaseArchitecture) {
+  for (const std::string arch : {"x86_64", "any"}) {
+    SCOPED_TRACE(arch);
+    BuildEngineRig rig;
+    rig.aur.add("tool");
+    rig.fixture.commit("tool", {
+                                   {"PKGBUILD", GitFixture::pkgbuild("tool")},
+                                   {".SRCINFO", GitFixture::srcinfo("tool") + "\tarch = any\n\npkgname = tool-extra\n"},
+                               });
+    rig.builds("tool", "1.0-1", "any");
+    rig.builds("tool-extra", "1.0-1", "x86_64", "tool");
+    rig.builds("tool-debug", "1.0-1", arch, "tool");
+    const std::string build = rig.startBuild("tool");
+    ASSERT_FALSE(build.empty());
+    if (arch == "any") {
+      ASSERT_TRUE(rig.waitForState(build, BuildState::Failed));
+      EXPECT_EQ(rig.record(build)->reason, BuildReason::PackageInvalid);
+    } else {
+      ASSERT_TRUE(rig.waitForState(build, BuildState::Ready));
+      const auto outputs = rig.engine().outputs(build);
+      const auto debug = std::ranges::find(outputs, "tool-debug", &OutputInfo::pkgname);
+      ASSERT_NE(debug, outputs.end());
+      EXPECT_EQ(debug->kind, OutputKind::Debug);
+      EXPECT_FALSE(debug->preselected);
+    }
+  }
 }
 
 // REQ-F-040.

@@ -36,6 +36,8 @@ std::vector<std::string> unitPrefix(const SandboxSettings& settings, const std::
       "--wait",
       "--collect",
       "--quiet",
+      // The probe script uses ${CANARY%/*}; without this systemd expands it to an empty string.
+      "--expand-environment=no",
       "--unit=" + unit,
       "--description=" + description,
       "--working-directory=" + workingDirectory.string(),

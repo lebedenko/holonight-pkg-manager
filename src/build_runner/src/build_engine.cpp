@@ -171,6 +171,22 @@ ListedFile describeEntry(const GitRunner& git, const std::filesystem::path& repo
   return item;
 }
 
+// makepkg removes read and write permission from its package directory while it runs (`chmod a-srw`) and restores
+// it only when it ends normally, so a stopped build leaves a directory that `remove_all` cannot list. Give the owner
+// full access to `directory` and every directory below it; links are never followed.
+void restoreOwnerAccess(const std::filesystem::path& directory) {
+  std::error_code ignored;
+  std::filesystem::permissions(directory, std::filesystem::perms::owner_all,
+                               std::filesystem::perm_options::add | std::filesystem::perm_options::nofollow, ignored);
+  std::error_code error;
+  for (std::filesystem::directory_iterator entry(directory, error), end; !error && entry != end;
+       entry.increment(error)) {
+    if (entry->symlink_status(ignored).type() == std::filesystem::file_type::directory) {
+      restoreOwnerAccess(entry->path());
+    }
+  }
+}
+
 // DESIGN 4.4: the kind of a built output, or nullopt when its identity, architecture or version does not match the
 // reviewed recipe. Only pkgver may differ, and only in a development rebuild (REQ-F-040).
 std::optional<OutputKind> outputKindOf(const Srcinfo& srcinfo, const holonight_packages_domain::BuiltPackageInfo& info,
@@ -183,13 +199,16 @@ std::optional<OutputKind> outputKindOf(const Srcinfo& srcinfo, const holonight_p
   if (section == srcinfo.packages.end() && !debug) {
     return std::nullopt;
   }
-  bool archOk = info.arch == hostArch;
-  if (section != srcinfo.packages.end()) {
-    const auto architectures = srcinfo.architecturesOf(*section);
+  const auto archMatches = [&](const SrcinfoSection& recipeSection) {
+    const auto architectures = srcinfo.architecturesOf(recipeSection);
     const bool listsAny = std::ranges::find(architectures, "any") != architectures.end();
-    archOk = listsAny ? info.arch == "any"
-                      : info.arch == hostArch && std::ranges::find(architectures, hostArch) != architectures.end();
-  }
+    return listsAny ? info.arch == "any"
+                    : info.arch == hostArch && std::ranges::find(architectures, hostArch) != architectures.end();
+  };
+  // For a single output, makepkg can retain the architecture override from package().
+  const bool archOk =
+      debug ? archMatches(srcinfo.base) || (srcinfo.packages.size() == 1 && archMatches(srcinfo.packages.front()))
+            : archMatches(*section);
   const VersionParts expected = splitVersion(srcinfo.fullVersion());
   const VersionParts built = splitVersion(info.version);
   const bool versionOk = info.version == srcinfo.fullVersion() ||
@@ -264,8 +283,14 @@ void BuildEngine::removeWork(std::string_view build) const {
   if (!holonight_packages_domain::isValidBuildRef(build)) {
     return;
   }
-  std::error_code ignored;
-  std::filesystem::remove_all(workOf(build), ignored);
+  std::error_code error;
+  const std::filesystem::path work = workOf(build);
+  std::filesystem::remove_all(work, error);
+  if (error == std::errc::permission_denied &&
+      std::filesystem::symlink_status(work, error).type() == std::filesystem::file_type::directory) {
+    restoreOwnerAccess(work);
+    std::filesystem::remove_all(work, error);
+  }
 }
 
 BuildEngine::Active* BuildEngine::activeFor(std::string_view build) const {

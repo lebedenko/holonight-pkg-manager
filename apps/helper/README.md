@@ -276,3 +276,26 @@ The release gate of `docs/sdd/arch-news-matching/` (REQ-C-011, OQ-N12), recorded
   - Found on the way: the fetch outcome log line ended in a space when there was no failure text (fixed after the
     run in `apps/packaged/ArchNewsService.cpp`). The findings area stays cramped (the 5a follow-up): the Information
     group is reached only by scrolling.
+
+## Manual verification of AUR builds (disposable Arch VM)
+
+The helper's part of the aur-build-workflow VM gate (REQ-C-013), run on 2026-12-08 and 2026-12-09 in the Arch VM
+`hn-transactions-sdd` with the installed hardened unit and the KDE polkit agent; the setup, the build steps and the
+defects found are in `apps/packages/README.md` ("Manual release gate: AUR builds").
+
+- [x] (passed 2026-12-09) Install: plan (a) installed `scdoc` as a dependency, and the local plan of plan (b) for
+  `cbonsai@1.4.2-1` ended `Succeeded` with only that file; `cbonsai` is explicitly installed.
+- [x] (passed 2026-12-09) Update: the local plan for `downgrade@12.0.4-1` ended `Succeeded`, and `pacman.log` holds
+  `[HOLONIGHT] Running 'install downgrade' (uid 1000)` and `upgraded downgrade (12.0.3-1 -> 12.0.4-1)`.
+- [x] (passed 2026-12-09) `-git` rebuild: the local plan for `tty-clock-git@1:2.3.r40.f2f847c-2` ended `Succeeded`
+  (`reinstalled` in `pacman.log`). A conflicting `sl-git` was refused with `NeedsDecision` ("libalpm question
+  answered by policy: conflicting-package") and changed nothing.
+- [x] (passed 2026-12-09) Split package: the local plan held only `ttf-raleway@4.101-1` of the three built files and
+  ended `Succeeded`.
+- [x] (passed 2026-12-09) Cancel: a cancelled build reached no helper plan, and nothing was installed.
+- [x] (passed 2026-12-09) Cleanup: the remove plan for `scdoc` succeeded after the install and after a failed build;
+  the explicitly installed `cbonsai` stayed.
+- [x] (passed 2026-12-08) `$HOME` canary: the PKGBUILD in the build sandbox could not read a file in the real home;
+  the helper is not involved in the build.
+- [x] (recorded 2026-12-09) OQ-B4: the final values are those of DESIGN section 5.4, unchanged (see the packages
+  README for the values each unit showed).
