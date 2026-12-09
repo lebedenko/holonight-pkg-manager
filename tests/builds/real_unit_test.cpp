@@ -247,8 +247,19 @@ TEST(RealUnitTest, MakepkgPreservesArchiveOwnership) {
     ASSERT_TRUE(std::ofstream(box / name) << name << '\n');
   }
   const auto archive = (source / "ownership.tar").string();
-  const auto root = run({"/usr/bin/bsdtar", "-cf", archive, "--format=ustar", "--uid", "0", "--gid", "0", "-C",
-                         box.string(), "root-owned"});
+  const auto root = run({
+      "/usr/bin/bsdtar",
+      "-cf",
+      archive,
+      "--format=ustar",
+      "--uid",
+      "0",
+      "--gid",
+      "0",
+      "-C",
+      box.string(),
+      "root-owned",
+  });
   ASSERT_TRUE(root.succeeded()) << root.output;
   const auto nonroot =
       run({"/usr/bin/bsdtar", "-rf", archive, "--uid", "12345", "--gid", "23456", "-C", box.string(), "nonroot-owned"});
