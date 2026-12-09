@@ -646,7 +646,7 @@ systemd-run --user --pipe --wait --collect --quiet
        PATH=/usr/local/sbin:/usr/local/bin:/usr/bin  LANG=C.UTF-8  LC_ALL=C.UTF-8  TMPDIR=/tmp
        HOME=<box>/home  XDG_CACHE_HOME=<box>/home/.cache  XDG_CONFIG_HOME=<box>/home/.config  XDG_DATA_HOME=<box>/home/.local/share
        BUILDDIR=<box>/build  SRCDEST=<box>/srcdest  PKGDEST=<box>/pkgdest  SRCPKGDEST=<box>/srcpkgdest  LOGDEST=<box>/logdest
-       GNUPGHOME=<box>/gnupg
+       GNUPGHOME=<box>/gnupg  FAKEROOTDONTTRYCHOWN=1
        /usr/bin/makepkg --config <box>/makepkg.conf --nocolor --noprogressbar
 ```
 
@@ -663,6 +663,10 @@ systemd-run --user --pipe --wait --collect --quiet
 | free space | 2 GiB | REQ-F-032. |
 
 These are the starting values. They change only with a recorded reason after the VM gate (REQ-C-013) has run the canary test and a real build.
+
+`FAKEROOTDONTTRYCHOWN=1` makes fakeroot record archive ownership in its metadata without attempting real ownership
+changes inside the unit. Recipes that extract vendor archives during `package()` can preserve their numeric owners
+in the output package while the staged files on disk remain owned by the build user.
 
 **What the properties give and do not give.**
 

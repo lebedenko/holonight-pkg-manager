@@ -67,6 +67,15 @@ TEST(SandboxCommandTest, MakepkgHasNoSyncdepsOrInstallOptions) {
   }
 }
 
+TEST(SandboxCommandTest, FakerootSimulatesOwnershipChanges) {
+  const auto command = buildUnitCommand(settings(), kId, "tool");
+  const auto clean = std::ranges::find(command, "-i");
+  const auto makepkg = std::ranges::find(command, "/usr/bin/makepkg");
+  ASSERT_NE(makepkg, command.end());
+  ASSERT_LT(clean, makepkg);
+  EXPECT_THAT((std::vector<std::string>(clean + 1, makepkg)), Contains("FAKEROOTDONTTRYCHOWN=1"));
+}
+
 TEST(SandboxCommandTest, UserConfAndEnvironmentCannotMoveTheOutputs) {
   const auto command = buildUnitCommand(settings(), kId, "tool");
   const auto separator = std::ranges::find(command, "--");

@@ -103,7 +103,7 @@ std::vector<std::string> buildUnitCommand(const SandboxSettings& settings, std::
   const std::filesystem::path& box = settings.box;
   auto arguments = unitPrefix(settings, "holonight-build-" + std::string(buildId),
                               "HoloNight AUR build " + std::string(pkgbase), box / "src");
-  const std::array<std::string, 21> tail{
+  const std::array<std::string, 22> tail{
       "/usr/bin/env",
       "-i",
       "PATH=/usr/local/sbin:/usr/local/bin:/usr/bin",
@@ -120,6 +120,7 @@ std::vector<std::string> buildUnitCommand(const SandboxSettings& settings, std::
       "SRCPKGDEST=" + (box / "srcpkgdest").string(),
       "LOGDEST=" + (box / "logdest").string(),
       "GNUPGHOME=" + (box / "gnupg").string(),
+      "FAKEROOTDONTTRYCHOWN=1",
       "/usr/bin/makepkg",
       "--config",
       (box / "makepkg.conf").string(),

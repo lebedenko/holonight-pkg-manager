@@ -5,6 +5,7 @@
 #include "holonight_packages_build_runner/qt_process_runner.h"
 
 #include <QDir>
+#include <QFileInfo>
 #include <QRandomGenerator>
 #include <QTemporaryDir>
 #include <QTemporaryFile>
@@ -12,9 +13,12 @@
 #include <cstdlib>
 #include <filesystem>
 #include <format>
+#include <fstream>
+#include <gmock/gmock.h>
 #include <gtest/gtest.h>
 #include <map>
 #include <string>
+#include <unistd.h>
 #include <vector>
 
 namespace holonight_packages_build_runner {
@@ -212,6 +216,73 @@ TEST(RealUnitTest, ThePkgbuildCannotReadTheHomeCanary) {
   EXPECT_EQ(result.output.find(secret.toStdString()), std::string::npos) << result.output;
   EXPECT_EQ(result.output.find("READABLE"), std::string::npos) << result.output;
   EXPECT_NE(result.exit_code, 0);
+}
+
+TEST(RealUnitTest, MakepkgPreservesArchiveOwnership) {
+  if (const std::string missing{userManagerMissing()}; !missing.empty()) {
+    if (required()) {
+      FAIL() << unavailable(missing);
+    }
+    GTEST_SKIP() << unavailable(missing);
+  }
+  QTemporaryDir temporary;
+  ASSERT_TRUE(temporary.isValid());
+  const std::filesystem::path box = temporary.path().toStdString();
+  const holonight_packages_build::SandboxSettings settings{.box = box, .cpu_count = 1, .limits = {}};
+  auto probe = unitCommand(settings, unitName(), true);
+  probe.emplace_back("/usr/bin/true");
+  const ProcessResult probed = run(probe);
+  if (!probed.succeeded()) {
+    if (required()) {
+      FAIL() << unavailable("the sandbox unit did not run: " + probed.output);
+    }
+    GTEST_SKIP() << unavailable("the sandbox unit did not run: " + probed.output);
+  }
+
+  for (const char* directory : {"src", "home", "build", "srcdest", "pkgdest", "srcpkgdest", "logdest", "gnupg"}) {
+    ASSERT_TRUE(std::filesystem::create_directory(box / directory));
+  }
+  const auto source = box / "src";
+  for (const char* name : {"root-owned", "nonroot-owned"}) {
+    ASSERT_TRUE(std::ofstream(box / name) << name << '\n');
+  }
+  const auto archive = (source / "ownership.tar").string();
+  const auto root = run({"/usr/bin/bsdtar", "-cf", archive, "--format=ustar", "--uid", "0", "--gid", "0", "-C",
+                         box.string(), "root-owned"});
+  ASSERT_TRUE(root.succeeded()) << root.output;
+  const auto nonroot =
+      run({"/usr/bin/bsdtar", "-rf", archive, "--uid", "12345", "--gid", "23456", "-C", box.string(), "nonroot-owned"});
+  ASSERT_TRUE(nonroot.succeeded()) << nonroot.output;
+  ASSERT_TRUE(std::ofstream(source / "PKGBUILD") << R"(pkgname=holonight-ownership-fixture
+pkgver=1
+pkgrel=1
+pkgdesc='Archive ownership fixture'
+arch=(any)
+license=(MIT)
+source=(ownership.tar)
+sha256sums=(SKIP)
+options=(!strip !debug)
+package() {
+  bsdtar -xf "${srcdir}/ownership.tar" -C "${pkgdir}"
+}
+)");
+  ASSERT_TRUE(std::ofstream(box / "makepkg.conf")
+              << holonight_packages_build::makepkgConfText(box) << "PKGEXT='.pkg.tar'\n");
+
+  const auto built = run(holonight_packages_build::buildUnitCommand(settings, unitName(), "ownership-fixture"));
+  ASSERT_TRUE(built.succeeded()) << built.output;
+  const auto package = box / "pkgdest/holonight-ownership-fixture-1-1-any.pkg.tar";
+  const auto listing = run({"/usr/bin/bsdtar", "-tvf", package.string(), "--numeric-owner"});
+  ASSERT_TRUE(listing.succeeded()) << listing.output;
+  EXPECT_THAT(listing.output, ::testing::ContainsRegex(" 0 +0 +[^\n]+ root-owned\n"));
+  EXPECT_THAT(listing.output, ::testing::ContainsRegex(" 12345 +23456 +[^\n]+ nonroot-owned\n"));
+  for (const char* name : {"root-owned", "nonroot-owned"}) {
+    const auto staged = box / "build/holonight-ownership-fixture/pkg/holonight-ownership-fixture" / name;
+    const QFileInfo file(QString::fromStdString(staged.string()));
+    ASSERT_TRUE(file.isFile()) << staged;
+    EXPECT_EQ(file.ownerId(), getuid()) << staged;
+    EXPECT_EQ(file.groupId(), getgid()) << staged;
+  }
 }
 
 }  // namespace
