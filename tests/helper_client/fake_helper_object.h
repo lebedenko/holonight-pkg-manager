@@ -12,6 +12,9 @@
 #include <QVariantList>
 #include <QXmlStreamReader>
 
+#include <optional>
+#include <utility>
+
 namespace holonight_packages_testing {
 
 // A scripted stand-in for the package helper on a private bus. It reads the interface XML, learns the input
@@ -45,6 +48,13 @@ class FakeHelperObject final : public QDBusVirtualObject {
   void script(const QString& method, Script script) { scripts_.insert(method, std::move(script)); }
   // What a Properties.Get of ProtocolVersion answers (system-upgrade REQ-F-073).
   void setProtocolVersion(uint version) { protocol_version_ = version; }
+  void holdProtocolReply() { hold_protocol_reply_ = true; }
+  void releaseProtocolReply() {
+    hold_protocol_reply_ = false;
+    if (auto reply = std::exchange(held_protocol_reply_, std::nullopt)) {
+      connection_.send(*reply);
+    }
+  }
   [[nodiscard]] int propertyReads() const { return property_reads_; }
   [[nodiscard]] int calls(const QString& method) const { return calls_.value(method, 0); }
   [[nodiscard]] QStringList rejected() const { return rejected_; }
@@ -80,7 +90,12 @@ class FakeHelperObject final : public QDBusVirtualObject {
         message.member() == QLatin1String("Get") && message.arguments().size() == 2 &&
         message.arguments().at(1).toString() == QLatin1String("ProtocolVersion")) {
       ++property_reads_;
-      connection.send(message.createReply(QVariant::fromValue(QDBusVariant(QVariant::fromValue(protocol_version_)))));
+      auto reply = message.createReply(QVariant::fromValue(QDBusVariant(QVariant::fromValue(protocol_version_))));
+      if (hold_protocol_reply_) {
+        held_protocol_reply_ = std::move(reply);
+      } else {
+        connection.send(reply);
+      }
       return true;
     }
     if (message.type() != QDBusMessage::MethodCallMessage || message.interface() != interfaceName()) {
@@ -145,6 +160,8 @@ class FakeHelperObject final : public QDBusVirtualObject {
   QStringList rejected_;
   uint protocol_version_ = 2;
   int property_reads_ = 0;
+  bool hold_protocol_reply_ = false;
+  std::optional<QDBusMessage> held_protocol_reply_;
 };
 
 }  // namespace holonight_packages_testing

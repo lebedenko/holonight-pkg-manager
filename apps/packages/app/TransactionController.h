@@ -155,8 +155,10 @@ class TransactionController : public QObject, public holonight_packages_applicat
   // Protocol 4 or later (PrepareLocalPlan, the install_reason option). False until a probe answered.
   [[nodiscard]] bool localInstallAvailable() const override;
   // Probes the helper with auto start, for a build that is about to need it.
-  void probeForBuild(std::function<void()> done = {});
-  [[nodiscard]] bool localInstallUnsupported() const { return helper_version_ && *helper_version_ < 4; }
+  void probeForBuild();
+  void probeLocalInstall(std::weak_ptr<void> attempt,
+                         holonight_packages_domain::TransactionService::VersionDone done) override;
+  [[nodiscard]] bool localInstallUnsupported() const override { return helper_version_ && *helper_version_ < 4; }
   void queryHelperIdle(const std::function<void(bool)>& done) { service_.queryIdle(done); }
   // The trust notice shown on the confirmation of the built files (the AUR descriptor's text).
   void setLocalInstallNotice(std::function<QString()> notice) { local_notice_ = std::move(notice); }
@@ -178,6 +180,7 @@ class TransactionController : public QObject, public holonight_packages_applicat
   enum class UpgradeEntry : quint8 { Page, Retry, PartialUpgrade };
   void probeUpgrade(UpgradeEntry entry);
   void refreshHelper();
+  void probeBuildHelper(std::weak_ptr<void> attempt, holonight_packages_domain::TransactionService::VersionDone done);
   [[nodiscard]] bool helperTooOld() const;
   [[nodiscard]] bool keyringChanged() const;
 
@@ -190,7 +193,8 @@ class TransactionController : public QObject, public holonight_packages_applicat
   holonight_packages_application::FlowState previous_state_ = holonight_packages_application::FlowState::Idle;
   bool has_preview_rows_ = false;
   bool helper_observed_ = false;
-  quint64 passive_probe_generation_ = 0;
+  quint64 probe_generation_ = 0;
+  bool build_probe_pending_ = false;
   bool upgrade_probe_pending_ = false;
   AdvisorController* advisor_ = nullptr;
   struct PlanWatch {

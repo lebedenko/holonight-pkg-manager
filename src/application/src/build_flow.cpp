@@ -94,12 +94,16 @@ void BuildFlow::notify() {
 }
 
 void BuildFlow::changeState(State next, Notice notice) {
+  if (next != State::ConfirmingInstall) {
+    install_probe_.reset();
+  }
   state_ = next;
   notice_ = notice;
   notify();
 }
 
 void BuildFlow::reset() {
+  install_probe_.reset();
   ++generation_;  // replies of the previous build are ignored
   state_ = State::Idle;
   notice_ = Notice::None;
@@ -147,7 +151,7 @@ void BuildFlow::setHelperIdle(bool idle) {
   }
 }
 
-bool BuildFlow::installAvailable() const { return helper_.localInstallAvailable(); }
+bool BuildFlow::installAvailable() const { return !helper_.localInstallUnsupported() && !install_probe_; }
 
 void BuildFlow::failCall(PipelineFailure failure) {
   if (failure == PipelineFailure::Timeout) {
@@ -580,7 +584,7 @@ void BuildFlow::enterReady(Notice notice) {
     result_ = {.reason = summary_.reason, .text = summary_.reason_text};
   }
 
-  changeState(State::Ready, !installAvailable() ? Notice::OlderHelper : notice);
+  changeState(State::Ready, helper_.localInstallUnsupported() ? Notice::OlderHelper : notice);
   refillLog(0);
   pipeline_.artifacts(summary_.id, guarded<BuildArtifactsReply>([this](Reply<BuildArtifactsReply> reply) {
                         if (!reply) {
@@ -599,8 +603,8 @@ void BuildFlow::enterReady(Notice notice) {
 }
 
 void BuildFlow::chooseInstall() {
-  if (state_ == State::Ready && retryAllowed()) {
-    changeState(State::ConfirmingInstall, notice_ == Notice::OlderHelper ? Notice::OlderHelper : Notice::None);
+  if (state_ == State::Ready && retryAllowed() && installAvailable()) {
+    changeState(State::ConfirmingInstall);
   }
 }
 
@@ -621,14 +625,42 @@ void BuildFlow::setSelected(const std::string& pkgname, bool selected) {
 
 void BuildFlow::cancelSelection() {
   if (state_ == State::ConfirmingInstall) {
-    changeState(State::Ready, installAvailable() ? Notice::None : Notice::OlderHelper);  // no helper call (REQ-F-054)
+    changeState(State::Ready,
+                helper_.localInstallUnsupported() ? Notice::OlderHelper : Notice::None);  // no helper call (REQ-F-054)
   }
 }
 
 // Step 7: the descriptors of the selected files, then plan (b) with exactly those files (REQ-F-041, REQ-F-049).
 void BuildFlow::install() {
   if (state_ != State::ConfirmingInstall || selected_.empty() || !installAvailable() || !retryAllowed()) {
-    return;  // an older helper gets no plan (b) call (REQ-F-067)
+    return;
+  }
+  install_probe_ = std::make_shared<Alive>();
+  const std::weak_ptr<Alive> attempt = install_probe_;
+  changeState(State::ConfirmingInstall, Notice::CheckingHelper);
+  if (attempt.expired()) {
+    return;
+  }
+  helper_.probeLocalInstall(attempt, [this, attempt](holonight_packages_domain::VersionReply reply) {
+    if (!attempt.expired()) {
+      onInstallProbe(std::move(reply));
+    }
+  });
+}
+
+void BuildFlow::onInstallProbe(holonight_packages_domain::VersionReply reply) {
+  install_probe_.reset();
+  if (!reply) {
+    changeState(State::ConfirmingInstall, Notice::HelperProbeFailed);
+    return;
+  }
+  if (*reply < 4) {
+    changeState(State::ConfirmingInstall, Notice::OlderHelper);
+    return;
+  }
+  if (!retryAllowed() || selected_.empty()) {
+    changeState(State::ConfirmingInstall);
+    return;
   }
   changeState(State::Staging);
   pipeline_.beginInstall(summary_.id, selected_,

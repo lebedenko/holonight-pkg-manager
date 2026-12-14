@@ -95,7 +95,7 @@ void BuildsController::onFlowChanged() {
   outputs_->setOutputs(flow_.outputs(), flow_.selected());
   const bool now_active = flow_.active() || flow_.state() == State::CheckingToolchain;
   if (now_active && !was_active_) {
-    transactions_.probeForBuild();  // the version decides plan (a)'s option and plan (b) (D-10, REQ-F-067)
+    transactions_.probeForBuild();  // the version decides plan (a)'s option (D-10, REQ-F-067)
   }
   was_active_ = now_active;
   const bool checking_idle =
@@ -236,6 +236,10 @@ QString BuildsController::textFor(State state) const {
   return {};
 }
 
+QString BuildsController::stateText() const {
+  return flow_.notice() == Notice::CheckingHelper ? tr("Checking the package helper…") : textFor(flow_.state());
+}
+
 QString BuildsController::noticeText() const {
   switch (flow_.notice()) {
     case Notice::None:
@@ -256,9 +260,13 @@ QString BuildsController::noticeText() const {
       return resultText();
     case Notice::InstallDismissed:
       return tr("The installation was closed. The built package is kept.");
+    case Notice::CheckingHelper:
+      return {};
+    case Notice::HelperProbeFailed:
+      return tr("Could not contact the package helper. Try again.");
     case Notice::OlderHelper:
       // A later probe may have found a newer helper.
-      return transactions_.localInstallAvailable() ? QString() : tr(kOlderHelperText);
+      return transactions_.localInstallUnsupported() ? tr(kOlderHelperText) : QString();
     case Notice::Unavailable:
       return tr("The build service is not available.");
   }
@@ -282,31 +290,14 @@ bool BuildsController::reviewTextTruncated() const { return flow_.reviewText() &
 QStringList BuildsController::cleanupNames() const { return toQStringList(flow_.cleanupNames()); }
 
 bool BuildsController::installEnabled() const {
-  return (flow_.state() == State::Ready || flow_.state() == State::ConfirmingInstall) &&
-         (transactions_.localInstallAvailable() ||
-          (flow_.state() == State::Ready && flow_.outcomeUnknown() && !transactions_.localInstallUnsupported())) &&
-         flow_.retryAllowed() && !retry_probe_pending_ && !flow_.outputs().empty();
+  return (flow_.state() == State::Ready || flow_.state() == State::ConfirmingInstall) && flow_.installAvailable() &&
+         flow_.retryAllowed() && !flow_.outputs().empty();
 }
 
 void BuildsController::chooseInstall() {
-  if (!installEnabled()) {
-    return;
-  }
-  if (transactions_.localInstallAvailable()) {
+  if (installEnabled()) {
     flow_.chooseInstall();
-    return;
   }
-  retry_probe_pending_ = true;
-  emit changed();
-  transactions_.probeForBuild([self = QPointer<BuildsController>(this), build = flow_.build()] {
-    if (self) {
-      self->retry_probe_pending_ = false;
-      if (self->flow_.build() == build && self->transactions_.localInstallAvailable()) {
-        self->flow_.chooseInstall();
-      }
-      emit self->changed();
-    }
-  });
 }
 
 QString BuildsController::installDisabledReason() const {
@@ -314,10 +305,7 @@ QString BuildsController::installDisabledReason() const {
   if (ready && !flow_.retryAllowed()) {
     return tr("Waiting for the package helper to become idle before retrying.");
   }
-  return ready && !transactions_.localInstallAvailable() &&
-                 (!flow_.outcomeUnknown() || transactions_.localInstallUnsupported())
-             ? tr(kOlderHelperText)
-             : QString();
+  return ready && transactions_.localInstallUnsupported() ? tr(kOlderHelperText) : QString();
 }
 
 void BuildsController::setAurStatus(std::optional<holonight_packages_domain::AurStatus> status) {

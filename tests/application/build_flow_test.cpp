@@ -50,6 +50,21 @@ class FakeHelperPlans final : public HelperPlans {
   }
   [[nodiscard]] bool localInstallAvailable() const override { return local_install; }
 
+  [[nodiscard]] bool localInstallUnsupported() const override { return !local_install; }
+  void probeLocalInstall(std::weak_ptr<void> attempt,
+                         holonight_packages_domain::TransactionService::VersionDone done) override {
+    probe_attempt = std::move(attempt);
+    probe_done = std::move(done);
+  }
+  void completeProbe() {
+    ASSERT_FALSE(probe_attempt.expired());
+    auto done = std::move(probe_done);
+    done(local_install ? 4U : 3U);
+  }
+
+  std::weak_ptr<void> probe_attempt;
+  holonight_packages_domain::TransactionService::VersionDone probe_done;
+
   // Ends the last requested plan.
   void finish(HelperPlanEnd end) {
     ASSERT_FALSE(calls.empty());
@@ -317,6 +332,7 @@ TEST_F(BuildFlowTest, BusyKeepsTheArtifactAndSendsNoSecondExecute) {
       holonight_packages_domain::BuildBeginInstallReply{.result = {}, .files = {handle("tool")}});
   flow.chooseInstall();
   flow.install();
+  helper.completeProbe();
   client.deliver();
   ASSERT_EQ(helper.count(HelperPlanPurpose::LocalInstall), 1U);
   helper.finish(HelperPlanEnd::Busy);
@@ -335,6 +351,7 @@ TEST_F(BuildFlowTest, NotAuthorizedKeepsTheArtifact) {
       holonight_packages_domain::BuildBeginInstallReply{.result = {}, .files = {handle("tool")}});
   flow.chooseInstall();
   flow.install();
+  helper.completeProbe();
   client.deliver();
   helper.finish(HelperPlanEnd::NotAuthorized);
   client.deliver();
@@ -382,6 +399,7 @@ TEST_F(BuildFlowTest, PlanBHoldsOnlyTheSelectedFiles) {
   client.begin_install_replies.emplace_back(
       holonight_packages_domain::BuildBeginInstallReply{.result = {}, .files = {handle("tool"), handle("tool-docs")}});
   flow.install();
+  helper.completeProbe();
   client.deliver();
   EXPECT_EQ(client.callsStartingWith("BeginInstall " + kBuild + " tool-docs"), 1U);
   ASSERT_EQ(helper.calls.size(), 1U);
@@ -412,6 +430,7 @@ TEST_F(BuildFlowTest, ATimeoutIsUnknownNotFailed) {
       holonight_packages_domain::BuildBeginInstallReply{.result = {}, .files = {handle("tool")}});
   flow.chooseInstall();
   flow.install();
+  helper.completeProbe();
   client.deliver();
   helper.finish(HelperPlanEnd::Unknown);
   client.deliver();

@@ -363,7 +363,7 @@ void DBusTransactionService::queryProtocolVersion(holonight_packages_domain::Pro
     if (mode == ProbeMode::AutoStart) {
       upgrade_owner_.reset();
     }
-    findVersionOwner(mode, std::move(done), mode == ProbeMode::AutoStart);
+    findVersionOwner(mode, std::move(done), mode != ProbeMode::NoAutoStart);
   });
 }
 
@@ -375,13 +375,16 @@ void DBusTransactionService::findVersionOwner(holonight_packages_domain::ProbeMo
     return;
   }
   const auto request = busDaemonCall(QStringLiteral("GetNameOwner"));
+  const auto generation = owner_tracker_->generation();
+  const bool owner_was_unknown = owner_tracker_->owner().isEmpty();
   auto* call = new QDBusPendingCallWatcher(bus_->asyncCall(request, timeouts_.probe_ms), this);
   connect(call, &QDBusPendingCallWatcher::finished, this,
-          [this, mode, done = std::move(done), may_activate](QDBusPendingCallWatcher* finished) mutable {
+          [this, mode, done = std::move(done), may_activate, generation,
+           owner_was_unknown](QDBusPendingCallWatcher* finished) mutable {
             const QDBusPendingReply<QString> reply = *finished;
             finished->deleteLater();
             if (reply.isValid()) {
-              readVersion(reply.value(), mode, std::move(done));
+              readVersion(reply.value(), mode, std::move(done), generation, owner_was_unknown);
               return;
             }
             if (!may_activate || reply.error().name() != QStringLiteral("org.freedesktop.DBus.Error.NameHasNoOwner")) {
@@ -405,28 +408,43 @@ void DBusTransactionService::findVersionOwner(holonight_packages_domain::ProbeMo
 }
 
 void DBusTransactionService::readVersion(const QString& owner, holonight_packages_domain::ProbeMode mode,
-                                         VersionDone done) {
+                                         VersionDone done, quint64 generation, bool owner_was_unknown) {
   using holonight_packages_domain::ProbeMode;
   using holonight_packages_domain::VersionReply;
-  const auto generation = owner_tracker_->generation();
   auto message = QDBusMessage::createMethodCall(
       owner, QLatin1String(kObjectPath), QStringLiteral("org.freedesktop.DBus.Properties"), QStringLiteral("Get"));
   message << QLatin1String(kInterfaceName) << QStringLiteral("ProtocolVersion");
   message.setAutoStartService(false);
-  send<VersionReply>(message, timeouts_.probe_ms, std::move(done),
-                     [this, mode, owner, generation](const QDBusMessage& reply) -> VersionReply {
-                       const auto current = owner_tracker_->owner();
-                       const auto current_generation = owner_tracker_->generation();
-                       if (current_generation != generation || (!current.isEmpty() && current != owner)) {
-                         return std::unexpected(unavailable());
-                       }
-                       auto version = helper_wire::decodeProtocolVersionReply(reply);
-                       if (mode == ProbeMode::AutoStart && version && *version >= 2) {
-                         // The request targets a unique name. Local QtDBus dispatch can omit the sender on the reply.
-                         upgrade_owner_ = UpgradeOwner{.name = owner, .generation = current_generation};
-                       }
-                       return version;
-                     });
+  send<VersionReply, VersionDone>(
+      message, timeouts_.probe_ms,
+      [this, mode, owner, generation, owner_was_unknown, done = std::move(done)](VersionReply version) mutable {
+        if (!version) {
+          done(std::move(version));
+          return;
+        }
+        // Confirm the well-known name still belongs to the replying peer, even if the watcher has not caught up.
+        auto* confirmed = new QDBusPendingCallWatcher(
+            bus_->asyncCall(busDaemonCall(QStringLiteral("GetNameOwner")), timeouts_.probe_ms), this);
+        connect(confirmed, &QDBusPendingCallWatcher::finished, this,
+                [this, mode, owner, generation, owner_was_unknown, version = *version,
+                 done = std::move(done)](QDBusPendingCallWatcher* finished) {
+                  const QDBusPendingReply<QString> reply = *finished;
+                  finished->deleteLater();
+                  const auto current_generation = owner_tracker_->generation();
+                  // The first appearance may be the activation that this probe requested.
+                  const bool appeared =
+                      owner_was_unknown && current_generation == generation + 1 && owner_tracker_->owner() == owner;
+                  if (!reply.isValid() || reply.value() != owner || (current_generation != generation && !appeared)) {
+                    done(std::unexpected(unavailable()));
+                    return;
+                  }
+                  if (mode == ProbeMode::AutoStart && version >= 2) {
+                    upgrade_owner_ = UpgradeOwner{.name = owner, .generation = current_generation};
+                  }
+                  done(version);
+                });
+      },
+      helper_wire::decodeProtocolVersionReply);
 }
 
 void DBusTransactionService::onProgress(const QString& plan_id, const QString& phase, uint current, uint total,

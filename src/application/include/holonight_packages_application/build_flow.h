@@ -1,7 +1,7 @@
 #pragma once
 
 #include "holonight_packages_domain/build_pipeline.h"
-#include "holonight_packages_domain/transaction_request.h"
+#include "holonight_packages_domain/transaction_service.h"
 
 #include <cstdint>
 #include <functional>
@@ -48,6 +48,10 @@ class HelperPlans {
                            std::function<void(HelperPlanEnd)> done) = 0;
   // The helper speaks protocol 4: PrepareLocalPlan and the install_reason option (REQ-F-067, D-10).
   [[nodiscard]] virtual bool localInstallAvailable() const = 0;
+  [[nodiscard]] virtual bool localInstallUnsupported() const = 0;
+  // The selection owns the lifetime of the probe result.
+  virtual void probeLocalInstall(std::weak_ptr<void> attempt,
+                                 holonight_packages_domain::TransactionService::VersionDone done) = 0;
 };
 
 // The GUI side of one AUR build (DESIGN 5.7). Qt-free and single-threaded: every method and every port callback runs
@@ -87,8 +91,10 @@ class BuildFlow {
     InstallFailed,         // plan (b) failed or was refused; the artifact stays
     CancelFailed,          // the service could not cancel the current build
     InstallDismissed,      // the helper confirmation was closed; the artifact stays
-    OlderHelper,           // Install is disabled: the helper cannot install built packages
-    Unavailable,           // the build service is not available
+    CheckingHelper,
+    HelperProbeFailed,
+    OlderHelper,  // Install is disabled: the helper cannot install built packages
+    Unavailable,  // the build service is not available
   };
 
   BuildFlow(holonight_packages_domain::BuildPipelinePort& pipeline, HelperPlans& helper,
@@ -114,7 +120,7 @@ class BuildFlow {
   void chooseInstall();  // Ready -> ConfirmingInstall
   void setSelected(const std::string& pkgname, bool selected);
   void cancelSelection();  // ConfirmingInstall -> Ready, no helper call (REQ-F-054)
-  void install();          // ConfirmingInstall -> Staging (plan (b))
+  void install();          // ConfirmingInstall -> probe, then Staging (plan (b))
   void discard();          // Ready, ConfirmingInstall
   void removeBuildOnly();  // Cleanup: the remove plan
   void dismissCleanup();   // Cleanup: no remove
@@ -156,7 +162,7 @@ class BuildFlow {
   [[nodiscard]] const std::vector<std::string>& cleanupNames() const noexcept { return cleanup_; }
   // The end (Installed, Failed or Cancelled) that a cleanup offer follows; Idle before an end.
   [[nodiscard]] State endedState() const noexcept { return ended_; }
-  [[nodiscard]] bool installAvailable() const;  // the helper can install built packages
+  [[nodiscard]] bool installAvailable() const;  // selection can proceed while the helper version is unknown
   [[nodiscard]] bool active() const noexcept;   // a build of this flow is not ended (the indicator)
 
  private:
@@ -190,6 +196,7 @@ class BuildFlow {
   void resume(const holonight_packages_domain::BuildSummary& summary);
   void enterBuilding();
   void enterReady(Notice notice);
+  void onInstallProbe(holonight_packages_domain::VersionReply reply);
   void onBeginInstall(Reply<holonight_packages_domain::BuildBeginInstallReply> reply);
   void onInstallEnded(HelperPlanEnd end);
   void endInstall(holonight_packages_domain::InstallOutcome outcome, State next, Notice notice);
@@ -209,6 +216,7 @@ class BuildFlow {
 
   State state_ = State::Idle;
   Notice notice_ = Notice::None;
+  std::shared_ptr<Alive> install_probe_;
   int generation_ = 0;
   std::string pkgname_;
   holonight_packages_domain::BuildKind intent_ = holonight_packages_domain::BuildKind::Install;

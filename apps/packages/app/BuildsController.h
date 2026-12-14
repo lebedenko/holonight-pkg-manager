@@ -87,7 +87,7 @@ class BuildsController : public QObject {
   [[nodiscard]] QString packageName() const { return QString::fromStdString(flow_.pkgname()); }
   [[nodiscard]] QString intent() const;
   [[nodiscard]] QString title() const;
-  [[nodiscard]] QString stateText() const { return textFor(flow_.state()); }
+  [[nodiscard]] QString stateText() const;
   [[nodiscard]] QString endedText() const;
   [[nodiscard]] int aurStatusRevision() const { return aur_status_revision_; }
   [[nodiscard]] QString noticeText() const;
@@ -146,7 +146,6 @@ class BuildsController : public QObject {
  private:
   QTimer idle_probe_;
   bool idle_probe_pending_ = false;
-  bool retry_probe_pending_ = false;
   void onFlowChanged();
   [[nodiscard]] QString textFor(holonight_packages_application::BuildFlow::State state) const;
 

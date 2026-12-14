@@ -25,6 +25,8 @@ using holonight_packages_domain::BuildState;
 using holonight_packages_domain::FileDescriptor;
 using holonight_packages_domain::OutputKind;
 using holonight_packages_domain::PlanAction;
+using holonight_packages_domain::ProbeMode;
+using holonight_packages_domain::ServiceError;
 using holonight_packages_testing::FakeBuildsClient;
 using holonight_packages_testing::FakePackageListRefresh;
 using holonight_packages_testing::FakeTransactionService;
@@ -84,7 +86,8 @@ class BuildsControllerTest : public ::testing::Test {
   }
 
   // begin(name, intent) up to the ready page with `outputs`; the helper answers the probe with `version`.
-  void ready(const QString& name, const QString& intent, std::vector<BuildOutput> outputs, std::uint32_t version) {
+  void ready(const QString& name, const QString& intent, std::vector<BuildOutput> outputs, std::uint32_t version,
+             bool helper_exits_during_build = false) {
     service_.setVersion(version);
     BuildPlanReply planned;
     planned.summary.id = kBuild;
@@ -107,11 +110,32 @@ class BuildsControllerTest : public ::testing::Test {
     controller_.approve();
     client_.deliver();
     ASSERT_EQ(controller_.state(), QStringLiteral("building"));
+    if (helper_exits_during_build) {
+      stopHelper();
+      service_.completeProbes();
+    }
     client_.artifacts_replies.emplace_back(
         holonight_packages_domain::BuildArtifactsReply{.result = {}, .outputs = std::move(outputs)});
     client_.emitState({.build = kBuild, .state = BuildState::Ready, .reason = {}, .reason_text = {}});
     client_.deliver();
     ASSERT_EQ(controller_.state(), QStringLiteral("ready"));
+    service_.completeProbes();
+  }
+
+  void stopHelper() {
+    service_.setVersion(std::unexpected(ServiceError{.kind = ServiceError::Kind::HelperUnavailable, .failure = {}}));
+    service_.notifyOwnerChanged();
+  }
+
+  void queueBuiltFile() {
+    client_.begin_install_replies.emplace_back(
+        holonight_packages_domain::BuildBeginInstallReply{.result = {}, .files = {handle("foo")}});
+  }
+
+  void expectNoInstall() {
+    EXPECT_EQ(client_.callsStartingWith("BeginInstall"), 0U);
+    EXPECT_EQ(client_.callsStartingWith("Discard"), 0U);
+    EXPECT_TRUE(service_.calls().empty());
   }
 
   FakeBuildsClient client_;
@@ -136,6 +160,7 @@ TEST_F(BuildsControllerTest, InstalledSiblingsArePreCheckedAndSentInOnePlan) {
   client_.begin_install_replies.emplace_back(
       holonight_packages_domain::BuildBeginInstallReply{.result = {}, .files = {handle("foo"), handle("foo-libs")}});
   controller_.install();
+  service_.completeProbes();
   client_.deliver();
   EXPECT_EQ(client_.callsStartingWith("BeginInstall " + kBuild + " foo foo-libs"), 1U);
   ASSERT_EQ(service_.prepareCalls(), 1U);
@@ -145,6 +170,106 @@ TEST_F(BuildsControllerTest, InstalledSiblingsArePreCheckedAndSentInOnePlan) {
   ASSERT_TRUE(request.local.has_value());
   EXPECT_EQ(request.local->packages.size(), 2U);
   EXPECT_EQ(transactions_.title(), QStringLiteral("Install built package foo"));
+}
+
+TEST_F(BuildsControllerTest, HelperThatExitsDuringBuildIsProbedOnlyOnFinalInstall) {
+  ready(QStringLiteral("foo"), QStringLiteral("update"), {output("foo", true, true)}, 4, true);
+  ASSERT_TRUE(controller_.installEnabled());
+  EXPECT_TRUE(controller_.installDisabledReason().isEmpty());
+  const auto probes = service_.probeCalls();
+  controller_.chooseInstall();
+  controller_.cancelSelection();
+  controller_.chooseInstall();
+  EXPECT_EQ(service_.probeCalls(), probes);
+
+  controller_.install();
+  controller_.install();
+  EXPECT_EQ(controller_.stateText(), QStringLiteral("Checking the package helper…"));
+  EXPECT_FALSE(controller_.installEnabled());
+  ASSERT_EQ(service_.probeCalls(), probes + 1);
+  EXPECT_EQ(service_.probes().back(), ProbeMode::AutoStartForBuild);
+  expectNoInstall();
+
+  queueBuiltFile();
+  service_.setVersion(4U);
+  service_.notifyOwnerChanged();  // the probe activated the helper
+  service_.completeProbes();
+  client_.deliver();
+  EXPECT_EQ(client_.callsStartingWith("BeginInstall"), 1U);
+  ASSERT_EQ(service_.prepareCalls(), 1U);
+  EXPECT_EQ(service_.calls().back().request.action, PlanAction::InstallLocal);
+}
+
+TEST_F(BuildsControllerTest, HelperThatExitsDuringSelectionIsProbedAgain) {
+  ready(QStringLiteral("foo"), QStringLiteral("update"), {output("foo", true, true)}, 4);
+  controller_.chooseInstall();
+  stopHelper();  // leave its passive probe pending
+  ASSERT_TRUE(controller_.installEnabled());
+  controller_.install();
+  ASSERT_EQ(service_.probes().back(), ProbeMode::AutoStartForBuild);
+  queueBuiltFile();
+  service_.completeProbe(1, 4U);
+  service_.completeProbes();  // the older passive failure must leave the explicit result intact
+  client_.deliver();
+  EXPECT_TRUE(transactions_.localInstallAvailable());
+  EXPECT_EQ(client_.callsStartingWith("BeginInstall"), 1U);
+  EXPECT_EQ(service_.prepareCalls(), 1U);
+}
+
+TEST_F(BuildsControllerTest, FailedAndTimedOutProbesKeepSelectionForSuccessfulRetry) {
+  ready(QStringLiteral("foo"), QStringLiteral("update"), {output("foo", true, true)}, 4);
+  controller_.chooseInstall();
+  for (const auto error : {ServiceError::Kind::HelperUnavailable, ServiceError::Kind::NoReply}) {
+    controller_.install();
+    service_.completeProbe(0, std::unexpected(ServiceError{.kind = error, .failure = {}}));
+    EXPECT_EQ(controller_.noticeText(), QStringLiteral("Could not contact the package helper. Try again."));
+    EXPECT_EQ(controller_.state(), QStringLiteral("confirmingInstall"));
+    EXPECT_TRUE(controller_.installEnabled());
+    EXPECT_EQ(controller_.outputs()->selectedCount(), 1);
+    expectNoInstall();
+  }
+
+  queueBuiltFile();
+  controller_.install();
+  service_.completeProbes();
+  client_.deliver();
+  EXPECT_EQ(client_.callsStartingWith("BeginInstall"), 1U);
+  EXPECT_EQ(service_.prepareCalls(), 1U);
+}
+
+TEST_F(BuildsControllerTest, FreshProbeCanFindAnOlderHelper) {
+  ready(QStringLiteral("foo"), QStringLiteral("update"), {output("foo", true, true)}, 4);
+  controller_.chooseInstall();
+  controller_.install();
+  service_.completeProbe(0, 3U);
+  EXPECT_EQ(controller_.installDisabledReason(), QString::fromLatin1(BuildsController::kOlderHelperText));
+  EXPECT_FALSE(controller_.installEnabled());
+  const auto probes = service_.probeCalls();
+  controller_.install();
+  EXPECT_EQ(service_.probeCalls(), probes);
+  expectNoInstall();
+}
+
+TEST_F(BuildsControllerTest, BackCancelsPendingProbeAndAReopenedSelectionCanRetry) {
+  ready(QStringLiteral("foo"), QStringLiteral("update"), {output("foo", true, true)}, 4);
+  controller_.chooseInstall();
+  controller_.install();
+  const auto probes = service_.probeCalls();
+  controller_.cancelSelection();
+  controller_.chooseInstall();
+  EXPECT_EQ(service_.probeCalls(), probes);
+  EXPECT_TRUE(controller_.installEnabled());
+  controller_.install();
+  service_.completeProbe(0, 3U);  // stale reply from the first selection
+  EXPECT_EQ(controller_.stateText(), QStringLiteral("Checking the package helper…"));
+  EXPECT_TRUE(controller_.installDisabledReason().isEmpty());
+  expectNoInstall();
+
+  queueBuiltFile();
+  service_.completeProbes();
+  client_.deliver();
+  EXPECT_EQ(client_.callsStartingWith("BeginInstall"), 1U);
+  EXPECT_EQ(service_.prepareCalls(), 1U);
 }
 
 // REQ-F-052, REQ-F-053.

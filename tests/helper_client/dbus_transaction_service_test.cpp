@@ -545,6 +545,44 @@ TEST_F(DBusTransactionServiceCalls, OwnerReplacementInvalidatesCapabilityAndCann
   EXPECT_EQ(passiveVersion(), 1U);
 }
 
+TEST_F(DBusTransactionServiceCalls, ABuildProbeRejectsAReplyFromThePreviousOwner) {
+  auto& first = startFakeHelper();
+  first.setProtocolVersion(4);
+  first.holdProtocolReply();
+  const auto service = makeService();
+  Captured<VersionReply> stale;
+  service->queryProtocolVersion(ProbeMode::AutoStartForBuild, [&](VersionReply reply) { stale.reply = reply; });
+  ASSERT_TRUE(waitFor([&] { return first.propertyReads() == 1; }));
+
+  ASSERT_TRUE(helper_connection_->unregisterService(FakeHelperObject::serviceName()));
+  auto next_connection = connect(QStringLiteral("replacement"));
+  FakeHelperObject next(next_connection);
+  next.setProtocolVersion(3);
+  ASSERT_TRUE(next.start());
+  first.releaseProtocolReply();
+  ASSERT_TRUE(waitFor([&] { return stale.done(); }));
+  ASSERT_FALSE(stale.reply->has_value());
+  EXPECT_EQ(stale.reply->error().kind, ServiceError::Kind::HelperUnavailable);
+
+  Captured<VersionReply> fresh;
+  service->queryProtocolVersion(ProbeMode::AutoStartForBuild, [&](VersionReply reply) { fresh.reply = reply; });
+  ASSERT_TRUE(waitFor([&] { return fresh.done(); }));
+  ASSERT_TRUE(fresh.reply->has_value());
+  EXPECT_EQ(**fresh.reply, 3U);
+}
+
+TEST_F(DBusTransactionServiceCalls, ABuildProbeTimesOutWhenTheHelperDoesNotAnswer) {
+  auto& helper = startFakeHelper();
+  helper.holdProtocolReply();
+  const auto service = makeService({.probe_ms = 300});
+  Captured<VersionReply> version;
+  service->queryProtocolVersion(ProbeMode::AutoStartForBuild, [&](VersionReply reply) { version.reply = reply; });
+  ASSERT_TRUE(waitFor([&] { return version.done(); }));
+  ASSERT_FALSE(version.reply->has_value());
+  EXPECT_EQ(version.reply->error().kind, ServiceError::Kind::NoReply);
+  EXPECT_EQ(helper.propertyReads(), 1);
+}
+
 TEST_F(DBusTransactionServiceCalls, TheProbeReadsTheProtocolVersion) {
   FakeHelperObject& fake = startFakeHelper();
   fake.setProtocolVersion(1);

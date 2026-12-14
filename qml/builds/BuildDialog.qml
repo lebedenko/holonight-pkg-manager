@@ -64,6 +64,9 @@ Controls.Popup {
             root.hidden = true
             root.controller.cancel()
         } else if (root.hideOnly) {
+            if (root.buildState === "confirmingInstall") {
+                root.controller.cancelSelection()
+            }
             root.hidden = true
         } else {
             root.controller.close()

@@ -187,6 +187,24 @@ TEST_F(RuntimeBuildsFlow, TheConfirmationShowsFilesVersionAndNotice) {
   EXPECT_EQ(service_.prepareCalls(), 0U);
 }
 
+TEST_F(RuntimeBuildsFlow, CheckingTheHelperDisablesInstallAndLeavesBackAvailable) {
+  loadBuilds(QStringLiteral("installed"));
+  ready(QStringLiteral("foo"), {output("foo", true)});
+  ASSERT_TRUE(press("buildChooseInstallButton"));
+
+  // Invoke without draining the fake bus, so bindings can be checked while the reply is still held.
+  builds_.install();
+  QCoreApplication::processEvents();
+  EXPECT_EQ(textOf("buildStateText"), QStringLiteral("Checking the package helper…"));
+  ASSERT_NE(shown("buildInstallButton"), nullptr);
+  EXPECT_FALSE(find("buildInstallButton")->isEnabled());
+
+  ASSERT_TRUE(press("buildBackButton"));
+  EXPECT_EQ(builds_.state(), QStringLiteral("ready"));
+  EXPECT_EQ(pipeline_.callsStartingWith("BeginInstall"), 0U);
+  EXPECT_TRUE(service_.calls().empty());
+}
+
 // REQ-F-057.
 TEST_F(RuntimeBuildsFlow, NotAuthorizedKeepsTheArtifactAndOffersRetry) {
   loadBuilds(QStringLiteral("installed"));

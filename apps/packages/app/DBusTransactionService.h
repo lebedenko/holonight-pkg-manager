@@ -73,7 +73,8 @@ class DBusTransactionService final : public QObject, public holonight_packages_d
   void withConnection(std::function<void()> operation);
   void onConnected();
   void findVersionOwner(holonight_packages_domain::ProbeMode mode, VersionDone done, bool may_activate);
-  void readVersion(const QString& owner, holonight_packages_domain::ProbeMode mode, VersionDone done);
+  void readVersion(const QString& owner, holonight_packages_domain::ProbeMode mode, VersionDone done,
+                   quint64 generation, bool owner_was_unknown);
   [[nodiscard]] static QDBusMessage call(const QString& method);
   [[nodiscard]] static std::optional<QDBusMessage> localPlanMessage(
       const holonight_packages_domain::PlanRequest& request);

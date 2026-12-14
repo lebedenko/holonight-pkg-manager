@@ -165,20 +165,43 @@ bool TransactionController::requestPlan(const PlanRequest& request, HelperPlanPu
 
 bool TransactionController::localInstallAvailable() const { return helper_version_ && *helper_version_ >= 4; }
 
-void TransactionController::probeForBuild(std::function<void()> done) {
+void TransactionController::probeForBuild() { probeBuildHelper({}, {}); }
+
+void TransactionController::probeLocalInstall(std::weak_ptr<void> attempt,
+                                              holonight_packages_domain::TransactionService::VersionDone done) {
+  probeBuildHelper(std::move(attempt), std::move(done));
+}
+
+void TransactionController::probeBuildHelper(std::weak_ptr<void> attempt,
+                                             holonight_packages_domain::TransactionService::VersionDone done) {
+  const auto generation = ++probe_generation_;
+  build_probe_pending_ = true;
+  helper_observed_ = true;
   const std::weak_ptr<int> alive = alive_;
-  service_.queryProtocolVersion(holonight_packages_domain::ProbeMode::AutoStart,
-                                [this, alive, done = std::move(done)](holonight_packages_domain::VersionReply reply) {
-                                  if (alive.expired()) {
-                                    return;
-                                  }
-                                  helper_observed_ = true;
-                                  helper_version_ = reply ? std::optional{*reply} : std::nullopt;
-                                  emit changed();
-                                  if (done) {
-                                    done();
-                                  }
-                                });
+  service_.queryProtocolVersion(
+      holonight_packages_domain::ProbeMode::AutoStartForBuild,
+      [this, alive, generation, attempt = std::move(attempt),
+       done = std::move(done)](holonight_packages_domain::VersionReply reply) {
+        if (alive.expired()) {
+          return;
+        }
+        if (generation != probe_generation_) {
+          if (done && !attempt.expired()) {
+            done(std::unexpected(holonight_packages_domain::ServiceError{
+                .kind = holonight_packages_domain::ServiceError::Kind::HelperUnavailable, .failure = {}}));
+          }
+          return;
+        }
+        build_probe_pending_ = false;
+        if (done && attempt.expired()) {
+          return;
+        }
+        helper_version_ = reply ? std::optional{*reply} : std::nullopt;
+        if (done) {
+          done(std::move(reply));
+        }
+        emit changed();
+      });
 }
 
 void TransactionController::syncRows() {
@@ -518,14 +541,14 @@ bool TransactionController::keyringChanged() const {
 }
 
 void TransactionController::refreshHelper() {
-  if (!helper_observed_ || upgrade_probe_pending_) {
+  if (!helper_observed_ || upgrade_probe_pending_ || build_probe_pending_) {
     return;
   }
-  const auto generation = ++passive_probe_generation_;
+  const auto generation = ++probe_generation_;
   const std::weak_ptr<int> alive = alive_;
   service_.queryProtocolVersion(holonight_packages_domain::ProbeMode::NoAutoStart,
                                 [this, alive, generation](holonight_packages_domain::VersionReply reply) {
-                                  if (alive.expired() || generation != passive_probe_generation_) {
+                                  if (alive.expired() || generation != probe_generation_) {
                                     return;
                                   }
                                   helper_version_ = reply ? std::optional{*reply} : std::nullopt;
@@ -541,19 +564,22 @@ void TransactionController::probeHelper() {
 
 void TransactionController::probeUpgrade(UpgradeEntry entry) {
   using holonight_packages_domain::ServiceError;
-  ++passive_probe_generation_;
+  const auto generation = ++probe_generation_;
+  build_probe_pending_ = false;
   upgrade_probe_pending_ = true;
   const std::weak_ptr<int> alive = alive_;
   const auto state = flow_.state();
   service_.queryProtocolVersion(
       holonight_packages_domain::ProbeMode::AutoStart,
-      [this, alive, entry, state](holonight_packages_domain::VersionReply reply) {
+      [this, alive, entry, state, generation](holonight_packages_domain::VersionReply reply) {
         if (alive.expired()) {
           return;
         }
         upgrade_probe_pending_ = false;
-        helper_version_ = reply ? std::optional{*reply} : std::nullopt;
-        if (flow_.state() == state && !helperTooOld()) {
+        if (generation == probe_generation_) {
+          helper_version_ = reply ? std::optional{*reply} : std::nullopt;
+        }
+        if (flow_.state() == state && (!reply || *reply >= 2)) {
           const auto error =
               reply ? std::nullopt
                     : std::optional{ServiceError{.kind = ServiceError::Kind::HelperUnavailable, .failure = {}}};

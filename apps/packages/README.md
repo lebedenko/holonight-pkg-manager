@@ -46,8 +46,10 @@ Every package change of the flow is a helper plan with its own confirmation dial
    The build goes on when the GUI closes.
 5. **Plan (b).** `BeginInstall(selected)` hands the GUI read-only descriptors of the chosen built files, and the GUI
    sends them to the helper's `PrepareLocalPlan`; the helper's confirmation shows the staged versions and the trust
-   notice. `EndInstall` reports the outcome; anything but success keeps the built package for 7 days. A helper older
-   than protocol 4 disables **Install…** with "Update the package helper to install built packages".
+   notice. `EndInstall` reports the outcome; anything but success keeps the built package for 7 days. A helper
+   reporting a version below protocol 4 disables installation with "Update the package helper to install built packages".
+   Clicking **Install** in the package selection checks the helper again and can start it after it goes idle.
+   If the check fails or times out, the selection and artifacts stay available so you can click **Install** again.
 6. **Cleanup.** After an install, a failure or a cancel, `GetCleanup` names the build-only dependencies that nothing
    requires; removing them is one helper remove plan with several names. The toolchain and packages that were
    installed explicitly before the build are never offered.

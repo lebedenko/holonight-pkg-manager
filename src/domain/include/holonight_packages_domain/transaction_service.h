@@ -45,7 +45,7 @@ using VersionReply = std::expected<std::uint32_t, ServiceError>;
 
 // How a protocol probe may reach the helper: the Updates page asks without starting the helper, a click asks with it
 // (system-upgrade DESIGN D-11).
-enum class ProbeMode : std::uint8_t { NoAutoStart, AutoStart };
+enum class ProbeMode : std::uint8_t { NoAutoStart, AutoStart, AutoStartForBuild };
 
 // The port the GUI drives. Implemented by DBusTransactionService (apps/packages) and by FakeTransactionService (tests).
 // Contract: every completion callback is called exactly once, on the caller's thread, and never from inside the call

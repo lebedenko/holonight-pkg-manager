@@ -38,6 +38,13 @@ class FakeTransactionService final : public holonight_packages_domain::Transacti
   void queryIdle(const std::function<void(bool)>& done) override { done(idle); }
   bool idle = false;
 
+  void setCapabilityInvalidatedHandler(const std::function<void()>& handler) override { invalidated_ = handler; }
+  void notifyOwnerChanged() {
+    if (invalidated_) {
+      invalidated_();
+    }
+  }
+
   void setProgressHandler(ProgressHandler handler) override { progress_ = std::move(handler); }
 
   void preparePlan(const holonight_packages_domain::PlanRequest& request, PrepareDone done) override {
@@ -57,12 +64,17 @@ class FakeTransactionService final : public holonight_packages_domain::Transacti
     probes_.push_back(mode);
     probe_.push_back(std::move(done));
   }
+  // Deliver a held probe out of order when testing overlapping requests.
+  void completeProbe(std::size_t index, holonight_packages_domain::VersionReply version) {
+    auto position = probe_.begin() + static_cast<std::ptrdiff_t>(index);
+    VersionDone done = std::move(*position);
+    probe_.erase(position);
+    done(std::move(version));
+  }
   // Delivers every held probe with `version`.
   void completeProbes() {
     while (!probe_.empty()) {
-      VersionDone done = std::move(probe_.front());
-      probe_.erase(probe_.begin());
-      done(version_);
+      completeProbe(0, version_);
     }
   }
   [[nodiscard]] std::size_t probeCalls() const { return probes_.size(); }
@@ -152,6 +164,7 @@ class FakeTransactionService final : public holonight_packages_domain::Transacti
   std::vector<PrepareDone> prepare_;
   std::vector<ExecuteDone> execute_;
   std::vector<CancelDone> cancel_;
+  std::function<void()> invalidated_;
   std::vector<VersionDone> probe_;
   std::vector<holonight_packages_domain::ProbeMode> probes_;
 };
