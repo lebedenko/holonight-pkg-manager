@@ -168,11 +168,6 @@ class BuildFlow {
  private:
   void loadReviewFiles();
   void findRetained(std::vector<holonight_packages_domain::BuildSummary> builds, std::size_t index);
-  std::optional<holonight_packages_domain::BuildSummary> retained_;
-  bool helper_idle_ = false;
-  std::uint64_t review_request_ = 0;
-  bool review_text_loading_ = false;
-  bool review_text_failed_ = false;
   struct Alive {};
   template <typename T>
   using Reply = std::expected<T, holonight_packages_domain::PipelineFailure>;
@@ -214,12 +209,9 @@ class BuildFlow {
   std::function<void(const holonight_packages_domain::BuildLogLine&)> log_line_;
   std::function<void(const holonight_packages_domain::BuildAttachReply&)> log_refill_;
 
-  State state_ = State::Idle;
-  Notice notice_ = Notice::None;
   std::shared_ptr<Alive> install_probe_;
-  int generation_ = 0;
+  std::optional<holonight_packages_domain::BuildSummary> retained_;
   std::string pkgname_;
-  holonight_packages_domain::BuildKind intent_ = holonight_packages_domain::BuildKind::Install;
   std::vector<std::string> toolchain_;
   std::string notice_text_;
   holonight_packages_domain::BuildResult result_;
@@ -230,7 +222,17 @@ class BuildFlow {
   std::vector<holonight_packages_domain::BuildOutput> outputs_;
   std::vector<std::string> selected_;
   std::vector<std::string> cleanup_;
+
+  // Scalars last, to keep the class free of padding gaps.
+  std::uint64_t review_request_ = 0;
+  int generation_ = 0;
+  State state_ = State::Idle;
+  Notice notice_ = Notice::None;
   State ended_ = State::Idle;  // the end state that a cleanup offer returns to
+  holonight_packages_domain::BuildKind intent_ = holonight_packages_domain::BuildKind::Install;
+  bool helper_idle_ = false;
+  bool review_text_loading_ = false;
+  bool review_text_failed_ = false;
 };
 
 }  // namespace holonight_packages_application

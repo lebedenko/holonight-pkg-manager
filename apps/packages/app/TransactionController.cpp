@@ -178,30 +178,31 @@ void TransactionController::probeBuildHelper(std::weak_ptr<void> attempt,
   build_probe_pending_ = true;
   helper_observed_ = true;
   const std::weak_ptr<int> alive = alive_;
-  service_.queryProtocolVersion(
-      holonight_packages_domain::ProbeMode::AutoStartForBuild,
-      [this, alive, generation, attempt = std::move(attempt),
-       done = std::move(done)](holonight_packages_domain::VersionReply reply) {
-        if (alive.expired()) {
-          return;
-        }
-        if (generation != probe_generation_) {
-          if (done && !attempt.expired()) {
-            done(std::unexpected(holonight_packages_domain::ServiceError{
-                .kind = holonight_packages_domain::ServiceError::Kind::HelperUnavailable, .failure = {}}));
-          }
-          return;
-        }
-        build_probe_pending_ = false;
-        if (done && attempt.expired()) {
-          return;
-        }
-        helper_version_ = reply ? std::optional{*reply} : std::nullopt;
-        if (done) {
-          done(std::move(reply));
-        }
-        emit changed();
-      });
+  service_.queryProtocolVersion(holonight_packages_domain::ProbeMode::AutoStartForBuild,
+                                [this, alive, generation, attempt = std::move(attempt),
+                                 done = std::move(done)](holonight_packages_domain::VersionReply reply) {
+                                  if (alive.expired()) {
+                                    return;
+                                  }
+                                  if (generation != probe_generation_) {
+                                    if (done && !attempt.expired()) {
+                                      done(std::unexpected(holonight_packages_domain::ServiceError{
+                                          .kind = holonight_packages_domain::ServiceError::Kind::HelperUnavailable,
+                                          .failure = {},
+                                      }));
+                                    }
+                                    return;
+                                  }
+                                  build_probe_pending_ = false;
+                                  if (done && attempt.expired()) {
+                                    return;
+                                  }
+                                  helper_version_ = reply ? std::optional{*reply} : std::nullopt;
+                                  if (done) {
+                                    done(std::move(reply));
+                                  }
+                                  emit changed();
+                                });
 }
 
 void TransactionController::syncRows() {
