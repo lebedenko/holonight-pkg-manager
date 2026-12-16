@@ -136,6 +136,7 @@ void BatchFlow::changeState(State next, Notice notice) {
 
 void BatchFlow::reset() {
   install_probe_.reset();
+  pending_cleanup_.clear();
   ++generation_;  // replies for the previous batch are ignored
   state_ = State::Idle;
   notice_ = Notice::None;
@@ -230,7 +231,11 @@ void BatchFlow::follow() {
     case BatchState::Reviewing:
       if (state_ == State::Preparing) {
         const auto first = std::ranges::find(batch_.members, MemberState::Pending, &MemberSummary::state);
-        enterReview(static_cast<std::size_t>(first - batch_.members.begin()));
+        if (first == batch_.members.end()) {
+          changeState(State::Summary);
+        } else {
+          enterReview(static_cast<std::size_t>(first - batch_.members.begin()));
+        }
         return;
       }
       break;
@@ -272,27 +277,64 @@ void BatchFlow::onLogLine(const BuildLogEvent& event) {
 }
 
 void BatchFlow::reattach() {
-  batches_.list(guarded<std::vector<BatchSummary>>([this](Reply<std::vector<BatchSummary>> batches) {
-    if (!batches) {
-      return;
-    }
+  const auto recovery = ++recovery_;
+  batches_.list(guarded<std::vector<BatchSummary>>([this, recovery](Reply<std::vector<BatchSummary>> batches) {
+    if (!batches || recovery != recovery_) return;
     if (!batch_.id.empty()) {
       const auto ours = std::ranges::find(*batches, batch_.id, &BatchSummary::id);
       if (ours != batches->end()) {
         resume(*ours);
+      } else {
+        batches_.get(batch_.id, guarded<BatchGetReply>([this, recovery](Reply<BatchGetReply> reply) {
+                       if (recovery != recovery_) return;
+                       if (!reply) {
+                         failCall(reply.error());
+                         return;
+                       }
+                       if (!reply->result.ok() || reply->batch.id != batch_.id) {
+                         reset();
+                         changeState(State::Ended, Notice::Unavailable);
+                         return;
+                       }
+                       resume(reply->batch);
+                     }));
       }
       return;
     }
-    if (state_ != State::Idle) {
-      return;
+    if (state_ != State::Idle) return;
+    pending_cleanup_.clear();
+    for (const auto& batch : *batches) {
+      if (batch.state != BatchState::Ended) {
+        pending_cleanup_.clear();
+        resume(batch);
+        return;
+      }
+      if (!batch.build_only.empty() &&
+          std::ranges::find(pending_cleanup_, batch.id, &BatchSummary::id) == pending_cleanup_.end()) {
+        pending_cleanup_.push_back(batch);
+      }
     }
-    // The service lists the newest first; an ended batch is shown only to the flow that followed it.
-    const auto open =
-        std::ranges::find_if(*batches, [](const BatchSummary& batch) { return batch.state != BatchState::Ended; });
-    if (open != batches->end()) {
-      resume(*open);
-    }
+    nextCleanup();
   }));
+}
+
+void BatchFlow::nextCleanup() {
+  if (pending_cleanup_.empty()) return;
+  auto candidate = std::move(pending_cleanup_.front());
+  pending_cleanup_.erase(pending_cleanup_.begin());
+  const auto id = candidate.id;
+  batches_.cleanup(id, guarded<std::vector<std::string>>([this, recovery = recovery_, candidate = std::move(candidate)](
+                                                             Reply<std::vector<std::string>> names) {
+                     if (recovery != recovery_ || (state_ != State::Idle && state_ != State::Ended)) return;
+                     if (!names || names->empty()) {
+                       nextCleanup();
+                       return;
+                     }
+                     batch_ = candidate;
+                     ended_offered_ = true;
+                     cleanup_ = std::move(*names);
+                     changeState(State::Cleanup);
+                   }));
 }
 
 void BatchFlow::resume(const BatchSummary& batch) {
@@ -1201,6 +1243,7 @@ void BatchFlow::dismissCleanup() {
   batches_.dismissCleanup(batch_.id, [](const Reply<void>&) {});
   cleanup_.clear();
   changeState(State::Ended, notice_);
+  nextCleanup();
 }
 
 // Closing the dialog before the builds ends the batch and approves nothing; once the builds run, the batch goes on in
@@ -1218,6 +1261,10 @@ void BatchFlow::close() {
     return;
   }
   if (state_ == State::Cleanup) {
+    if (!pending_cleanup_.empty()) {
+      dismissCleanup();
+      return;
+    }
     dismissCleanup();
   }
   reset();

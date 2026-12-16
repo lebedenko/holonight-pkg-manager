@@ -138,4 +138,16 @@ TEST_F(RuntimeBatchInstall, TheCleanupOfferMakesNoRemoveCallBeforeItsConfirmatio
   EXPECT_EQ(service_.calls().back().request.names, std::vector<std::string>{"cmake"});
 }
 
+TEST_F(RuntimeBatchInstall, RestoredCleanupNeedsConfirmation) {
+  auto ended = batchOf(BatchState::Ended, {member("one", MemberState::Failed)});
+  ended.build_only = {"cmake"};
+  batches_.cleanup_replies.emplace_back(std::vector<std::string>{"cmake"});
+  reattached(ended);
+  EXPECT_TRUE(showsLabel("batchCleanup", QStringLiteral("cmake")));
+}
+
+TEST_F(RuntimeBatchInstall, RestoredReviewShowsDecisions) {
+  reattached(batchOf(BatchState::Reviewing, {member("one", MemberState::Approved)}));
+  EXPECT_TRUE(showsLabel("batchSummaryApproved", QStringLiteral("one")));
+}
 }  // namespace

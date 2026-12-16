@@ -529,6 +529,7 @@ TEST_F(PackagedBatchesDbusTest, ARecordedBatchEndsBeforeAnyRequestIsServed) {
   });
   ASSERT_TRUE(batch_store_->saveBatch(recorded).has_value());
   batchService();
+  EXPECT_TRUE(batchList().empty());
   const auto ended = get(recorded.id);
   EXPECT_EQ(ended.state, BatchState::Ended);
   EXPECT_EQ(ended.reason, BuildReason::ServiceRestarted);

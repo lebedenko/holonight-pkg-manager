@@ -818,3 +818,7 @@ Rationale: group A is the only change to a privileged process, so it is small, t
 - Group D changes `BuildEngine`: the whole 4b `test_holonight_packages_builds` set must stay green before the batch tests are added.
 - No test reaches a remote host; `file://` fixtures, fake `systemd-run`, fakes and fixture roots only. D-Bus tests run on a private `dbus-daemon --session` and send no auto-start call (REQ-C-005).
 - A change to this design that adds a D-Bus member, adds a helper code, changes a JSON schema field or moves a component between targets needs this document updated in the same commit. Phase 4a and 4b documents are not edited.
+
+### Reattachment and cleanup recovery
+
+A followed batch missing from List is retrieved with Get, including an ended result without cleanup. A missing record clears progress. Reviewing resumes at the first pending decision or at Summary when all decisions are recorded. Fresh attachment prefers an open batch. Otherwise the GUI rechecks distinct ended offers newest first through GetCleanup, skipping empty answers. Each removal still needs confirmation. Newer attachment attempts supersede outstanding recovery reads.

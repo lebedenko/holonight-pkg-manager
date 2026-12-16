@@ -669,5 +669,58 @@ TEST_F(BatchFlowTest, ClosingTheReviewCancelsTheBatch) {
   EXPECT_EQ(flow.state(), State::Ended);
 }
 
+TEST_F(BatchFlowTest, MissingFromListFetchesResultOrClearsProgress) {
+  batches.list_replies.emplace_back(
+      std::vector{batchOf(BatchState::Building, {member("one", MemberState::Building)}, "one")});
+  flow.reattach();
+  deliver();
+  batches.get_replies.emplace_back(
+      BatchGetReply{.result = {}, .batch = batchOf(BatchState::Ended, {member("one", MemberState::Failed)})});
+  flow.reattach();
+  deliver();
+  EXPECT_EQ(flow.state(), State::Ended);
+  EXPECT_TRUE(flow.attachedBuild().empty());
+  EXPECT_EQ(flow.batch().members.front().state, MemberState::Failed);
+  flow.close();
+  built({member("one", MemberState::Built)});
+  flow.reattach();
+  deliver();
+  EXPECT_FALSE(flow.active());
+  EXPECT_EQ(flow.notice(), Notice::Unavailable);
+}
+
+TEST_F(BatchFlowTest, LatestRecoveryRestoresDecisions) {
+  batches.list_replies.emplace_back(std::vector{batchOf(BatchState::Building, {})});
+  flow.reattach();
+  batches.list_replies.emplace_back(std::vector{
+      batchOf(BatchState::Reviewing, {member("one", MemberState::Approved), member("two", MemberState::Dropped)})});
+  flow.reattach();
+  deliver();
+  EXPECT_EQ(flow.state(), State::Summary);
+  EXPECT_EQ(batches.callsStartingWith("Decide"), 0U);
+  EXPECT_THAT(builds.calls, IsEmpty());
+}
+
+TEST_F(BatchFlowTest, RechecksEachDistinctCleanupInListOrder) {
+  auto first = batchOf(BatchState::Ended, {});
+  first.build_only = {"old"};
+  auto second = first;
+  second.id = std::string(32, 'c');
+  auto third = first;
+  third.id = std::string(32, 'd');
+  batches.list_replies.emplace_back(std::vector{first, second, second, third});
+  batches.cleanup_replies.emplace_back(std::vector<std::string>{});
+  batches.cleanup_replies.emplace_back(std::vector<std::string>{"cmake"});
+  batches.cleanup_replies.emplace_back(std::vector<std::string>{"make"});
+  flow.reattach();
+  deliver();
+  EXPECT_EQ(flow.batch().id, second.id);
+  EXPECT_THAT(flow.cleanupNames(), ElementsAre("cmake"));
+  flow.dismissCleanup();
+  deliver();
+  EXPECT_EQ(flow.batch().id, third.id);
+  EXPECT_THAT(flow.cleanupNames(), ElementsAre("make"));
+  EXPECT_THAT(helper.calls, IsEmpty());
+}
 }  // namespace
 }  // namespace holonight_packages_application
