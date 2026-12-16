@@ -11,6 +11,7 @@
 
 #include <gtest/gtest.h>
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -385,6 +386,42 @@ TEST_F(BuildsControllerTest, ABuildPlanEndsWhenItsDialogClosesWithItsLastResult)
   transactions_.dismiss();
   ASSERT_EQ(ends.size(), 2U);
   EXPECT_EQ(ends.back(), HelperPlanEnd::Busy);
+}
+
+// aur-bulk-update T-035 (DESIGN 5.4 step 8): the failure that ended a plan is readable inside its `done`, with the
+// names the helper gave, and is empty after a success.
+TEST_F(BuildsControllerTest, TheLastFailureHoldsTheRejectionInsideDoneAndIsEmptyAfterASuccess) {
+  using holonight_packages_application::HelperPlanEnd;
+  using holonight_packages_application::HelperPlanPurpose;
+  using holonight_packages_domain::TransactionErrorCode;
+  using holonight_packages_domain::TransactionFailure;
+  const holonight_packages_domain::PlanRequest remove{.action = PlanAction::Remove, .names = {"cmake"}};
+  std::optional<TransactionFailure> seen;
+  std::optional<HelperPlanEnd> ended;
+  const auto record = [&](HelperPlanEnd end) {
+    ended = end;
+    seen = transactions_.lastFailure();
+  };
+
+  ASSERT_TRUE(transactions_.requestPlan(remove, HelperPlanPurpose::Cleanup, record));
+  ASSERT_TRUE(service_.completePrepare(FakeTransactionService::refusal(TransactionErrorCode::FileConflicts, {"two"})));
+  transactions_.dismiss();
+  ASSERT_EQ(ended, HelperPlanEnd::Refused);
+  ASSERT_TRUE(seen.has_value());
+  EXPECT_EQ(seen->code, TransactionErrorCode::FileConflicts);
+  EXPECT_EQ(seen->names, std::vector<std::string>{"two"});
+
+  ended.reset();
+  ASSERT_TRUE(transactions_.requestPlan(remove, HelperPlanPurpose::Cleanup, record));
+  EXPECT_FALSE(transactions_.lastFailure().has_value());  // a new plan starts clean
+  holonight_packages_domain::ResolvedPlan plan;
+  plan.action = PlanAction::Remove;
+  ASSERT_TRUE(service_.completePrepare(FakeTransactionService::previewOf("plan-2", plan)));
+  transactions_.confirm();
+  ASSERT_TRUE(service_.completeExecute(holonight_packages_domain::ExecutionResult::succeeded()));
+  transactions_.dismiss();
+  ASSERT_EQ(ended, HelperPlanEnd::Succeeded);
+  EXPECT_FALSE(seen.has_value());
 }
 
 }  // namespace

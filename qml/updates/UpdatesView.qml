@@ -20,6 +20,8 @@ Item {
     property ExternalUpdatesModel externalUpdates: null
     // Optional (aur-build-workflow): Update of an external item through a build; null hides it.
     property BuildsController buildsController: null
+    // Optional (aur-bulk-update): "Update all AUR packages" on the AUR group; null hides it.
+    property BatchController batchController: null
 
     property bool active: visible
 
@@ -186,6 +188,7 @@ Item {
             sourceComponent: ExternalUpdateGroups {
                 model: root.externalUpdates
                 buildsController: root.buildsController
+                batchController: root.batchController
             }
         }
     }

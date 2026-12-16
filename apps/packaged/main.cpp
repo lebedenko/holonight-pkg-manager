@@ -279,6 +279,7 @@ int main(int argc, char* argv[]) {
           .installed =
               std::make_shared<holonight_packages_backends::AlpmInstallStateSource>(root, dbpath.toStdString()),
           .reader = std::make_shared<holonight_packages_backends::AlpmBuiltPackageReader>(root, dbpath.toStdString()),
+          .compare = holonight_packages_backends::alpmVersionCompare,
       },
       bus);
 

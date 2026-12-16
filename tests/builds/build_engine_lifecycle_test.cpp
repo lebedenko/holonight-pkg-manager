@@ -315,5 +315,35 @@ TEST(BuildEngineLifecycleTest, OneJournalLinePerStateChangeWithIdAndReason) {
                                  "build " + build + " pkgbase=tool state=failed outcome=failed reason=timed_out"));
 }
 
+// aur-bulk-update T-016, REQ-F-035, REQ-F-036: a parked member is cancelled with its reason, without a unit stop.
+TEST(BuildEngineLifecycleTest, AParkedMemberIsCancelledWithItsReason) {
+  BuildEngineRig rig;
+  rig.recipe("tool");
+  rig.installed->install("tool");
+  std::optional<PlanReply> planned;
+  rig.engine().plan(
+      "tool", BuildKind::Update, [&](PlanReply reply) { planned = std::move(reply); }, BatchTag{buildIdOf(900)});
+  ASSERT_TRUE(QTest::qWaitFor([&] { return planned.has_value(); }, 30000));
+  ASSERT_TRUE(planned->result.ok());
+  const std::string build = planned->build->id;
+  ASSERT_TRUE(std::filesystem::exists(rig.work(build)));
+  EXPECT_TRUE(rig.engine().cancel(build, BuildReason::SkippedByUser).ok());
+  EXPECT_FALSE(std::filesystem::exists(rig.work(build)));
+  EXPECT_EQ(rig.record(build)->state, BuildState::Cancelled);
+  EXPECT_EQ(rig.record(build)->reason, BuildReason::SkippedByUser);
+  EXPECT_TRUE(rig.units->stops.empty());
+}
+
+// aur-bulk-update T-016, REQ-F-043, REQ-F-044: the cleanup filter over any recorded names.
+TEST(BuildEngineLifecycleTest, CleanupOfKeepsOnlyUnrequiredDependenciesOutsideTheToolchain) {
+  BuildEngineRig rig;
+  rig.installed->install("cmake", "3.0-1", true);
+  rig.installed->install("ninja", "1.0-1", true);
+  rig.installed->packages["ninja"].required_by = {"app"};
+  rig.installed->install("meson", "1.0-1", false);  // explicit
+  rig.installed->install("make", "4.0-1", true);    // a base-devel member
+  EXPECT_THAT(rig.engine().cleanupOf({"cmake", "ninja", "meson", "make", "gone", "cmake"}), ElementsAre("cmake"));
+}
+
 }  // namespace
 }  // namespace holonight_packages_build_runner

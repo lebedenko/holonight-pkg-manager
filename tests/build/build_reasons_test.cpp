@@ -65,5 +65,30 @@ TEST(BuildReasonsTest, FailureLinesMapToDiskSpaceAndSourceDownload) {
   EXPECT_EQ(failureLineReason(""), std::nullopt);
 }
 
+// aur-bulk-update T-007: the SPEC's verbatim batch texts (REQ-F-010, REQ-F-022, REQ-F-031, REQ-F-035, REQ-F-036).
+TEST(BuildReasonsTest, TheBatchSpecTextsAreExact) {
+  EXPECT_EQ(buildReasonText(BuildReason::SkippedByUser), "skipped by the user");
+  EXPECT_EQ(buildReasonText(BuildReason::BatchCancelled), "batch cancelled");
+  EXPECT_EQ(buildReasonText(BuildReason::ReviewTimedOut), "review timed out");
+  EXPECT_EQ(buildReasonText(BuildReason::BatchRunning), "a batch update is running");
+  EXPECT_EQ(lowerFirst(buildReasonText(BuildReason::Busy)), "another build is running");
+  EXPECT_EQ(lowerFirst(buildReasonText(BuildReason::ArtifactWaiting)),
+            "a built package is waiting to be installed or discarded");
+  EXPECT_EQ(buildReasonText(BuildReason::BatchDependency,
+                            {.name = "foo", .repository = {}, .names = {"bar"}, .detail = "bar >= 2"}),
+            "needs bar >= 2, which this batch is updating; update bar first, then foo");
+  EXPECT_THAT(buildReasonText(BuildReason::BatchTooLarge), HasSubstr("16"));
+}
+
+// The 4b ordinals did not move: the batch codes are appended after NotText.
+TEST(BuildReasonsTest, TheExistingOrdinalsDidNotMove) {
+  EXPECT_EQ(static_cast<int>(BuildReason::AurDisabled), 1);
+  EXPECT_EQ(static_cast<int>(BuildReason::Busy), 13);
+  EXPECT_EQ(static_cast<int>(BuildReason::ServiceRestarted), 31);
+  EXPECT_EQ(static_cast<int>(BuildReason::NotText), 37);
+  EXPECT_EQ(static_cast<int>(BuildReason::BatchRunning), 38);
+  EXPECT_EQ(static_cast<std::size_t>(BuildReason::Cancelled) + 1, kBuildReasonCount);
+}
+
 }  // namespace
 }  // namespace holonight_packages_build

@@ -3,6 +3,7 @@
 #include "holonight_packages_application/build_flow.h"
 
 #include "fake_builds_client.h"
+#include "fake_helper_plans.h"
 
 #include <functional>
 #include <gmock/gmock.h>
@@ -35,49 +36,7 @@ const std::string kBuild(32, 'a');
 const std::string kCommit(40, 'c');
 constexpr const char* kNotice = "AUR packages are user-written build recipes.";
 
-class FakeHelperPlans final : public HelperPlans {
- public:
-  struct Call {
-    PlanRequest request;
-    HelperPlanPurpose purpose;
-    std::function<void(HelperPlanEnd)> done;
-  };
-
-  bool requestPlan(const PlanRequest& request, HelperPlanPurpose purpose,
-                   std::function<void(HelperPlanEnd)> done) override {
-    calls.push_back({.request = request, .purpose = purpose, .done = std::move(done)});
-    return true;
-  }
-  [[nodiscard]] bool localInstallAvailable() const override { return local_install; }
-
-  [[nodiscard]] bool localInstallUnsupported() const override { return !local_install; }
-  void probeLocalInstall(std::weak_ptr<void> attempt,
-                         holonight_packages_domain::TransactionService::VersionDone done) override {
-    probe_attempt = std::move(attempt);
-    probe_done = std::move(done);
-  }
-  void completeProbe() {
-    ASSERT_FALSE(probe_attempt.expired());
-    auto done = std::move(probe_done);
-    done(local_install ? 4U : 3U);
-  }
-
-  std::weak_ptr<void> probe_attempt;
-  holonight_packages_domain::TransactionService::VersionDone probe_done;
-
-  // Ends the last requested plan.
-  void finish(HelperPlanEnd end) {
-    ASSERT_FALSE(calls.empty());
-    auto done = calls.back().done;
-    done(end);
-  }
-  [[nodiscard]] std::size_t count(HelperPlanPurpose purpose) const {
-    return static_cast<std::size_t>(std::ranges::count(calls, purpose, &Call::purpose));
-  }
-
-  std::vector<Call> calls;
-  bool local_install = true;
-};
+using holonight_packages_testing::FakeHelperPlans;
 
 BuildPlanReply planOk(std::vector<std::string> missing_official = {}) {
   BuildPlanReply reply;

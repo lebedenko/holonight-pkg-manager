@@ -2,6 +2,7 @@
 
 #include "BuildsProtocol.h"
 #include "DBusOwnerTracker.h"
+#include "DBusPipelineReplies.h"
 
 #include <QDBusArgument>
 #include <QDBusPendingCallWatcher>
@@ -9,7 +10,6 @@
 #include <QMetaObject>
 #include <QVariantMap>
 
-#include <fcntl.h>
 #include <memory>
 #include <utility>
 
@@ -35,67 +35,10 @@ QString interfaceName() {
 
 QString text(const std::string& value) { return QString::fromStdString(value); }
 
-// Why a call has no reply: a timeout is an unknown outcome; a missing service or interface is "unavailable"; anything
-// else (InvalidArgument, a signature the decoder refuses) is a bad response.
-PipelineFailure failureOf(const QDBusMessage& reply) {
-  const QString name = reply.errorName();
-  if (name == u"org.freedesktop.DBus.Error.NoReply" || name == u"org.freedesktop.DBus.Error.Timeout" ||
-      name == u"org.freedesktop.DBus.Error.TimedOut") {
-    return PipelineFailure::Timeout;
-  }
-  if (name == u"org.freedesktop.DBus.Error.ServiceUnknown" || name == u"org.freedesktop.DBus.Error.NameHasNoOwner" ||
-      name == u"org.freedesktop.DBus.Error.UnknownObject" || name == u"org.freedesktop.DBus.Error.UnknownInterface" ||
-      name == u"org.freedesktop.DBus.Error.UnknownMethod" || name == u"org.freedesktop.DBus.Error.Disconnected") {
-    return PipelineFailure::Unavailable;
-  }
-  return PipelineFailure::BadResponse;
-}
-
-// The reply as a decoded value; a decoder error is BadResponse.
-template <typename T, typename Decode>
-std::expected<T, PipelineFailure> decoded(const QDBusMessage& reply, Decode decode) {
-  if (reply.type() != QDBusMessage::ReplyMessage) {
-    return std::unexpected(failureOf(reply));
-  }
-  auto value = decode(reply.arguments());
-  if (!value) {
-    return std::unexpected(PipelineFailure::BadResponse);
-  }
-  return T(std::move(*value));
-}
-
-std::expected<void, PipelineFailure> emptyReply(const QDBusMessage& reply) {
-  if (reply.type() != QDBusMessage::ReplyMessage) {
-    return std::unexpected(failureOf(reply));
-  }
-  return {};
-}
-
-// BeginInstall: each descriptor is duplicated into a FileDescriptor that the GUI owns (close-on-exec); the Qt holder
-// closes its own copy with the reply.
-std::expected<BuildBeginInstallReply, PipelineFailure> beginInstallReply(const QDBusMessage& reply) {
-  auto data = decoded<builds_wire::BeginInstallData>(reply, builds_wire::beginInstallFromArguments);
-  if (!data) {
-    return std::unexpected(data.error());
-  }
-  BuildBeginInstallReply result{.result = data->result, .files = {}};
-  result.files.reserve(data->files.size());
-  for (const auto& file : data->files) {
-    const int copy = file.descriptor.isValid() ? ::fcntl(file.descriptor.fileDescriptor(), F_DUPFD_CLOEXEC, 0) : -1;
-    if (copy < 0) {
-      return std::unexpected(PipelineFailure::BadResponse);
-    }
-    result.files.push_back({
-        .pkgname = file.pkgname,
-        .pkgbase = file.pkgbase,
-        .version = file.version,
-        .arch = file.arch,
-        .sha256 = file.sha256,
-        .descriptor = std::make_shared<const holonight_packages_domain::FileDescriptor>(copy),
-    });
-  }
-  return result;
-}
+using pipeline_replies::beginInstallReply;
+using pipeline_replies::decoded;
+using pipeline_replies::emptyReply;
+using pipeline_replies::resultReply;
 
 }  // namespace
 
@@ -148,9 +91,7 @@ void DBusBuildsClient::setAvailable(bool available) {
     return;
   }
   available_ = available;
-  if (events_.availability_changed) {
-    events_.availability_changed(available);
-  }
+  emitAvailability(available);
 }
 
 QDBusMessage DBusBuildsClient::methodCall(const QString& method, const QVariantList& arguments) const {
@@ -239,12 +180,6 @@ void DBusBuildsClient::reviewText(const holonight_packages_domain::BuildRef& bui
       std::move(done));
 }
 
-namespace {
-std::expected<BuildResult, PipelineFailure> resultReply(const QDBusMessage& reply) {
-  return decoded<BuildResult>(reply, builds_wire::resultFromArguments);
-}
-}  // namespace
-
 void DBusBuildsClient::approve(const holonight_packages_domain::BuildRef& build, const std::string& commit,
                                Done<BuildResult> done) {
   call<BuildResult>(QStringLiteral("Approve"), {text(build), text(commit)}, timeouts_.status_ms, false, resultReply,
@@ -326,20 +261,20 @@ void DBusBuildsClient::dismissCleanup(const holonight_packages_domain::BuildRef&
 }
 
 void DBusBuildsClient::onStateChanged(const QDBusMessage& message) {
-  if (message.service() != tracker_->owner() || !events_.state_changed) {
+  if (message.service() != tracker_->owner()) {
     return;
   }
   if (auto change = builds_wire::stateChangedFromArguments(message.arguments())) {
-    events_.state_changed(*change);
+    emitStateChanged(*change);
   }
 }
 
 void DBusBuildsClient::onLogLine(const QDBusMessage& message) {
-  if (message.service() != tracker_->owner() || !events_.log_line) {
+  if (message.service() != tracker_->owner()) {
     return;
   }
   if (auto line = builds_wire::logLineFromArguments(message.arguments())) {
-    events_.log_line(*line);
+    emitLogLine(*line);
   }
 }
 

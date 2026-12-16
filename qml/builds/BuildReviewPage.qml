@@ -60,15 +60,26 @@ ColumnLayout {
         Layout.minimumHeight: 160
 
         ReviewFileList {
-            controller: root.controller
+            files: root.controller.reviewFiles
+            shownIndex: root.controller.reviewIndex
+            diffReview: root.controller.reviewKind === "diff"
             Layout.preferredWidth: 220
             Layout.fillHeight: true
+
+            onFileRequested: (index, diff) => root.controller.showReviewFile(index, diff)
         }
 
         ReviewTextView {
-            controller: root.controller
+            text: root.controller.reviewText
+            diff: root.controller.reviewDiff
+            truncated: root.controller.reviewTextTruncated
+            loading: root.controller.reviewTextLoading
+            failed: root.controller.reviewTextFailed
             Layout.fillWidth: true
             Layout.fillHeight: true
+
+            onFullTextRequested: root.controller.showFullText()
+            onRetryRequested: root.controller.retryReviewText()
         }
     }
 

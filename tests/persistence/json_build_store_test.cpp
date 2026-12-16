@@ -292,6 +292,58 @@ TEST_F(JsonBuildStoreTest, PruningNeverTouchesARunningReadyOrInstallingBuild) {
   EXPECT_TRUE(std::filesystem::exists(store.logPath(idOf(3))));  // installing
 }
 
+// aur-bulk-update T-013, REQ-F-032, REQ-C-009: the additive batch key and the retention of an open batch.
+TEST_F(JsonBuildStoreTest, ABatchKeyRoundTripsAndARecordWithoutItIsASingleBuild) {
+  JsonBuildStore store(state_);
+  BuildRecord member = record(1, BuildState::Failed, 100);
+  member.batch = idOf(77);
+  ASSERT_TRUE(store.saveBuild(member).has_value());
+  EXPECT_EQ(store.loadBuild(member.id), member);
+
+  // A 4b file (no "batch" key, schema version 1) is still read, as a single build.
+  std::filesystem::create_directories(state_ / "builds");
+  std::string file = readAll(state_ / "builds" / (member.id + ".json"));
+  const auto key = file.find(",\"batch\":");
+  ASSERT_NE(key, std::string::npos);
+  const auto close = file.find('"', file.find(':', key) + 2);
+  file.erase(key, close + 1 - key);
+  std::ofstream(state_ / "builds" / (idOf(2) + ".json")) << [&] {
+    std::string copy = file;
+    copy.replace(copy.find(idOf(1)), 32, idOf(2));
+    return copy;
+  }();
+  const auto single = store.loadBuild(idOf(2));
+  ASSERT_TRUE(single.has_value());
+  EXPECT_TRUE(single->batch.empty());
+
+  BuildRecord bad = record(3, BuildState::Failed, 100);
+  bad.batch = "not-a-batch";
+  EXPECT_FALSE(store.saveBuild(bad).has_value());
+}
+
+TEST_F(JsonBuildStoreTest, TheLogOfAMemberOfAnOpenBatchSurvivesTwelveLaterBuilds) {
+  JsonBuildStore store(state_);
+  const std::string openBatch = idOf(500);
+  store.setRetainedBatch([&](std::string_view batch) { return batch == openBatch; });
+  BuildRecord member = record(1, BuildState::Failed, 10);
+  member.batch = openBatch;
+  ASSERT_TRUE(store.saveBuild(member).has_value());
+  ASSERT_TRUE(store.createLog(member.id).has_value());
+  BuildRecord closedMember = record(2, BuildState::Failed, 11);
+  closedMember.batch = idOf(501);
+  ASSERT_TRUE(store.saveBuild(closedMember).has_value());
+  ASSERT_TRUE(store.createLog(closedMember.id).has_value());
+  for (int number = 3; number <= 14; ++number) {
+    ASSERT_TRUE(store.saveBuild(record(number, BuildState::Failed, 1000 + number)).has_value());
+    ASSERT_TRUE(store.createLog(idOf(number)).has_value());
+  }
+  store.prune();
+  EXPECT_TRUE(std::filesystem::exists(store.logPath(member.id)));
+  EXPECT_TRUE(store.loadBuild(member.id).has_value());
+  EXPECT_FALSE(std::filesystem::exists(store.logPath(closedMember.id)));
+  EXPECT_FALSE(store.loadBuild(closedMember.id).has_value());
+}
+
 TEST(StateLocationsTest, StateDirFollowsXdgThenHome) {
   const auto env = [](const std::map<std::string, std::string>& values) {
     return [values](std::string_view name) -> std::optional<std::string> {
@@ -307,6 +359,7 @@ TEST(StateLocationsTest, StateDirFollowsXdgThenHome) {
   EXPECT_EQ(locations->artifacts(), "/h/.cache/holonight-packages/artifacts");
   EXPECT_EQ(locations->work(), "/h/.cache/holonight-packages/builds");
   EXPECT_EQ(locations->approvals(), "/h/.local/state/holonight-packages/approvals");
+  EXPECT_EQ(locations->batches(), "/h/.local/state/holonight-packages/batches");
   EXPECT_FALSE(ensurePrivateDirectory("/h/a", "/h/b").has_value());
 }
 

@@ -121,6 +121,46 @@ std::string buildReasonText(BuildReason reason, const ReasonArguments& arguments
       return "Unknown build";
     case BuildReason::NotText:
       return "This file is not text";
+    // The batch texts that the SPEC quotes are verbatim and lower case: the GUI shows them after a label.
+    case BuildReason::BatchRunning:
+      return "a batch update is running";
+    case BuildReason::BatchMember:
+      return "This build belongs to a batch update";
+    case BuildReason::BatchTooLarge:
+      return "A batch holds at most 16 packages and 16 package files";
+    case BuildReason::NotCandidate:
+      return quoted(arguments.name) + " is not an installed AUR package with an update";
+    case BuildReason::BatchDependency:
+      return "needs " + clean(arguments.detail) + ", which this batch is updating; update " + joined(arguments.names) +
+             " first, then " + clean(arguments.name);
+    case BuildReason::NoInstalledOutput:
+      return "None of the installed packages of " + quoted(arguments.name) + " is built by its recipe any more";
+    case BuildReason::SkippedByUser:
+      return "skipped by the user";
+    case BuildReason::BatchCancelled:
+      return "batch cancelled";
+    case BuildReason::DroppedByUser:
+      return "dropped by the user";
+    case BuildReason::ReviewTimedOut:
+      return "review timed out";
+    case BuildReason::ToolchainDeclined:
+    case BuildReason::ToolchainFailed:
+      return "The toolchain was not installed";
+    case BuildReason::DependenciesDeclined:
+    case BuildReason::DependenciesFailed:
+      return "The build dependencies were not installed";
+    case BuildReason::NoApprovedMembers:
+      return "No package was approved";
+    case BuildReason::NothingToDo:
+      return "No package can be updated";
+    case BuildReason::NothingBuilt:
+      return "No package was built";
+    case BuildReason::UndecidedMembers:
+      return "Every package needs a decision first";
+    case BuildReason::Installed:
+      return "The packages were installed";
+    case BuildReason::Cancelled:
+      return "Cancelled";
   }
   return {};
 }

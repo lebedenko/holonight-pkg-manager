@@ -7,17 +7,22 @@ import Holonight.Core
 import HolonightPackages
 
 // REQ-F-022: the trust notice before the review. The text is the AUR source descriptor's (ListSources), never QML's.
+// Shared by the build and the batch dialog (aur-bulk-update REQ-F-023).
 ColumnLayout {
     id: root
 
-    required property BuildsController controller
+    property string title
+    property string notice
+
+    signal cancelRequested()
+    signal continueRequested()
 
     spacing: 12
 
     HnLabel {
         objectName: "buildTitle"
         role: HnTypographyRole.Title
-        rawText: root.controller.title
+        rawText: root.title
         wrapMode: Text.WrapAnywhere
         color: HoloniightPalette.textPrimary
         Layout.fillWidth: true
@@ -40,7 +45,7 @@ ColumnLayout {
             objectName: "buildTrustNotice"
             width: scroll.availableWidth
             role: HnTypographyRole.Body
-            rawText: root.controller.trustNotice
+            rawText: root.notice
             wrapMode: Text.Wrap
             color: HoloniightPalette.warning
         }
@@ -57,14 +62,14 @@ ColumnLayout {
         Controls.Button {
             objectName: "buildCloseButton"
             text: qsTr("Cancel")
-            onClicked: root.controller.close()
+            onClicked: root.cancelRequested()
         }
 
         Controls.Button {
             objectName: "buildContinueButton"
             highlighted: true
             text: qsTr("Continue to the review")
-            onClicked: root.controller.continueAfterNotice()
+            onClicked: root.continueRequested()
         }
     }
 }

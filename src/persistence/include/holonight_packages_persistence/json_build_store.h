@@ -41,6 +41,10 @@ class JsonBuildStore final : public holonight_packages_domain::BuildStore {
 
   void prune() override;
 
+  // aur-bulk-update DESIGN 4.3 (D-C8): the record and the log of a member of a batch for which `retained` answers
+  // true are never pruned (an open batch, or one whose cleanup offer is still open). Unset: no batch is retained.
+  void setRetainedBatch(std::function<bool(std::string_view batch)> retained) { retained_batch_ = std::move(retained); }
+
   // Fault injection for tests: runs before each rename; false fails that write.
   void setBeforeRename(std::function<bool()> hook) { before_rename_ = std::move(hook); }
 
@@ -53,10 +57,12 @@ class JsonBuildStore final : public holonight_packages_domain::BuildStore {
                                                        const std::string& bytes);
   void pruneRecords(const std::vector<holonight_packages_domain::BuildRecord>& records) const;
   void pruneLogs(const std::vector<holonight_packages_domain::BuildRecord>& records) const;
+  [[nodiscard]] bool retainedByBatch(const holonight_packages_domain::BuildRecord& record) const;
 
   std::filesystem::path state_dir_;
   BuildStoreLimits limits_;
   std::function<bool()> before_rename_;
+  std::function<bool(std::string_view)> retained_batch_;
 };
 
 }  // namespace holonight_packages_persistence

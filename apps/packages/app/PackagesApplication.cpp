@@ -2,7 +2,9 @@
 
 #include "AdvisorController.h"
 #include "AurStatusReader.h"
+#include "BatchController.h"
 #include "BuildsController.h"
+#include "DBusBatchesClient.h"
 #include "DBusBuildsClient.h"
 #include "DBusOwnerTracker.h"
 #include "DBusSourcesClient.h"
@@ -170,6 +172,14 @@ PackagesApplication::PackagesApplication(int& argc, char** argv) : QGuiApplicati
   QObject::connect(aur_status_reader_.get(), &AurStatusReader::statusChanged, builds_controller_.get(),
                    [this] { builds_controller_->setAurStatus(aur_status_reader_->latest()); });
   builds_controller_->setAurStatus(aur_status_reader_->latest());
+  // Bulk AUR updates (aur-bulk-update DESIGN 5.4): the same boundaries; a member's review and log use the Builds
+  // client.
+  batches_client_ = std::make_unique<DBusBatchesClient>(owner);
+  batch_controller_ =
+      std::make_unique<BatchController>(*batches_client_, *builds_client_, *transaction_controller_, aur_notice);
+  QObject::connect(aur_status_reader_.get(), &AurStatusReader::statusChanged, batch_controller_.get(),
+                   [this] { batch_controller_->setAurStatus(aur_status_reader_->latest()); });
+  batch_controller_->setAurStatus(aur_status_reader_->latest());
 
   // The deterministic advisor (deterministic-advisor DESIGN 3, 7): unprivileged and read-only, it reads the host only
   // when a preview opens, never at startup. This is the only place that names the host's roots.
@@ -231,6 +241,7 @@ PackagesApplication::PackagesApplication(int& argc, char** argv) : QGuiApplicati
       {QStringLiteral("exploreSources"), QVariant::fromValue(explore_sources_.get())},
       {QStringLiteral("externalUpdates"), QVariant::fromValue(external_updates_model_.get())},
       {QStringLiteral("buildsController"), QVariant::fromValue(builds_controller_.get())},
+      {QStringLiteral("batchController"), QVariant::fromValue(batch_controller_.get())},
       {QStringLiteral("linkOpener"), QVariant::fromValue(link_opener_.get())},
   };
   if (arguments().contains(QStringLiteral("--updates"))) {
@@ -254,6 +265,8 @@ PackagesApplication::~PackagesApplication() {
   // The view holds QML references to the controller; the guard is a child of the view. Destroy them first.
   close_guard_.reset();
   view_.reset();
+  batch_controller_.reset();  // its flow refers to both clients and the transaction controller
+  batches_client_.reset();
   builds_controller_.reset();  // its flow refers to the transaction controller and the client
   builds_client_.reset();
   transaction_controller_.reset();

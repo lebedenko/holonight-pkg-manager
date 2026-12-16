@@ -7,11 +7,19 @@ import Holonight.Core
 import HolonightPackages
 
 // The text of the chosen review entry: its diff in a diff review, or its full text on demand (REQ-F-020). Always
-// plain text: markup and links in a recipe are shown literally and never activated (REQ-F-061).
+// plain text: markup and links in a recipe are shown literally and never activated (REQ-F-061). Shared by the build and
+// the batch review: the view-model passes the text and its state, and answers the two requests.
 ColumnLayout {
     id: root
 
-    required property BuildsController controller
+    property string text
+    property bool diff: false
+    property bool truncated: false
+    property bool loading: false
+    property bool failed: false
+
+    signal fullTextRequested()
+    signal retryRequested()
 
     spacing: 6
 
@@ -22,22 +30,22 @@ ColumnLayout {
         HnLabel {
             objectName: "reviewTextMode"
             role: HnTypographyRole.Caption
-            rawText: root.controller.reviewDiff ? qsTr("Changes since the approved commit") : qsTr("Full text")
+            rawText: root.diff ? qsTr("Changes since the approved commit") : qsTr("Full text")
             color: HoloniightPalette.textMuted
             Layout.fillWidth: true
         }
 
         Controls.Button {
             objectName: "reviewFullTextButton"
-            visible: root.controller.reviewDiff
+            visible: root.diff
             text: qsTr("Show full file")
-            onClicked: root.controller.showFullText()
+            onClicked: root.fullTextRequested()
         }
     }
 
     HnLabel {
         objectName: "reviewTextTruncated"
-        visible: root.controller.reviewTextTruncated
+        visible: root.truncated
         role: HnTypographyRole.Caption
         rawText: qsTr("Only the beginning of this file is shown.")
         wrapMode: Text.Wrap
@@ -46,14 +54,14 @@ ColumnLayout {
     }
 
     Controls.Label {
-        visible: root.controller.reviewTextLoading
+        visible: root.loading
         text: qsTr("Loading review text…")
     }
 
     Controls.Button {
-        visible: root.controller.reviewTextFailed
+        visible: root.failed
         text: qsTr("Could not load review text. Retry")
-        onClicked: root.controller.retryReviewText()
+        onClicked: root.retryRequested()
     }
 
     Controls.ScrollView {
@@ -73,7 +81,7 @@ ColumnLayout {
             wrapMode: TextEdit.NoWrap
             font.family: HolonightTheme.monospaceFont
             font.pointSize: HolonightTheme.monospaceFontSize
-            text: root.controller.reviewText
+            text: root.text
         }
     }
 }

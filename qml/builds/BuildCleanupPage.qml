@@ -8,17 +8,24 @@ import HolonightPackages
 
 // REQ-F-044..046: after an end (installed, failed, cancelled), the packages that were installed only to build and
 // that nothing requires. The end stays shown above the offer; nothing is removed before the helper's confirmation.
+// Shared by the build and the batch dialog (aur-bulk-update REQ-F-043).
 ColumnLayout {
     id: root
 
-    required property BuildsController controller
+    property string title
+    property string endedText
+    property string stateText
+    property list<string> names
+
+    signal keepRequested()
+    signal removeRequested()
 
     spacing: 12
 
     HnLabel {
         objectName: "buildTitle"
         role: HnTypographyRole.Title
-        rawText: root.controller.title
+        rawText: root.title
         wrapMode: Text.WrapAnywhere
         color: HoloniightPalette.textPrimary
         Layout.fillWidth: true
@@ -28,7 +35,7 @@ ColumnLayout {
         objectName: "buildEndedText"
         visible: rawText.length > 0
         role: HnTypographyRole.Body
-        rawText: root.controller.endedText
+        rawText: root.endedText
         wrapMode: Text.Wrap
         color: HoloniightPalette.warning
         Layout.fillWidth: true
@@ -37,7 +44,7 @@ ColumnLayout {
     HnLabel {
         objectName: "buildStateText"
         role: HnTypographyRole.Body
-        rawText: root.controller.stateText
+        rawText: root.stateText
         wrapMode: Text.Wrap
         color: HoloniightPalette.textSecondary
         Layout.fillWidth: true
@@ -45,7 +52,7 @@ ColumnLayout {
 
     ListView {
         objectName: "buildCleanupList"
-        model: root.controller.cleanupNames
+        model: root.names
         clip: true
         interactive: contentHeight > height
         implicitHeight: Math.min(contentHeight, 200)
@@ -79,14 +86,14 @@ ColumnLayout {
         Controls.Button {
             objectName: "buildKeepButton"
             text: qsTr("Keep them")
-            onClicked: root.controller.dismissCleanup()
+            onClicked: root.keepRequested()
         }
 
         Controls.Button {
             objectName: "buildRemoveButton"
             highlighted: true
             text: qsTr("Remove…")
-            onClicked: root.controller.removeBuildOnly()
+            onClicked: root.removeRequested()
         }
     }
 }

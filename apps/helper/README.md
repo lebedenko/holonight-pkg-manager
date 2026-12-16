@@ -72,8 +72,8 @@ Interface `org.holonight.PackageHelper1.Transactions` on the system bus, object 
    committed first with its required dependencies (`KeyringStep` 1 of 2), then the rest (`MainStep` 2 of 2, or 1 of 1). A failure after the point
    of no return is `UpgradePartiallyApplied` naming the step (`keyring` or `main`); running the upgrade again finishes
    it.
-10. Clients check `ProtocolVersion` (now 4) before they call `PrepareUpgrade` (2), rely on `ExecutionFacts` (3), or call
-    `PrepareLocalPlan` or send `install_reason` (4).
+10. Clients check `ProtocolVersion` (now 5) before they call `PrepareUpgrade` (2), rely on `ExecutionFacts` (3), call
+    `PrepareLocalPlan` or send `install_reason` (4), or match the names of a refused local plan to its files (5).
 11. `ExecutionFacts(plan_id, version, commit_started, pacnew, pacsave, failed_hooks, failed_scriptlets)`
     (`ProtocolVersion` 3) is sent only to the owner's unique name, immediately before the `Execute` reply of a
     transaction that succeeded or whose libalpm commit began (also a `Failed` or `Cancelled` one), and never for a
@@ -88,8 +88,14 @@ Interface `org.holonight.PackageHelper1.Transactions` on the system bus, object 
     `selected` must equal the set of their pkgnames and `options` must be empty. The helper copies each descriptor at
     once into a private staging directory under its `StateDirectory` (mode 0700, a regular file of at most 2 GiB, 4 GiB
     in all, 256 MiB of free space kept), checks the copy's SHA-256 and its `.PKGINFO` name, base, version and arch,
-    and resolves from the copy with no sync database: a dependency that is not installed is `PackageNotFound` naming
-    it. **Use a call timeout of at least 120 seconds.** The preview's targets carry the repository token `local`.
+    and resolves from the copy with no sync database. Since `ProtocolVersion` 5 the names of a refused local plan are
+    always the request's own packages that cause the refusal: an unmet dependency is `PackageNotFound` naming the
+    package that has it, an update that breaks an installed package is `PartialUpgradeRequired` naming the request
+    package, a conflict is `NeedsDecision` naming the request packages involved, and a file conflict at `Execute` is
+    `FileConflicts` naming the request package; the dependency itself goes to the journal only. A local install of
+    several files runs as one transaction: the batch update of AUR packages sends the files of every built member
+    in one plan and uses the names of a refusal to let the user uncheck those members. **Use a call timeout of at
+    least 120 seconds.** The preview's targets carry the repository token `local`.
     `build_id` (32 lowercase hex characters) only correlates journal lines. At most two local plans may be pending.
     `Execute` asks polkit for `org.holonight.packages.install-local`, which is never cached, re-checks the staged
     digests (`DigestMismatch` if a copy changed) and installs; every end of the plan removes the staged copies. New

@@ -1,5 +1,7 @@
 #include "holonight_packages_domain/build_types.h"
 
+#include "holonight_packages_domain/batch_types.h"
+
 #include <gtest/gtest.h>
 #include <string>
 
@@ -58,6 +60,27 @@ TEST(BuildTypesTest, RefsAndCommitIds) {
   EXPECT_TRUE(isValidCommitId(std::string(64, 'a')));
   EXPECT_FALSE(isValidCommitId(std::string(41, 'a')));
   EXPECT_FALSE(isValidCommitId("HEAD"));
+}
+
+// aur-bulk-update T-006, REQ-NF-002, REQ-F-037: the batch wire names round-trip, and a single build has no batch.
+TEST(BatchTypesTest, StateNamesRoundTripAndAnUnknownNameIsRefused) {
+  for (int value = 0; value <= static_cast<int>(BatchState::Ended); ++value) {
+    const auto state = static_cast<BatchState>(value);
+    EXPECT_FALSE(batchStateName(state).empty()) << value;
+    EXPECT_EQ(parseBatchState(batchStateName(state)), state);
+  }
+  for (int value = 0; value <= static_cast<int>(MemberState::Installed); ++value) {
+    const auto state = static_cast<MemberState>(value);
+    EXPECT_FALSE(memberStateName(state).empty()) << value;
+    EXPECT_EQ(parseMemberState(memberStateName(state)), state);
+  }
+  EXPECT_EQ(batchStateName(BatchState::AwaitingDependencies), "awaiting_dependencies");
+  EXPECT_EQ(memberStateName(MemberState::Skipped), "skipped");
+  EXPECT_EQ(parseBatchState("Ended"), std::nullopt);
+  EXPECT_EQ(parseBatchState(""), std::nullopt);
+  EXPECT_EQ(parseMemberState("ready"), std::nullopt);
+  EXPECT_TRUE(BuildRecord{}.batch.empty());
+  EXPECT_TRUE(BuildSummary{}.batch.empty());
 }
 
 }  // namespace

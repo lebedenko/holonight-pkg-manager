@@ -47,7 +47,7 @@ class PackagedBuildsDbusTest : public PackagedSourcesRig {
     options.before_register = [&] {
       builds_ = std::make_unique<BuildsInterface>(
           service_.get(), [service = service_.get()] { return service->connection(); },
-          with_host ? std::make_unique<BuildHost>(engine_.options()) : nullptr, std::move(bucket));
+          with_host ? std::make_unique<BuildHost>(engine_.options(), batch_options_) : nullptr, std::move(bucket));
     };
     build(std::move(options));
     if (auto* host = builds_->host(); host != nullptr) {
@@ -148,6 +148,7 @@ class PackagedBuildsDbusTest : public PackagedSourcesRig {
   }
 
   BuildEngineRig engine_;
+  BatchHostOptions batch_options_;  // aur-bulk-update: empty, no batch engine
   std::unique_ptr<BuildsInterface> builds_;
   std::atomic<bool> release_clone_{false};
   std::atomic<bool> clone_started_{false};

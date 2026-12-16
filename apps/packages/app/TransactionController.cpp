@@ -6,6 +6,7 @@
 #include <QLocale>
 
 #include <algorithm>
+#include <utility>
 
 namespace {
 
@@ -116,12 +117,15 @@ void TransactionController::watchPlan(FlowState state) {
   switch (state) {
     case FlowState::Succeeded:
       plan_watch_->end = HelperPlanEnd::Succeeded;
+      plan_watch_->failure.reset();
       return;
     case FlowState::Refused:
       plan_watch_->end = busy ? HelperPlanEnd::Busy : HelperPlanEnd::Refused;
+      plan_watch_->failure = flow_.failure();
       return;
     case FlowState::Failed:
       plan_watch_->end = busy ? HelperPlanEnd::Busy : HelperPlanEnd::Failed;
+      plan_watch_->failure = flow_.failure();
       return;
     case FlowState::Cancelled:
       plan_watch_->end = HelperPlanEnd::Dismissed;  // cancelled before the point of no return: nothing changed
@@ -146,16 +150,25 @@ void TransactionController::watchPlan(FlowState state) {
   }
   auto done = std::move(plan_watch_->done);
   const HelperPlanEnd end = plan_watch_->end;
+  last_failure_ = end == HelperPlanEnd::Succeeded ? std::nullopt : std::move(plan_watch_->failure);
   plan_watch_.reset();
   done(end);
 }
 
 bool TransactionController::requestPlan(const PlanRequest& request, HelperPlanPurpose purpose,
                                         std::function<void(HelperPlanEnd)> done) {
+  QString note = std::exchange(next_plan_note_, QString());
   if (plan_watch_ || !allowAction()) {
     return false;
   }
-  plan_watch_ = PlanWatch{.purpose = purpose, .done = std::move(done), .end = HelperPlanEnd::Dismissed};
+  last_failure_.reset();
+  plan_watch_ = PlanWatch{
+      .purpose = purpose,
+      .done = std::move(done),
+      .end = HelperPlanEnd::Dismissed,
+      .failure = {},
+      .note = std::move(note),
+  };
   if (!flow_.requestPlan(request)) {
     plan_watch_.reset();
     return false;
@@ -342,6 +355,9 @@ QString TransactionController::noticeText() const {
   if (plan_watch_ && plan_watch_->purpose == HelperPlanPurpose::LocalInstall && local_notice_ &&
       flow_.state() == FlowState::Previewed) {
     return local_notice_();  // the trust notice, again at the point of installation (REQ-F-022)
+  }
+  if (plan_watch_ && !plan_watch_->note.isEmpty() && flow_.state() == FlowState::Previewed) {
+    return plan_watch_->note;  // aur-bulk-update REQ-F-025
   }
   return hasHookWarning() ? messages::noteText(messages::Note::HookWarning) : QString();
 }

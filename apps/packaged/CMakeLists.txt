@@ -23,7 +23,24 @@ configure_file(BuildsIntrospection.h.in "${CMAKE_CURRENT_BINARY_DIR}/BuildsIntro
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
   "${CMAKE_CURRENT_SOURCE_DIR}/dbus/org.holonight.Packages1.Builds.xml")
 
+# aur-bulk-update (DESIGN 5.1): the same for the Batches interface.
+file(READ "${CMAKE_CURRENT_SOURCE_DIR}/dbus/org.holonight.Packages1.Batches.xml" HOLONIGHT_BATCHES_XML)
+string(REGEX MATCH "<interface.*</interface>" HOLONIGHT_BATCHES_INTERFACE "${HOLONIGHT_BATCHES_XML}")
+string(REPLACE "\\" "\\\\" HOLONIGHT_BATCHES_INTERFACE "${HOLONIGHT_BATCHES_INTERFACE}")
+string(REPLACE "\"" "\\\"" HOLONIGHT_BATCHES_INTERFACE "${HOLONIGHT_BATCHES_INTERFACE}")
+string(REPLACE "\n" "\\n\" \\\n  \"" HOLONIGHT_BATCHES_INTERFACE "${HOLONIGHT_BATCHES_INTERFACE}")
+set(HOLONIGHT_BATCHES_INTERFACE_LITERAL "\"${HOLONIGHT_BATCHES_INTERFACE}\"")
+configure_file(BatchesIntrospection.h.in "${CMAKE_CURRENT_BINARY_DIR}/BatchesIntrospection.h" @ONLY)
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
+  "${CMAKE_CURRENT_SOURCE_DIR}/dbus/org.holonight.Packages1.Batches.xml")
+
 add_library(holonight_packaged_service STATIC
+  AurStatusCandidates.h
+  AurStatusCandidates.cpp
+  BatchesAdaptor.h
+  BatchesAdaptor.cpp
+  BatchesService.h
+  BatchesService.cpp
   BuildHost.h
   BuildHost.cpp
   BuildJournal.h
@@ -68,7 +85,8 @@ target_compile_features(holonight_packaged_service PUBLIC cxx_std_23)
 target_compile_definitions(holonight_packaged_service PUBLIC
   HOLONIGHT_PACKAGED_DBUS_XML="${CMAKE_CURRENT_SOURCE_DIR}/dbus/org.holonight.Packages1.Updates.xml"
   HOLONIGHT_PACKAGED_SOURCES_DBUS_XML="${CMAKE_CURRENT_SOURCE_DIR}/dbus/org.holonight.Packages1.Sources.xml"
-  HOLONIGHT_PACKAGED_BUILDS_DBUS_XML="${CMAKE_CURRENT_SOURCE_DIR}/dbus/org.holonight.Packages1.Builds.xml")
+  HOLONIGHT_PACKAGED_BUILDS_DBUS_XML="${CMAKE_CURRENT_SOURCE_DIR}/dbus/org.holonight.Packages1.Builds.xml"
+  HOLONIGHT_PACKAGED_BATCHES_DBUS_XML="${CMAKE_CURRENT_SOURCE_DIR}/dbus/org.holonight.Packages1.Batches.xml")
 
 add_executable(holonight-packaged
   main.cpp
@@ -97,7 +115,7 @@ install(FILES "${CMAKE_CURRENT_BINARY_DIR}/org.holonight.Packages1.service"
 install(FILES "${CMAKE_CURRENT_BINARY_DIR}/holonight-packaged.service"
   DESTINATION ${CMAKE_INSTALL_LIBDIR}/systemd/user)
 install(FILES dbus/org.holonight.Packages1.Updates.xml dbus/org.holonight.Packages1.Sources.xml
-  dbus/org.holonight.Packages1.Builds.xml
+  dbus/org.holonight.Packages1.Builds.xml dbus/org.holonight.Packages1.Batches.xml
   DESTINATION ${CMAKE_INSTALL_DATADIR}/dbus-1/interfaces)
 
 target_link_libraries(holonight-packaged PRIVATE holonight_build_info)

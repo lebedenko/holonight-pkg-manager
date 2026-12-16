@@ -104,7 +104,11 @@ Controls.Popup {
         id: toolchainPage
 
         BuildToolchainPage {
-            controller: root.controller
+            title: root.controller.title
+            stateText: root.controller.stateText
+            names: root.controller.toolchainMissing
+            onCancelRequested: root.controller.close()
+            onInstallRequested: root.controller.installToolchain()
         }
     }
 
@@ -112,7 +116,10 @@ Controls.Popup {
         id: noticePage
 
         BuildNoticePage {
-            controller: root.controller
+            title: root.controller.title
+            notice: root.controller.trustNotice
+            onCancelRequested: root.controller.close()
+            onContinueRequested: root.controller.continueAfterNotice()
         }
     }
 
@@ -153,7 +160,12 @@ Controls.Popup {
         id: cleanupPage
 
         BuildCleanupPage {
-            controller: root.controller
+            title: root.controller.title
+            endedText: root.controller.endedText
+            stateText: root.controller.stateText
+            names: root.controller.cleanupNames
+            onKeepRequested: root.controller.dismissCleanup()
+            onRemoveRequested: root.controller.removeBuildOnly()
         }
     }
 

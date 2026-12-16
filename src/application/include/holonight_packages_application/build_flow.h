@@ -1,6 +1,7 @@
 #pragma once
 
 #include "holonight_packages_domain/build_pipeline.h"
+#include "holonight_packages_domain/transaction_error.h"
 #include "holonight_packages_domain/transaction_service.h"
 
 #include <cstdint>
@@ -52,6 +53,9 @@ class HelperPlans {
   // The selection owns the lifetime of the probe result.
   virtual void probeLocalInstall(std::weak_ptr<void> attempt,
                                  holonight_packages_domain::TransactionService::VersionDone done) = 0;
+  // The failure that ended the last plan (its code and the names it gives); valid inside that plan's `done`, empty
+  // after a success (aur-bulk-update DESIGN 5.4 step 8: a rejected batch install names its packages).
+  [[nodiscard]] virtual std::optional<holonight_packages_domain::TransactionFailure> lastFailure() const = 0;
 };
 
 // The GUI side of one AUR build (DESIGN 5.7). Qt-free and single-threaded: every method and every port callback runs
@@ -202,6 +206,7 @@ class BuildFlow {
   void failCall(holonight_packages_domain::PipelineFailure failure);
 
   holonight_packages_domain::BuildPipelinePort& pipeline_;
+  holonight_packages_domain::BuildPipelinePort::ListenerId listener_ = 0;
   HelperPlans& helper_;
   std::function<std::string()> trust_notice_;
   std::shared_ptr<Alive> alive_ = std::make_shared<Alive>();

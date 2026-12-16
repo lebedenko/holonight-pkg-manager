@@ -16,6 +16,7 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[2]
 SDD = ROOT / "docs/sdd/aur-build-workflow"
+BATCH_SDD = ROOT / "docs/sdd/aur-bulk-update"
 
 # The dependency entries at the Phase 4a commit (8b32425); the build workflow adds none (REQ-C-001).
 BASELINE_PACKAGES = {
@@ -63,6 +64,20 @@ def sources(*prefixes: str) -> list[Path]:
             if path.suffix in SOURCE_SUFFIXES and any(path.relative_to(ROOT).as_posix().startswith(p) for p in prefixes)]
 
 
+def traceability(sdd: Path) -> tuple[set[str], dict[str, str]]:
+    """The SPEC's requirement ids and the DESIGN 10.4 rows (id -> test column)."""
+    spec = (sdd / "SPEC.md").read_text(encoding="utf-8")
+    required = set(re.findall(r"^### REQ-((?:F|NF|C)-\d{3}):", spec, re.M))
+    design = (sdd / "DESIGN.md").read_text(encoding="utf-8")
+    section = design.split("### 10.4 Traceability", 1)[1].split("\n### ", 1)[0]
+    rows = {}
+    for line in section.splitlines():
+        row = re.match(r"\|\s*((?:F|NF|C)-\d{3})\s*\|([^|]*)\|(.*)\|\s*$", line)
+        if row:
+            rows[row.group(1)] = row.group(3).strip()
+    return required, rows
+
+
 def matches(paths: list[Path], pattern: str) -> list[str]:
     found = []
     expression = re.compile(pattern)
@@ -86,16 +101,8 @@ class BuildPolicyTest(unittest.TestCase):
         self.assertEqual(matches(code, r"\b(?:lib)?git2\b"), [])
 
     def test_EveryRequirementHasATestInTheDesign(self):
-        spec = (SDD / "SPEC.md").read_text(encoding="utf-8")
-        required = set(re.findall(r"^### REQ-((?:F|NF|C)-\d{3}):", spec, re.M))
+        required, rows = traceability(SDD)
         self.assertGreater(len(required), 80)
-        design = (SDD / "DESIGN.md").read_text(encoding="utf-8")
-        section = design.split("### 10.4 Traceability", 1)[1].split("\n### ", 1)[0]
-        rows = {}
-        for line in section.splitlines():
-            row = re.match(r"\|\s*((?:F|NF|C)-\d{3})\s*\|([^|]*)\|(.*)\|\s*$", line)
-            if row:
-                rows[row.group(1)] = row.group(3).strip()
         self.assertEqual(sorted(required - rows.keys()), [], "requirements without a row")
         self.assertEqual(sorted(rows.keys() - required), [], "rows without a requirement")
         self.assertEqual(sorted(key for key, test in rows.items() if not test), [], "rows without a test")
@@ -129,6 +136,66 @@ class BuildPolicyTest(unittest.TestCase):
     # REQ-NF-001: the Builds client never blocks the GUI thread.
     def test_NoBlockingBuildsCallInTheGui(self):
         client = [ROOT / "apps/packages/app/DBusBuildsClient.cpp", ROOT / "apps/packages/app/DBusBuildsClient.h"]
+        self.assertEqual(matches(client, r"\.call\s*\(|QDBus::Block|waitForFinished|callWithArgumentList"), [])
+        self.assertTrue(matches(client, r"\basyncCall\s*\("), "the client must call asynchronously")
+
+    # aur-bulk-update REQ-C-010 (T-049): every requirement of the batch SPEC has a DESIGN 10.4 row that names a test.
+    def test_EveryBatchRequirementHasATestInTheDesign(self):
+        required, rows = traceability(BATCH_SDD)
+        self.assertGreaterEqual(len(required), 61)
+        self.assertEqual(sorted(required - rows.keys()), [], "requirements without a row")
+        self.assertEqual(sorted(rows.keys() - required), [], "rows without a requirement")
+        self.assertEqual(sorted(key for key, test in rows.items() if not re.search(r"`[^`]+`", test)), [],
+                         "rows without a named test")
+        # Every `Suite.Name` (or `.Name` after a suite in the same row) is a test that exists.
+        defined = set()
+        for path in sources("tests") + [p for p in tracked_files() if p.suffix == ".py" and "tests" in p.parts]:
+            text = path.read_text(encoding="utf-8", errors="replace")
+            defined.update(re.findall(r"TEST(?:_F|_P)?\(\s*\w+\s*,\s*(\w+)\s*\)", text))
+            defined.update(re.findall(r"def test_(\w+)\(", text))
+        missing = []
+        for key, test in rows.items():
+            for token in re.findall(r"`(\w*)\.(\w+)`", test):
+                if token[1] not in defined:
+                    missing.append(f"{key} {token[0]}.{token[1]}")
+        self.assertEqual(missing, [], "named tests that do not exist")
+
+
+def batch_gui() -> list[Path]:
+    return [path for path in sources("qml/builds", "apps/packages/app", "src/application")
+            if path.name.startswith(("Batch", "batch_"))]
+
+
+# aur-bulk-update DESIGN 10.3, 10.4: repository greps of the batch workflow (the line rules B-010 to B-013 cover the
+# rest).
+class BatchPolicyTest(unittest.TestCase):
+    # REQ-F-004: the batch GUI counts packages and files and shows no size.
+    def test_NoSizeEstimateInTheBatchGui(self):
+        self.assertGreater(len(batch_gui()), 10)
+        self.assertEqual(matches(batch_gui(), r"\bbytes\b|\b[KMG]iB\b|formatSize|downloadSize|sizeText|totalSize"), [])
+
+    # REQ-F-007: members are made only from the candidate rows: one place adds a member, from the rows of candidates().
+    def test_MembersComeOnlyFromTheCandidateList(self):
+        engine = [ROOT / "src/build_runner/src/batch_engine.cpp"]
+        self.assertEqual(len(matches(engine, r"record\.members\.(?:push_back|emplace_back|insert)\s*\(")), 1)
+        self.assertEqual(len(matches(engine, r"const auto rows = candidates\(\);")), 1)
+        self.assertEqual(len(matches(engine, r"for \(const Candidate& row : selected\)")), 1)
+
+    # REQ-F-016: the batch review offers no skip, bypass or no-review control (also rule B-008).
+    def test_NoSkipControlInTheBatchReview(self):
+        review = [ROOT / "qml/builds/BatchReviewPage.qml"]
+        self.assertEqual(matches(review, r"(?i)skip|bypass|no.?review"), [])
+        self.assertTrue(matches(review, r"root\.controller\.approve\(\)"), "the review approves through the controller")
+
+    # REQ-F-023: the trust notice comes from the source descriptor, never from the batch QML.
+    def test_NoNoticeTextInTheBatchQml(self):
+        qml = [path for path in sources("qml/builds") if path.name.startswith("Batch")]
+        self.assertEqual(matches(qml, r"(?i)not reviewed by arch|user-written|install runs as root"), [])
+        self.assertTrue(matches(qml, r"controller\.trustNotice"), "the notice is the controller's")
+
+    # REQ-NF-001: the Batches client never blocks the GUI thread.
+    def test_NoBlockingBatchCallInTheGui(self):
+        client = [ROOT / "apps/packages/app/DBusBatchesClient.cpp", ROOT / "apps/packages/app/DBusBatchesClient.h"]
         self.assertEqual(matches(client, r"\.call\s*\(|QDBus::Block|waitForFinished|callWithArgumentList"), [])
         self.assertTrue(matches(client, r"\basyncCall\s*\("), "the client must call asynchronously")
 

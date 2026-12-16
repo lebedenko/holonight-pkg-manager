@@ -160,6 +160,10 @@ RULES: list[Rule] = [
     Rule("T-001", "DBusBuildsClient uses org.holonight.Packages1.Builds only",
          rx(r"org\.holonight\.(?:PackageHelper1|Packages1\.(?!Builds\b)\w+)"),
          include=("apps/packages/app/DBusBuildsClient.h", "apps/packages/app/DBusBuildsClient.cpp")),
+    # aur-bulk-update (amended T-001): the batch client names only the Batches interface of the session service.
+    Rule("T-001", "DBusBatchesClient uses org.holonight.Packages1.Batches only",
+         rx(r"org\.holonight\.(?:PackageHelper1|Packages1\.(?!Batches\b)\w+)"),
+         include=("apps/packages/app/DBusBatchesClient.h", "apps/packages/app/DBusBatchesClient.cpp")),
     # transaction-history: the log adapter and its port stay Qt-free and libalpm-free (REQ-C-001, REQ-F-034).
     Rule("Y-001", "the pacman log adapter is Qt-free and libalpm-free",
          rx(r"#\s*include\s*[<\"](?:Q|alpm)"),
@@ -317,6 +321,36 @@ RULES: list[Rule] = [
     Rule("B-009", "build code writes no journal line from a PKGBUILD variable",
          rx(r"\bq(?:Info|Warning|Debug|Critical)\b[^;]*(?:\bpkgver\b|\bsource=|\bmd5sums\b|\bsha256sums\b)"),
          include=("apps/packaged", "src/build", "src/build_runner")),
+    # aur-bulk-update DESIGN 10.3. B-010: the Batches interface name is a string only in its wire header, the adaptor
+    # and the introspection; the GUI reaches it through DBusBatchesClient and the wire constant.
+    Rule("B-010", "org.holonight.Packages1.Batches is named only by its wire header, adaptor, introspection and client",
+         rx(r'"org\.holonight\.Packages1\.Batches"'),
+         include=("apps", "src", "qml"),
+         exclude=("src/builds_protocol/BatchesProtocol.h", "apps/packaged/BatchesAdaptor.h",
+                  "apps/packaged/BatchesAdaptor.cpp", "apps/packaged/BatchesIntrospection.h.in",
+                  "apps/packages/app/DBusBatchesClient.h", "apps/packages/app/DBusBatchesClient.cpp"),
+         suffixes=(".h", ".hpp", ".cpp", ".cc", ".qml", ".in")),
+    # B-011: the batch GUI reads a member's review and log on the Builds interface and changes no build there.
+    Rule("B-011", "the batch GUI never approves, starts, installs or discards a member's build on the Builds interface",
+         rx(r"\bbuilds_\s*(?:\.|->)\s*(?:approve|start|beginInstall|endInstall|discard|plan|cancel|cleanup|"
+            r"dismissCleanup)\s*\(|\bbuildsController\b"),
+         include=("src/application", "apps/packages/app", "qml/builds"),
+         name_prefixes=("batch_flow", "Batch")),
+    # B-012 (REQ-F-004): the batch GUI shows counts, never a size or byte estimate.
+    Rule("B-012", "the batch checklist, controller and pages show no size or byte estimate",
+         rx(r"\bbytes\b|\b[KMG]iB\b|\bformatSize\b|\bdownloadSize\b"),
+         include=("qml/builds", "apps/packages/app"),
+         name_prefixes=("Batch",)),
+    # B-013 (REQ-C-002, C-001): the batch engine and service change no package themselves.
+    Rule("B-013", "BatchEngine and BatchesService call no PreparePlan, PrepareLocalPlan or Execute and name no pacman",
+         rx(r"\bPreparePlan\b|\bPrepareLocalPlan\b|\bExecute\b|\bpacman\b|\balpm_\w+"),
+         include=("src/build_runner/src/batch_engine.cpp",
+                  "src/build_runner/include/holonight_packages_build_runner/batch_engine.h",
+                  "apps/packaged/BatchesService.h", "apps/packaged/BatchesService.cpp")),
+    # B-008 (extended, REQ-F-016): the batch review has no skip control; "Skip this package" acts on a build only.
+    Rule("B-008", "the batch review has no skip, bypass or no-review control",
+         rx(r"(?i)\bskip|\bbypass|no.?review"),
+         include=("qml/builds/BatchReviewPage.qml",)),
     Rule("B-006", "the unsigned local-package signature level is set only in the local-package check",
          rx(r"\bkLocalPackageSigLevel\b"),
          include=("src", "apps"),

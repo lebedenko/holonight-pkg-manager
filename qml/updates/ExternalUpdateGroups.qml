@@ -10,13 +10,16 @@ import HolonightPackages
 // external-sources-aur (REQ-F-012, REQ-F-017): one informational group per external source with updates: its label
 // and count, the note of its descriptor, an optional stale line and the listed updates. These updates are not part of
 // "Update system…". An item whose source can install offers Update, one package at a time, through the build
-// view-model (aur-build-workflow REQ-F-052); without it nothing here starts a change.
+// view-model (aur-build-workflow REQ-F-052); without it nothing here starts a change. A group with the bulk action also
+// offers "Update all AUR packages", which opens the batch checklist (aur-bulk-update REQ-F-001).
 Controls.ScrollView {
     id: root
 
     required property ExternalUpdatesModel model
     // Optional: the build view-model; null hides the Update buttons.
     property BuildsController buildsController: null
+    // Optional (aur-bulk-update): the batch view-model; null hides the bulk action.
+    property BatchController batchController: null
 
     objectName: "externalUpdateGroups"
     implicitHeight: Math.min(groups.implicitHeight, 220)
@@ -44,6 +47,7 @@ Controls.ScrollView {
                 required property bool stale
                 required property string staleText
                 required property var items
+                required property string bulkAction
 
                 objectName: "externalUpdateGroup_" + group.sourceId
                 surfaceRole: HnSurfaceRole.Panel
@@ -57,13 +61,34 @@ Controls.ScrollView {
                     anchors.margins: 12
                     spacing: 6
 
-                    HnLabel {
-                        objectName: "externalUpdateGroupTitle"
-                        role: HnTypographyRole.Body
-                        font.bold: true
-                        rawText: qsTr("%1 updates: %2").arg(group.label).arg(group.count)
-                        color: HoloniightPalette.textPrimary
+                    RowLayout {
+                        spacing: 8
                         Layout.fillWidth: true
+
+                        HnLabel {
+                            objectName: "externalUpdateGroupTitle"
+                            role: HnTypographyRole.Body
+                            font.bold: true
+                            rawText: qsTr("%1 updates: %2").arg(group.label).arg(group.count)
+                            color: HoloniightPalette.textPrimary
+                            Layout.fillWidth: true
+                        }
+
+                        // Created only with a batch view-model and at least one AUR update in the group.
+                        Loader {
+                            active: root.batchController !== null && root.batchController.available
+                                    && group.bulkAction === "updateAll"
+                            visible: active
+
+                            sourceComponent: Controls.Button {
+                                objectName: "externalUpdateBulkButton"
+                                // One build or one batch at a time.
+                                enabled: !root.batchController.open
+                                         && (root.buildsController === null || !root.buildsController.open)
+                                text: qsTr("Update all AUR packages")
+                                onClicked: root.batchController.openChecklist()
+                            }
+                        }
                     }
 
                     HnLabel {
@@ -115,8 +140,9 @@ Controls.ScrollView {
 
                                 sourceComponent: Controls.Button {
                                     objectName: "externalUpdateBuildButton_" + updateItem.modelData.name
-                                    // One build at a time.
+                                    // One build at a time; none while a batch is open.
                                     enabled: !root.buildsController.open
+                                             && (root.batchController === null || !root.batchController.open)
                                     text: qsTr("Update")
                                     onClicked: root.buildsController.begin(updateItem.modelData.name, "update")
                                 }

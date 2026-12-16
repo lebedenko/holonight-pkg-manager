@@ -64,6 +64,16 @@ qt_add_executable(holonight-packages
   app/BuildsController.cpp
   app/DBusBuildsClient.h
   app/DBusBuildsClient.cpp
+  app/BatchChecklistModel.h
+  app/BatchChecklistModel.cpp
+  app/BatchMemberModel.h
+  app/BatchMemberModel.cpp
+  app/BatchController.h
+  app/BatchController.cpp
+  app/DBusBatchesClient.h
+  app/DBusBatchesClient.cpp
+  app/DBusPipelineReplies.h
+  app/DBusPipelineReplies.cpp
   app/ReviewFileModel.h
   app/ReviewFileModel.cpp
   app/BuildLogModel.h
@@ -114,6 +124,7 @@ qt_add_qml_module(holonight-packages
           app/UpdateStatusPresentation.h app/UpdateCheckModel.h app/TransactionController.h app/TransactionRowModel.h
           app/AdvisorController.h app/AdvisorReportView.h
           app/BuildsController.h app/ReviewFileModel.h app/BuildLogModel.h app/BuildOutputModel.h
+          app/BatchController.h app/BatchChecklistModel.h app/BatchMemberModel.h
   RESOURCES ${HOLONIGHT_PACKAGES_RESOURCES}
 )
 

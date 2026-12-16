@@ -297,5 +297,78 @@ TEST(BuildEnginePlanTest, ReviewListsInstallFilesFirstAndHashesBinaries) {
   EXPECT_EQ(rig.engine().reviewText(reply.build->id, 0, true).result.reason, BuildReason::WrongState);
 }
 
+// aur-bulk-update T-014, T-015, REQ-F-008, REQ-F-016, REQ-F-017, REQ-F-031: a tagged plan.
+TEST(BuildEnginePlanTest, ATaggedPlanParksItsMemberAndTheNextMemberOfTheBatchMayPlan) {
+  BuildEngineRig rig;
+  rig.recipe("tool");
+  rig.recipe("other");
+  rig.installed->install("tool");
+  rig.installed->install("other");
+  const std::string batch = buildIdOf(900);
+  std::optional<PlanReply> first;
+  rig.engine().plan("tool", BuildKind::Update, [&](PlanReply reply) { first = std::move(reply); }, BatchTag{batch});
+  ASSERT_TRUE(QTest::qWaitFor([&] { return first.has_value(); }, 30000));
+  ASSERT_TRUE(first->result.ok()) << first->result.text;
+  EXPECT_EQ(first->build->batch, batch);
+  EXPECT_EQ(first->build->state, BuildState::Reviewing);
+  EXPECT_TRUE(std::filesystem::exists(rig.work(first->build->id) / "repo"));
+
+  // An untagged plan is still refused busy while the member reviews.
+  EXPECT_EQ(rig.plan("other", BuildKind::Update).result.reason, BuildReason::Busy);
+  // Another batch is refused too; the same batch may plan its next member.
+  std::optional<PlanReply> foreign;
+  rig.engine().plan(
+      "other", BuildKind::Update, [&](PlanReply reply) { foreign = std::move(reply); }, BatchTag{buildIdOf(901)});
+  ASSERT_TRUE(QTest::qWaitFor([&] { return foreign.has_value(); }, 30000));
+  EXPECT_EQ(foreign->result.reason, BuildReason::Busy);
+  std::optional<PlanReply> second;
+  rig.engine().plan("other", BuildKind::Update, [&](PlanReply reply) { second = std::move(reply); }, BatchTag{batch});
+  ASSERT_TRUE(QTest::qWaitFor([&] { return second.has_value(); }, 30000));
+  ASSERT_TRUE(second->result.ok()) << second->result.text;
+
+  // The parked member answers the review calls; no idle timer runs for it.
+  const std::string build = first->build->id;
+  EXPECT_TRUE(rig.engine().reviewPlan(build).result.ok());
+  const auto files = rig.engine().reviewFiles(build);
+  ASSERT_TRUE(files.result.ok());
+  EXPECT_FALSE(files.files.empty());
+  EXPECT_TRUE(rig.engine().reviewText(build, 0, false).result.ok());
+  EXPECT_TRUE(rig.engine().approve(build, first->build->commit).ok());
+  EXPECT_EQ(approvalFiles(rig), 1U);
+  EXPECT_EQ(rig.store->latestApproval("tool")->commit, first->build->commit);
+  EXPECT_EQ(rig.engine().buildTimeout(), std::nullopt);
+}
+
+TEST(BuildEnginePlanTest, ATaggedPlanKeepsEveryOtherRefusal) {
+  BuildEngineRig rig;
+  const std::string batch = buildIdOf(900);
+  const auto tagged = [&](const std::string& name) {
+    std::optional<PlanReply> reply;
+    rig.engine().plan(name, BuildKind::Update, [&](PlanReply answer) { reply = std::move(answer); }, BatchTag{batch});
+    EXPECT_TRUE(QTest::qWaitFor([&] { return reply.has_value(); }, 30000));
+    return reply.value_or(PlanReply{});
+  };
+  rig.oracle->sync["vim"] = {.package = "vim", .repository = "extra"};
+  EXPECT_EQ(tagged("vim").result.reason, BuildReason::InRepository);
+  EXPECT_EQ(tagged("notinstalled").result.reason, BuildReason::NotForeign);
+  rig.oracle->installed.erase("git");
+  EXPECT_EQ(tagged("tool").result.reason, BuildReason::ToolchainMissing);
+  rig.oracle->installed["git"] = {.package = "git", .repository = {}};
+  rig.probe_failure =
+      holonight_packages_build::SandboxFailure{.reason = BuildReason::SandboxUnavailable, .property = {}};
+  EXPECT_EQ(tagged("tool").result.reason, BuildReason::SandboxUnavailable);
+  rig.probe_failure.reset();
+
+  rig.recipe("tool");
+  rig.installed->install("tool");
+  BuildRecord waiting;
+  waiting.id = buildIdOf(50);
+  waiting.pkgbase = "tool";
+  waiting.pkgname = "tool";
+  waiting.state = BuildState::Ready;
+  rig.keepWithArtifact(waiting);
+  EXPECT_EQ(tagged("tool").result.reason, BuildReason::ArtifactWaiting);
+}
+
 }  // namespace
 }  // namespace holonight_packages_build_runner

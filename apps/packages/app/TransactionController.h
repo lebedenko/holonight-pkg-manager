@@ -156,9 +156,17 @@ class TransactionController : public QObject, public holonight_packages_applicat
   [[nodiscard]] bool localInstallAvailable() const override;
   // Probes the helper with auto start, for a build that is about to need it.
   void probeForBuild();
+  // aur-bulk-update REQ-F-025: a text the confirmation of the next requestPlan shows (the members that need each
+  // dependency of plan (a)). It is used once.
+  void setNextPlanNote(QString note) { next_plan_note_ = std::move(note); }
   void probeLocalInstall(std::weak_ptr<void> attempt,
                          holonight_packages_domain::TransactionService::VersionDone done) override;
   [[nodiscard]] bool localInstallUnsupported() const override { return helper_version_ && *helper_version_ < 4; }
+  [[nodiscard]] std::optional<holonight_packages_domain::TransactionFailure> lastFailure() const override {
+    return last_failure_;
+  }
+  // The answered protocol version of the helper; nullopt before a probe answered.
+  [[nodiscard]] std::optional<std::uint32_t> helperVersion() const { return helper_version_; }
   void queryHelperIdle(const std::function<void(bool)>& done) { service_.queryIdle(done); }
   // The trust notice shown on the confirmation of the built files (the AUR descriptor's text).
   void setLocalInstallNotice(std::function<QString()> notice) { local_notice_ = std::move(notice); }
@@ -201,9 +209,13 @@ class TransactionController : public QObject, public holonight_packages_applicat
     holonight_packages_application::HelperPlanPurpose purpose;
     std::function<void(holonight_packages_application::HelperPlanEnd)> done;
     holonight_packages_application::HelperPlanEnd end = holonight_packages_application::HelperPlanEnd::Dismissed;
+    std::optional<holonight_packages_domain::TransactionFailure> failure;
+    QString note;
   };
   void watchPlan(holonight_packages_application::FlowState state);
   std::optional<PlanWatch> plan_watch_;
+  std::optional<holonight_packages_domain::TransactionFailure> last_failure_;
   std::function<QString()> local_notice_;
+  QString next_plan_note_;
   std::shared_ptr<int> alive_ = std::make_shared<int>(0);
 };

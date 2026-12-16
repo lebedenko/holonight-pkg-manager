@@ -19,6 +19,6 @@ inline constexpr std::string_view kUnitName = "holonight-package-helper.service"
 // 2 adds PrepareUpgrade, the upgrade progress phases and codes; nothing of version 1 changed (system-upgrade
 // REQ-F-073). 3 adds the ExecutionFacts signal; 4 adds PrepareLocalPlan, the install_reason option and three codes
 // (local-package design 5.2).
-inline constexpr unsigned kProtocolVersion = 4;
+inline constexpr unsigned kProtocolVersion = 5;
 
 }  // namespace holonight_helper

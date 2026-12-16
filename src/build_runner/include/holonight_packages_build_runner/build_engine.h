@@ -20,6 +20,7 @@
 #include <map>
 #include <memory>
 #include <optional>
+#include <set>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -53,6 +54,13 @@ struct BuildEngineOptions {
 };
 
 using EngineResult = holonight_packages_domain::BuildResult;
+
+// aur-bulk-update DESIGN 5.3 (D-C4): a plan made for a member of a batch. The record carries the batch id, the busy
+// refusal ignores the other members of the same batch, and a member that reaches reviewing is parked: it keeps its
+// clone and gets no idle timer (the batch owns one).
+struct BatchTag {
+  std::string batch;
+};
 
 using OutputInfo = holonight_packages_domain::BuildOutput;
 
@@ -114,18 +122,23 @@ class BuildEngine {
 
   // The names that git or the base-devel members need and that are not installed.
   [[nodiscard]] std::vector<std::string> checkToolchain() const;
+  // The cached sandbox probe as a refusal (aur-bulk-update DESIGN 5.3: Begin runs it once).
+  [[nodiscard]] std::optional<EngineResult> probeRefusal() const;
+  // A build holds the slot: one is planned, reviewed, built or installed (aur-bulk-update REQ-F-031).
+  [[nodiscard]] bool busy() const { return slotBusy() || !parked_.empty(); }
 
   // Step 1. `reply` runs once, on this thread's event loop or inline for a refusal before any request.
   void plan(const std::string& pkgname, holonight_packages_domain::BuildKind intent,
-            std::function<void(PlanReply)> reply);
+            std::function<void(PlanReply)> reply, std::optional<BatchTag> batch = std::nullopt);
   [[nodiscard]] ReviewFilesReply reviewFiles(std::string_view build);
   [[nodiscard]] ReviewTextReply reviewText(std::string_view build, std::size_t index, bool diff);
   // Step 2 (REQ-F-021).
   [[nodiscard]] EngineResult approve(std::string_view build, std::string_view commit);
   // Step 3: returns once the unit was started or the start was refused.
   [[nodiscard]] EngineResult start(std::string_view build);
-  // Step 6.
-  [[nodiscard]] EngineResult cancel(std::string_view build);
+  // Step 6. `reason` is written on the record (a skip, a drop, a batch cancel); a parked member is ended too.
+  [[nodiscard]] EngineResult cancel(std::string_view build, holonight_packages_domain::BuildReason reason =
+                                                                holonight_packages_domain::BuildReason::None);
   // Thread-safe: ends the git step in progress and the plan steps after it, so a queued cancel() is served at once.
   void interrupt();
 
@@ -145,6 +158,8 @@ class BuildEngine {
   // REQ-F-044: the recorded build-only packages still installed as dependencies, required by nothing, and not git,
   // base-devel or a base-devel member.
   [[nodiscard]] std::vector<std::string> cleanup(std::string_view build) const;
+  // The same filter for any list of recorded names (a batch's union, aur-bulk-update REQ-F-043, REQ-F-044).
+  [[nodiscard]] std::vector<std::string> cleanupOf(const std::vector<std::string>& recorded) const;
   void dismissCleanup(std::string_view build);
   // Deletes expired artifacts (never of an installing build) and ends their ready builds with the reason expired.
   void sweepArtifacts();
@@ -170,24 +185,28 @@ class BuildEngine {
   [[nodiscard]] std::optional<EngineResult> planRefusal(const std::string& pkgname,
                                                         holonight_packages_domain::BuildKind intent);
   void planFound(const std::string& pkgname, holonight_packages_domain::BuildKind intent, const AurAnswer& answer,
-                 std::function<void(PlanReply)> done);
+                 std::function<void(PlanReply)> done, const std::string& batch);
   [[nodiscard]] std::optional<StepOutcome> fetchRecipe(Active& active) const;
   void failPlan(const StepOutcome& failure, const std::function<void(PlanReply)>& done);
   [[nodiscard]] std::optional<EngineResult> startRefusal(Active& active) const;
   [[nodiscard]] std::optional<EngineResult> prepareBox(Active& active) const;
   void planWithRecord(const std::string& pkgname, holonight_packages_domain::BuildKind intent, std::string pkgbase,
-                      std::function<void(PlanReply)> done);
+                      std::function<void(PlanReply)> done, const std::string& batch);
   void planDependencies(const std::string& build, const std::function<void(PlanReply)>& done,
                         std::vector<std::string> aurNames);
   [[nodiscard]] PlanReply planReply(EngineResult outcome) const;
+  [[nodiscard]] static PlanReply planReplyOf(EngineResult outcome, const Active& active);
+  bool endParked(std::string_view build, holonight_packages_domain::BuildState state,
+                 holonight_packages_domain::BuildReason reason);
   [[nodiscard]] std::int64_t now() const;
   [[nodiscard]] Active* activeFor(std::string_view build) const;
   [[nodiscard]] std::expected<void, std::string> persist(const holonight_packages_domain::BuildRecord& record);
   void publish(const holonight_packages_domain::BuildRecord& record);
-  [[nodiscard]] bool slotBusy() const;
+  // Ignores the records of `batch` when it is not empty.
+  [[nodiscard]] bool slotBusy(std::string_view batch = {}) const;
   bool lookup_pending_ = false;
   std::string install_owner_;
-  std::string install_build_;
+  std::set<std::string, std::less<>> install_builds_;  // one build, or the members of one batch
   void journalRefusal(std::string_view build, std::string_view pkgbase, holonight_packages_domain::BuildReason reason);
   [[nodiscard]] EngineResult startChecked(std::string_view build);
   // Commit the transition before cleanup and publication.
@@ -198,7 +217,7 @@ class BuildEngine {
   bool endActive(holonight_packages_domain::BuildState state, holonight_packages_domain::BuildReason reason);
   void removeWork(std::string_view build) const;
   [[nodiscard]] std::filesystem::path workOf(std::string_view build) const;
-  void armIdle();
+  void armIdle(Active& active);
   void onOutput(std::string_view chunk);
   void acceptLine(const std::string& line);
   void stopUnit(holonight_packages_domain::BuildReason reason);
@@ -209,6 +228,7 @@ class BuildEngine {
   BuildEngineOptions options_;
   BuildEngineEvents events_;
   std::unique_ptr<Active> active_;
+  std::map<std::string, std::unique_ptr<Active>, std::less<>> parked_;  // batch members in reviewing
   std::shared_ptr<bool> alive_;
   std::atomic<bool> interrupted_{false};
   std::map<std::string, holonight_packages_domain::BuildState, std::less<>> journaled_;  // last state per build

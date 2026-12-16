@@ -53,10 +53,13 @@ target_compile_features(holonight_packages_aur_status_store PUBLIC cxx_std_23)
 # holonight-packaged owns them; Qt Core for JSON and SHA-256.
 add_library(holonight_packages_build_store STATIC
   include/holonight_packages_persistence/artifact_store.h
+  include/holonight_packages_persistence/json_batch_store.h
   include/holonight_packages_persistence/json_build_store.h
   include/holonight_packages_persistence/state_locations.h
   src/artifact_store.cpp
+  src/json_batch_store.cpp
   src/json_build_store.cpp
+  src/json_fields.h
   src/state_locations.cpp
 )
 target_include_directories(holonight_packages_build_store PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)

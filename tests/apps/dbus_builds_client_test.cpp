@@ -72,7 +72,7 @@ class DBusBuildsClientTest : public PackagedBuildsDbusTest {
           return client_.asyncCall(message, timeout_ms);
         },
         timeouts);
-    client->setEvents({
+    (void)client->listen({
         .state_changed = [this](const BuildStateChange& change) { changes_.push_back(change); },
         .log_line = {},
         .availability_changed = {},

@@ -1,6 +1,9 @@
 add_library(holonight_packages_domain STATIC
   src/arch_news.cpp
   src/aur_status.cpp
+  src/batch_pipeline.cpp
+  src/batch_ports.cpp
+  src/batch_types.cpp
   src/build_pipeline.cpp
   src/build_ports.cpp
   src/build_types.cpp

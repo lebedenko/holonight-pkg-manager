@@ -10,6 +10,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 // aur-build-workflow DESIGN 5.1, 5.7: the GUI's view of org.holonight.Packages1.Builds. Qt-free; the D-Bus client
@@ -122,7 +123,11 @@ class BuildPipelinePort {
   BuildPipelinePort& operator=(BuildPipelinePort&&) = delete;
   virtual ~BuildPipelinePort();
 
-  virtual void setEvents(Events events) = 0;
+  // Several flows follow one client (the single build and the batch, aur-bulk-update DESIGN 5.4). Each listener gets
+  // every event until it unlistens; an event runs the listeners that were registered when it was emitted.
+  using ListenerId = std::uint64_t;
+  ListenerId listen(Events events);
+  void unlisten(ListenerId listener);
   [[nodiscard]] virtual bool available() const = 0;
 
   // Every `done` runs once, on the caller's thread, never inside the call.
@@ -144,6 +149,16 @@ class BuildPipelinePort {
   virtual void discard(const BuildRef& build, Done<BuildResult> done) = 0;
   virtual void cleanup(const BuildRef& build, Done<std::vector<std::string>> done) = 0;
   virtual void dismissCleanup(const BuildRef& build, Done<void> done) = 0;
+
+ protected:
+  void emitStateChanged(const BuildStateChange& change) const;
+  void emitLogLine(const BuildLogEvent& line) const;
+  void emitAvailability(bool available) const;
+  [[nodiscard]] bool hasListeners() const noexcept { return !listeners_.empty(); }
+
+ private:
+  std::vector<std::pair<ListenerId, Events>> listeners_;
+  ListenerId next_listener_ = 0;
 };
 
 }  // namespace holonight_packages_domain

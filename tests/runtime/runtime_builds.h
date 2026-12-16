@@ -48,21 +48,21 @@ class RuntimeBuilds : public RuntimeExternalSources {
     external_.setStatus(status);
     builds_.setAurStatus(status);
     service_.setVersion(helper_version_);
-    loadWorkspace(
-        {
-            {QStringLiteral("currentPage"), page},
-            {QStringLiteral("exploreSources"), QVariant::fromValue(&controller_)},
-            {QStringLiteral("externalUpdates"), QVariant::fromValue(&external_)},
-            {QStringLiteral("linkOpener"), QVariant::fromValue(&opener_)},
-            {QStringLiteral("transactionController"), QVariant::fromValue(&transactions_)},
-            {QStringLiteral("buildsController"), QVariant::fromValue(&builds_)},
-        },
-        std::move(snapshot));
+    QVariantMap properties{
+        {QStringLiteral("currentPage"), page},
+        {QStringLiteral("exploreSources"), QVariant::fromValue(&controller_)},
+        {QStringLiteral("externalUpdates"), QVariant::fromValue(&external_)},
+        {QStringLiteral("linkOpener"), QVariant::fromValue(&opener_)},
+        {QStringLiteral("transactionController"), QVariant::fromValue(&transactions_)},
+        {QStringLiteral("buildsController"), QVariant::fromValue(&builds_)},
+    };
+    properties.insert(extra_properties_);  // aur-bulk-update: the batch view-model
+    loadWorkspace(properties, std::move(snapshot));
     deliver();  // the startup ListBuilds: nothing to reattach
   }
 
   // Every scripted reply, the helper probes, and the bindings they change.
-  void deliver() {
+  virtual void deliver() {
     pipeline_.deliver();
     service_.completeProbes();
     pipeline_.deliver();
@@ -223,6 +223,7 @@ class RuntimeBuilds : public RuntimeExternalSources {
   }
 
   std::uint32_t helper_version_ = 4;
+  QVariantMap extra_properties_;
   holonight_packages_testing::FakeBuildsClient pipeline_;
   holonight_packages_testing::FakeTransactionService service_;
   holonight_packages_testing::FakePackageListRefresh refresh_;

@@ -76,6 +76,9 @@ void ExternalUpdatesModel::rebuild() {
       }
       if (it.key() == QLatin1String(kAurId) && aur_status_) {
         addAurItems(group, *aur_status_);
+        if (!group.action.isEmpty() && !group.items.isEmpty()) {
+          group.bulk_action = QLatin1String(kBulkAction);
+        }
       }
       next.push_back(std::move(group));
     }
@@ -114,6 +117,8 @@ QVariant ExternalUpdatesModel::data(const QModelIndex& index, int role) const {
       return group.action;
     case ItemsRole:
       return group.items;
+    case BulkActionRole:
+      return group.bulk_action;
     default:
       return {};
   }
@@ -121,7 +126,8 @@ QVariant ExternalUpdatesModel::data(const QModelIndex& index, int role) const {
 
 QHash<int, QByteArray> ExternalUpdatesModel::roleNames() const {
   return {
-      {SourceIdRole, "sourceId"}, {LabelRole, "label"},         {CountRole, "count"}, {NoteRole, "note"},
-      {StaleRole, "stale"},       {StaleTextRole, "staleText"}, {ItemsRole, "items"}, {ActionRole, "action"},
+      {SourceIdRole, "sourceId"}, {LabelRole, "label"},   {CountRole, "count"},
+      {NoteRole, "note"},         {StaleRole, "stale"},   {StaleTextRole, "staleText"},
+      {ItemsRole, "items"},       {ActionRole, "action"}, {BulkActionRole, "bulkAction"},
   };
 }

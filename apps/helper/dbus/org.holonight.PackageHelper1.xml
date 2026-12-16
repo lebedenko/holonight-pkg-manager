@@ -7,6 +7,9 @@
     <!-- 3: version 2 plus the ExecutionFacts signal. -->
     <!-- 4: version 3 plus PrepareLocalPlan, the option "install_reason" of PreparePlan, and the codes
          PackageFileInvalid, IdentityMismatch and DigestMismatch. -->
+    <!-- 5: version 4 plus a rule for PrepareLocalPlan and Execute of a local plan: when the preview or the install is
+         refused for a conflict, an unmet dependency or a file conflict, the names of the reply are the packages of the
+         request that cause the refusal. -->
     <property name="BuildId" type="s" access="read"/>
     <property name="ProtocolVersion" type="u" access="read"/>
     <!-- true while a plan is being prepared, authorized or executed -->

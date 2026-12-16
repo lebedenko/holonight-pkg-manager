@@ -7,18 +7,23 @@ import Holonight.Core
 import HolonightPackages
 
 // REQ-F-024: before the review, the build tools that are missing, and one plan that installs them from the official
-// repositories. The names come from the service.
+// repositories. The names come from the service. Shared by the build and the batch dialog (aur-bulk-update REQ-F-013).
 ColumnLayout {
     id: root
 
-    required property BuildsController controller
+    property string title
+    property string stateText
+    property list<string> names
+
+    signal cancelRequested()
+    signal installRequested()
 
     spacing: 12
 
     HnLabel {
         objectName: "buildTitle"
         role: HnTypographyRole.Title
-        rawText: root.controller.title
+        rawText: root.title
         wrapMode: Text.WrapAnywhere
         color: HoloniightPalette.textPrimary
         Layout.fillWidth: true
@@ -27,7 +32,7 @@ ColumnLayout {
     HnLabel {
         objectName: "buildStateText"
         role: HnTypographyRole.Body
-        rawText: root.controller.stateText
+        rawText: root.stateText
         wrapMode: Text.Wrap
         color: HoloniightPalette.textSecondary
         Layout.fillWidth: true
@@ -35,7 +40,7 @@ ColumnLayout {
 
     ListView {
         objectName: "buildToolchainList"
-        model: root.controller.toolchainMissing
+        model: root.names
         clip: true
         interactive: contentHeight > height
         implicitHeight: Math.min(contentHeight, 200)
@@ -69,14 +74,14 @@ ColumnLayout {
         Controls.Button {
             objectName: "buildCloseButton"
             text: qsTr("Cancel")
-            onClicked: root.controller.close()
+            onClicked: root.cancelRequested()
         }
 
         Controls.Button {
             objectName: "buildToolchainInstallButton"
             highlighted: true
             text: qsTr("Install build tools…")
-            onClicked: root.controller.installToolchain()
+            onClicked: root.installRequested()
         }
     }
 }

@@ -32,6 +32,8 @@ Rectangle {
     property LinkOpener linkOpener: null
     // Optional (aur-build-workflow): the AUR build view-model. Null shows no build action, dialog or indicator.
     property BuildsController buildsController: null
+    // aur-bulk-update: the batch update of AUR packages; inert while null.
+    property BatchController batchController: null
 
     // Installed stays the landing page until the Updates page gains an advisor and update actions.
     property string currentPage: "installed"
@@ -80,6 +82,7 @@ Rectangle {
                 transactionController: root.transactionController
                 externalUpdates: root.externalUpdates
                 buildsController: root.buildsController
+                batchController: root.batchController
             }
 
             ExploreView {
@@ -111,21 +114,46 @@ Rectangle {
         controller: root.buildsController
     }
 
-    // A hidden build or the newest retained log (REQ-F-038).
-    Loader {
-        objectName: "buildIndicatorLoader"
-        active: root.buildsController !== null && (root.buildsController.open ? buildDialog.hidden : root.buildsController.retainedLog)
+    // Inert while batchController is null (aur-bulk-update).
+    BatchDialog {
+        id: batchDialog
+
+        controller: root.batchController
+    }
+
+    // A hidden build or the newest retained log (REQ-F-038), and a hidden batch that runs or waits (aur-bulk-update).
+    Column {
         anchors.right: parent.right
         anchors.bottom: parent.bottom
         anchors.margins: 16
+        spacing: 8
 
-        sourceComponent: BuildIndicator {
-            controller: root.buildsController
-            onShowRequested: {
-                if (!root.buildsController.open) {
-                    root.buildsController.openRetained()
+        Loader {
+            objectName: "batchIndicatorLoader"
+            active: root.batchController !== null && root.batchController.active && batchDialog.hidden
+
+            sourceComponent: BuildIndicator {
+                objectName: "batchIndicator"
+                label: qsTr("AUR updates: %1").arg(root.batchController.stateText)
+                onShowRequested: batchDialog.show()
+            }
+        }
+
+        Loader {
+            objectName: "buildIndicatorLoader"
+            active: root.buildsController !== null
+                    && (root.buildsController.open ? buildDialog.hidden : root.buildsController.retainedLog)
+
+            sourceComponent: BuildIndicator {
+                label: root.buildsController.open
+                       ? qsTr("Build: %1 — %2").arg(root.buildsController.packageName).arg(root.buildsController.stateText)
+                       : qsTr("Build log: %1").arg(root.buildsController.retainedPackage)
+                onShowRequested: {
+                    if (!root.buildsController.open) {
+                        root.buildsController.openRetained()
+                    }
+                    buildDialog.show()
                 }
-                buildDialog.show()
             }
         }
     }

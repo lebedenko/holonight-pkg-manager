@@ -1,6 +1,7 @@
 # aur-build-workflow (DESIGN 3.1): the process-spawning part of the build workflow. Only holonight-packaged links it
 # (rule B-004); QtProcessRunner is the one production file that starts processes (rule B-002).
 add_library(holonight_packages_build_runner STATIC
+  src/batch_engine.cpp
   src/build_engine.cpp
   src/git_runner.cpp
   src/qt_process_runner.cpp

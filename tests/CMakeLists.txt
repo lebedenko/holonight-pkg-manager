@@ -3,6 +3,8 @@ include(GoogleTest)
 # Libalpm-free, Qt Quick-free checks executable (REQ-NF-007). Keep it fast: every test has a 10 s TIMEOUT.
 add_executable(test_holonight_packages_checks
   checks_main.cpp
+  build/batch_rules_test.cpp
+  build/batch_state_machine_test.cpp
   build/build_reasons_test.cpp
   build/build_state_machine_test.cpp
   build/build_types_test.cpp
@@ -25,6 +27,7 @@ add_executable(test_holonight_packages_checks
   domain/execution_facts_test.cpp
   application/advisor_service_test.cpp
   application/arch_news_input_test.cpp
+  application/batch_flow_test.cpp
   application/build_flow_test.cpp
   application/fake_clock_test.cpp
   application/history_presentation_test.cpp
@@ -45,6 +48,7 @@ add_executable(test_holonight_packages_checks
   persistence/json_update_snapshot_store_test.cpp
   persistence/json_news_cache_store_test.cpp
   persistence/json_aur_status_store_test.cpp
+  persistence/json_batch_store_test.cpp
   persistence/json_build_store_test.cpp
   persistence/artifact_store_test.cpp
   persistence/check_history_test.cpp
@@ -187,7 +191,15 @@ add_executable(test_holonight_packages
   packaged/builds_service_test.cpp
   packaged/packaged_builds_dbus_test.cpp
   packaged/packaged_builds_rig.h
+  packaged/batches_wire_test.cpp
+  packaged/batches_service_test.cpp
+  packaged/packaged_batches_dbus_test.cpp
+  packaged/packaged_batches_rig.h
   apps/dbus_builds_client_test.cpp
+  apps/dbus_batches_client_test.cpp
+  apps/batch_checklist_model_test.cpp
+  apps/batch_member_model_test.cpp
+  apps/batch_controller_test.cpp
   apps/builds_controller_test.cpp
   apps/review_file_model_test.cpp
   apps/build_log_model_test.cpp
@@ -258,6 +270,16 @@ add_executable(test_holonight_packages
   ${PROJECT_SOURCE_DIR}/apps/packages/app/BuildsController.cpp
   ${PROJECT_SOURCE_DIR}/apps/packages/app/DBusBuildsClient.h
   ${PROJECT_SOURCE_DIR}/apps/packages/app/DBusBuildsClient.cpp
+  ${PROJECT_SOURCE_DIR}/apps/packages/app/BatchChecklistModel.h
+  ${PROJECT_SOURCE_DIR}/apps/packages/app/BatchChecklistModel.cpp
+  ${PROJECT_SOURCE_DIR}/apps/packages/app/BatchMemberModel.h
+  ${PROJECT_SOURCE_DIR}/apps/packages/app/BatchMemberModel.cpp
+  ${PROJECT_SOURCE_DIR}/apps/packages/app/BatchController.h
+  ${PROJECT_SOURCE_DIR}/apps/packages/app/BatchController.cpp
+  ${PROJECT_SOURCE_DIR}/apps/packages/app/DBusBatchesClient.h
+  ${PROJECT_SOURCE_DIR}/apps/packages/app/DBusBatchesClient.cpp
+  ${PROJECT_SOURCE_DIR}/apps/packages/app/DBusPipelineReplies.h
+  ${PROJECT_SOURCE_DIR}/apps/packages/app/DBusPipelineReplies.cpp
   ${PROJECT_SOURCE_DIR}/apps/packages/app/ReviewFileModel.h
   ${PROJECT_SOURCE_DIR}/apps/packages/app/ReviewFileModel.cpp
   ${PROJECT_SOURCE_DIR}/apps/packages/app/BuildLogModel.h
@@ -378,6 +400,9 @@ add_test(NAME aur_documentation_statements
 # aur-build-workflow REQ-C-012: the READMEs, the user guide and AGENTS.md describe the build workflow.
 add_test(NAME build_documentation
   COMMAND python3 "${CMAKE_CURRENT_SOURCE_DIR}/policy/test_build_docs.py")
+# aur-bulk-update REQ-C-010: the READMEs, the user guide and AGENTS.md describe the batch update.
+add_test(NAME batch_documentation
+  COMMAND python3 "${CMAKE_CURRENT_SOURCE_DIR}/policy/test_batch_docs.py")
 add_test(NAME runtime_qml_import_policy_fixtures
   COMMAND python3 "${CMAKE_CURRENT_SOURCE_DIR}/runtime/test_import_policy.py")
 
@@ -391,6 +416,10 @@ qt_add_executable(test_runtime_controls
   runtime/test_builds_flow.cpp
   runtime/test_builds_review.cpp
   runtime/test_builds_actions.cpp
+  runtime/test_batch_checklist.cpp
+  runtime/test_batch_review.cpp
+  runtime/test_batch_progress.cpp
+  runtime/test_batch_install.cpp
   apps/installed_packages_view_test.cpp
   history/history_view_test.cpp
   ${PROJECT_SOURCE_DIR}/apps/packages/app/HistoryModel.cpp
@@ -444,7 +473,14 @@ qt_add_executable(test_runtime_controls
   ${PROJECT_SOURCE_DIR}/apps/packages/app/BuildLogModel.h
   ${PROJECT_SOURCE_DIR}/apps/packages/app/BuildOutputModel.cpp
   ${PROJECT_SOURCE_DIR}/apps/packages/app/BuildOutputModel.h
-  runtime/runtime_builds.h)
+  ${PROJECT_SOURCE_DIR}/apps/packages/app/BatchChecklistModel.cpp
+  ${PROJECT_SOURCE_DIR}/apps/packages/app/BatchChecklistModel.h
+  ${PROJECT_SOURCE_DIR}/apps/packages/app/BatchMemberModel.cpp
+  ${PROJECT_SOURCE_DIR}/apps/packages/app/BatchMemberModel.h
+  ${PROJECT_SOURCE_DIR}/apps/packages/app/BatchController.cpp
+  ${PROJECT_SOURCE_DIR}/apps/packages/app/BatchController.h
+  runtime/runtime_builds.h
+  runtime/runtime_batches.h)
 set_target_properties(test_runtime_controls PROPERTIES
   RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/runtime")
 foreach(qml_file IN LISTS HOLONIGHT_PACKAGES_QML_FILES)
@@ -501,6 +537,11 @@ add_executable(test_holonight_packages_builds
   builds/build_engine_build_test.cpp
   builds/build_engine_lifecycle_test.cpp
   builds/build_engine_plan_test.cpp
+  builds/batch_engine_build_test.cpp
+  builds/batch_engine_install_test.cpp
+  builds/batch_engine_lifecycle_test.cpp
+  builds/batch_engine_plan_test.cpp
+  builds/batch_engine_review_test.cpp
   builds/main.cpp
   builds/git_runner_test.cpp
   builds/qt_process_runner_test.cpp

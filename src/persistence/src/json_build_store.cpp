@@ -2,6 +2,7 @@
 
 #include "holonight_packages_persistence/atomic_file.h"
 #include "holonight_packages_persistence/state_locations.h"
+#include "json_fields.h"
 
 #include <QByteArray>
 #include <QFile>
@@ -32,80 +33,14 @@ using holonight_packages_domain::DependencyEntry;
 
 constexpr int kSchemaVersion = 1;
 
-QString text(std::string_view value) { return QString::fromUtf8(value.data(), static_cast<qsizetype>(value.size())); }
-
-QJsonArray textArray(const std::vector<std::string>& values) {
-  QJsonArray array;
-  for (const std::string& value : values) {
-    array.append(text(value));
-  }
-  return array;
-}
-
-// JSON numbers are doubles: accept only integral values that a double holds exactly.
-std::optional<std::int64_t> integer(const QJsonValue& value) {
-  static constexpr double kMaxExact = 9007199254740992.0;  // 2^53
-  if (!value.isDouble()) {
-    return std::nullopt;
-  }
-  const double number = value.toDouble();
-  if (!std::isfinite(number) || std::trunc(number) != number || std::fabs(number) > kMaxExact) {
-    return std::nullopt;
-  }
-  return static_cast<std::int64_t>(number);
-}
-
-std::optional<std::string> string(const QJsonObject& object, const char* key) {
-  const QJsonValue value = object.value(QLatin1String(key));
-  if (!value.isString()) {
-    return std::nullopt;
-  }
-  return value.toString().toStdString();
-}
-
-std::optional<std::vector<std::string>> strings(const QJsonObject& object, const char* key) {
-  const QJsonValue value = object.value(QLatin1String(key));
-  if (!value.isArray()) {
-    return std::nullopt;
-  }
-  std::vector<std::string> result;
-  for (const auto& item : value.toArray()) {
-    if (!item.isString()) {
-      return std::nullopt;
-    }
-    result.push_back(item.toString().toStdString());
-  }
-  return result;
-}
-
-// Reads a whole file of at most `limit` bytes; nullopt when it is missing, larger or unreadable.
-std::optional<QByteArray> readSmallFile(const std::filesystem::path& path, std::uint64_t limit) {
-  QFile file(QString::fromStdString(path.string()));
-  if (!file.open(QIODevice::ReadOnly) || std::cmp_greater(file.size(), limit)) {
-    return std::nullopt;
-  }
-  QByteArray bytes = file.read(static_cast<qint64>(limit) + 1);
-  if (std::cmp_greater(bytes.size(), limit)) {
-    return std::nullopt;
-  }
-  return bytes;
-}
+using json_fields::integer;
+using json_fields::string;
+using json_fields::strings;
+using json_fields::text;
+using json_fields::textArray;
 
 std::optional<QJsonObject> readObject(const std::filesystem::path& path, std::uint64_t limit) {
-  const auto bytes = readSmallFile(path, limit);
-  if (!bytes) {
-    return std::nullopt;
-  }
-  QJsonParseError error{};
-  const QJsonDocument document = QJsonDocument::fromJson(*bytes, &error);
-  if (error.error != QJsonParseError::NoError || !document.isObject()) {
-    return std::nullopt;
-  }
-  QJsonObject object = document.object();
-  if (integer(object.value(QLatin1String("schemaVersion"))) != kSchemaVersion) {
-    return std::nullopt;
-  }
-  return object;
+  return json_fields::readObject(path, limit, kSchemaVersion);
 }
 
 QJsonObject dependencyToJson(const DependencyEntry& entry) {
@@ -172,6 +107,7 @@ QByteArray buildToJson(const BuildRecord& record) {
       {QStringLiteral("dependencies"), dependencies},
       {QStringLiteral("buildOnly"), textArray(record.build_only)},
       {QStringLiteral("outputs"), textArray(record.outputs)},
+      {QStringLiteral("batch"), text(record.batch)},  // aur-bulk-update: additive, schema version stays 1
   };
   return QJsonDocument(object).toJson(QJsonDocument::Compact);
 }
@@ -224,6 +160,7 @@ std::optional<BuildRecord> buildScalarsFromJson(const QJsonObject& object) {
       .dependencies = {},
       .build_only = {},
       .outputs = {},
+      .batch = {},
   };
 }
 
@@ -247,8 +184,16 @@ std::optional<BuildRecord> buildFromJson(const QJsonObject& object) {
     }
     record->dependencies.push_back(std::move(*entry));
   }
+  // aur-bulk-update DESIGN 4.3: an additive key; a record without it is a single build.
+  const QJsonValue batch = object.value(QLatin1String("batch"));
+  if (!batch.isUndefined() &&
+      (!batch.isString() ||
+       (!batch.toString().isEmpty() && !holonight_packages_domain::isValidBuildRef(batch.toString().toStdString())))) {
+    return std::nullopt;
+  }
   record->build_only = std::move(*buildOnly);
   record->outputs = std::move(*outputs);
+  record->batch = batch.toString().toStdString();
   return record;
 }
 
@@ -309,6 +254,10 @@ bool keptRegardless(BuildState state) {
   return !holonight_packages_domain::isFinalBuildState(state);  // active, ready and installing builds
 }
 
+bool validBatchOrEmpty(std::string_view batch) {
+  return batch.empty() || holonight_packages_domain::isValidBuildRef(batch);
+}
+
 // Newest end first; equal ends by id, so the order is total.
 bool newerEnd(const BuildRecord& left, const BuildRecord& right) {
   return left.ended_at != right.ended_at ? left.ended_at > right.ended_at : left.id > right.id;
@@ -330,7 +279,7 @@ std::expected<void, std::string> JsonBuildStore::write(const std::filesystem::pa
 std::expected<void, std::string> JsonBuildStore::saveBuild(const BuildRecord& record) {
   if (!holonight_packages_domain::isValidBuildRef(record.id) ||
       !holonight_packages_domain::isValidBuildPackageName(record.pkgbase) || !validCommitOrEmpty(record.commit) ||
-      !validCommitOrEmpty(record.baseline)) {
+      !validCommitOrEmpty(record.baseline) || !validBatchOrEmpty(record.batch)) {
     return std::unexpected(std::string("invalid build record"));
   }
   const QByteArray json = buildToJson(record);
@@ -449,7 +398,7 @@ std::expected<std::filesystem::path, std::string> JsonBuildStore::createLog(std:
 void JsonBuildStore::pruneRecords(const std::vector<BuildRecord>& records) const {
   std::vector<BuildRecord> ended;
   for (const BuildRecord& record : records) {
-    if (!keptRegardless(record.state)) {
+    if (!keptRegardless(record.state) && !retainedByBatch(record)) {
       ended.push_back(record);
     }
   }
@@ -479,8 +428,9 @@ void JsonBuildStore::pruneLogs(const std::vector<BuildRecord>& records) const {
     total += error ? 0 : size;
     const std::string buildId = file.stem().string();
     const auto found = byId.find(buildId);
-    if (found != byId.end() && holonight_packages_domain::isActiveBuildState(found->second->state)) {
-      continue;  // never the log of a running build
+    if (found != byId.end() &&
+        (holonight_packages_domain::isActiveBuildState(found->second->state) || retainedByBatch(*found->second))) {
+      continue;  // never the log of a running build, nor of a member of a batch that keeps its members
     }
     candidates.push_back(Log{
         .path = file,
@@ -503,6 +453,10 @@ void JsonBuildStore::pruneLogs(const std::vector<BuildRecord>& records) const {
       total -= log.size;
     }
   }
+}
+
+bool JsonBuildStore::retainedByBatch(const BuildRecord& record) const {
+  return !record.batch.empty() && retained_batch_ && retained_batch_(record.batch);
 }
 
 void JsonBuildStore::prune() {

@@ -23,7 +23,8 @@ control, and `holonight-packaged` checks online on a schedule: it refreshes a pr
 transactions from the pacman log (`LogFile` in `pacman.conf`, normally `/var/log/pacman.log`), newest first, with
 their origin (`pacman`, or `Packages` for runs tagged by the helper), package changes, hooks and warnings; it never
 writes to the log. AUR packages can be built and installed one at a time, after you review their recipe (see
-[Building AUR packages](#building-aur-packages)); per-package updates of repository packages are not implemented. See
+[Building AUR packages](#building-aur-packages)), or all AUR updates in one batch with a review of each (see
+[Updating all AUR packages](#updating-all-aur-packages)); per-package updates of repository packages are not implemented. See
 `apps/packages/README.md` for the manual verification checklist.
 
 ## Requirements
@@ -244,8 +245,39 @@ the same recipe is waiting to be installed or discarded; there is not enough dis
 be applied. A running build fails when it times out, when its log grows too large, when the built package does not
 match the reviewed recipe, or when the service restarts during the build.
 
-Build records, approvals, logs and waiting packages are kept under `$XDG_STATE_HOME/holonight-packages/`
-(`~/.local/state/holonight-packages/`); the build directories are temporary and removed after each build.
+### Updating all AUR packages
+
+**Update all AUR packages** on the AUR group of the **Updates** page updates several AUR packages in one batch. It is
+shown when at least one installed AUR package has an update. Development packages (`-git` and similar) are not part
+of a batch; use **Rebuild** for them.
+
+1. **Choose.** The dialog lists every installed AUR package with an update, all checked. A split package is one row
+   that names every package it updates. The dialog counts the packages and package files; it shows no download size.
+   A batch holds at most 16 packages and 16 package files.
+2. **Build tools and notice.** Missing build tools are offered once, and the trust notice above is shown once.
+3. **Checks, then review.** Every package is checked before the first review, and a package that cannot be built is
+   shown with its reason. A package that needs a newer version of another package in the same batch is left out with
+   a reason such as "needs bar >= 2, which this batch is updating; update bar first, then foo". Then you review the
+   packages one at a time ("1 of 3"): **Approve this commit**, **Drop**, **Back** and **Next**. There is no way to skip
+   a review. A summary lists what you approved, dropped and what was refused, before anything is installed. If no
+   review action happens for an hour, the batch ends; your approvals are kept.
+4. **Dependencies.** One helper plan installs the missing official dependencies of all approved packages; its
+   confirmation names the packages that need each dependency.
+5. **Builds.** The approved packages build one after another without further questions. A failed build drops only
+   that package. **Skip this package** stops the current build and goes on with the next; **Cancel batch** stops the
+   batch, and the packages built so far can still be installed. You can **Hide** the dialog; the batch goes on.
+6. **Install.** One confirmation installs every checked built package (polkit asks once). If the helper finds a
+   conflict or an unmet dependency, it names the packages; **Uncheck the named packages** removes them from the
+   install so the rest can be installed. Installing a batch needs a helper of protocol version 5; with an older
+   helper **Install…** is disabled with the text "Update the package helper to install batches".
+7. **Cleanup.** At the end, one remove plan offers the build-only dependencies of the whole batch.
+
+If `holonight-packaged` restarts during a batch, the batch ends and nothing more is built; packages built before are
+kept for 7 days. No desktop notification is sent when the builds end; the dialog shows the result.
+
+Build records, approvals, batch records (`batches/`), logs and waiting packages are kept under
+`$XDG_STATE_HOME/holonight-packages/` (`~/.local/state/holonight-packages/`); the build directories are temporary and
+removed after each build.
 
 ## Installed application
 

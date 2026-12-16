@@ -167,6 +167,32 @@ TEST_F(ExternalUpdatesModelTest, InstalledNewerAndAnUpdateActionAreAbsent) {
 }
 
 // A service from before the external sources: Count and State only, no ExternalUpdates property.
+// aur-bulk-update T-041 (REQ-F-001): two AUR updates show the bulk action on the AUR group; zero updates show none
+// (the group stays for its count, without items).
+TEST_F(ExternalUpdatesModelTest, TheBulkActionShowsForTwoAurUpdatesAndNotForZero) {
+  auto descriptors = listSourcesFixture();
+  descriptors.back().can_install = true;
+  sources_client_.setDescriptors(descriptors);
+  build({.with_aur = false});
+  connectGui();
+  service_->setExternalUpdates({{QStringLiteral("aur"), 2U}});
+  model_->setStatus(AurStatus{
+      .link_templates = {},
+      .entries = {aurEntry("one", AurClassification::AurUpdate), aurEntry("two", AurClassification::AurUpdate)},
+  });
+  ASSERT_TRUE(QTest::qWaitFor([&] { return model_->count() == 1; }, kRigWaitMs));
+  EXPECT_EQ(model_->data(model_->index(0), ExternalUpdatesModel::BulkActionRole).toString(),
+            QStringLiteral("updateAll"));
+  EXPECT_EQ(model_->roleNames().value(ExternalUpdatesModel::BulkActionRole), QByteArray("bulkAction"));
+
+  model_->setStatus(AurStatus{
+      .link_templates = {},
+      .entries = {aurEntry("one", AurClassification::UpToDate), aurEntry("dev-git", AurClassification::Development)},
+  });
+  ASSERT_EQ(model_->count(), 1);
+  EXPECT_TRUE(model_->data(model_->index(0), ExternalUpdatesModel::BulkActionRole).toString().isEmpty());
+}
+
 class OlderStatusService : public QDBusVirtualObject {
  public:
   [[nodiscard]] QString introspect(const QString& /*path*/) const override { return {}; }

@@ -279,7 +279,9 @@ class Resolution {
       freePrepareData(error, data);
     }
     if (!failure) {
-      if (!session_->questions().decisions().empty()) {
+      if (!session_->questions().decisions().empty() && request_->action == PlanAction::InstallLocal) {
+        failure = localDecision();
+      } else if (!session_->questions().decisions().empty()) {
         TransactionFailure decision = refuse(TransactionErrorCode::NeedsDecision);
         decision.choices = session_->questions().decisions();
         failure = std::move(decision);
@@ -365,10 +367,77 @@ class Resolution {
     return refuse(TransactionErrorCode::PartialUpgradeRequired, sortedUnique(std::move(partial)));
   }
 
+  // The names of a refused local plan are the request's packages that cause the refusal, never a dependency or an
+  // installed package (local-package design REQ-F-041, helper protocol 5). The unmet dependency goes to the journal.
+  [[nodiscard]] std::vector<std::string> inRequest(std::vector<std::string> names) const {
+    const std::set<std::string> requested(request_->names.begin(), request_->names.end());
+    std::erase_if(names, [&requested](const std::string& name) { return !requested.contains(name); });
+    return sortedUnique(std::move(names));
+  }
+
+  TransactionFailure mapLocalUnsatisfied(alpm_list_t* data) {
+    std::vector<std::string> missing;
+    std::vector<std::string> breaking;
+    for (const alpm_list_t* item = data; item != nullptr; item = item->next) {
+      const auto* entry = static_cast<const alpm_depmissing_t*>(item->data);
+      const std::string target = entry->target != nullptr ? entry->target : "";
+      const std::string dependency = entry->depend != nullptr ? dependencyText(entry->depend) : "";
+      std::string line = "local plan refused: ";
+      if (entry->causingpkg == nullptr) {
+        line.append(target).append(" needs ").append(dependency);
+        missing.push_back(target);
+      } else {
+        line.append(entry->causingpkg).append(" breaks ").append(target).append(" which needs ").append(dependency);
+        breaking.emplace_back(entry->causingpkg);
+      }
+      (*journal_)(LogLevel::Info, line);
+    }
+    if (!missing.empty()) {
+      return refuse(TransactionErrorCode::PackageNotFound, inRequest(std::move(missing)));
+    }
+    if (!session_->questions().decisions().empty()) {
+      return localDecision();
+    }
+    return refuse(TransactionErrorCode::PartialUpgradeRequired, inRequest(std::move(breaking)));
+  }
+
+  // A conflict with an installed package is a recorded decision; its names are the request's candidates.
+  TransactionFailure localDecision() {
+    TransactionFailure decision = refuse(TransactionErrorCode::NeedsDecision);
+    decision.choices = session_->questions().decisions();
+    std::vector<std::string> names;
+    for (const NeedsDecisionChoice& choice : decision.choices) {
+      names.insert(names.end(), choice.candidates.begin(), choice.candidates.end());
+    }
+    decision.names = inRequest(std::move(names));
+    return decision;
+  }
+
+  TransactionFailure mapLocalPrepareFailure(alpm_errno_t error, alpm_list_t* data) {
+    if (error == ALPM_ERR_UNSATISFIED_DEPS) {
+      return mapLocalUnsatisfied(data);
+    }
+    if (!session_->questions().decisions().empty()) {
+      return localDecision();
+    }
+    if (error == ALPM_ERR_CONFLICTING_DEPS) {
+      std::vector<std::string> names;
+      for (const alpm_list_t* item = data; item != nullptr; item = item->next) {
+        const auto* conflict = static_cast<const alpm_conflict_t*>(item->data);
+        names.emplace_back(alpm_pkg_get_name(conflict->package1));
+        names.emplace_back(alpm_pkg_get_name(conflict->package2));
+      }
+      return refuse(TransactionErrorCode::NeedsDecision, inRequest(std::move(names)));
+    }
+    return refuse(mapAlpmError(error, FailureContext::Resolve));
+  }
+
   TransactionFailure mapPrepareFailure(alpm_errno_t error, alpm_list_t* data,
                                        const std::set<std::string>& protectedNames) {
-    if (error == ALPM_ERR_UNSATISFIED_DEPS &&
-        (request_->action == PlanAction::Install || request_->action == PlanAction::InstallLocal)) {
+    if (request_->action == PlanAction::InstallLocal) {
+      return mapLocalPrepareFailure(error, data);
+    }
+    if (error == ALPM_ERR_UNSATISFIED_DEPS && request_->action == PlanAction::Install) {
       return mapInstallUnsatisfied(data, protectedNames);
     }
     if (error == ALPM_ERR_UNSATISFIED_DEPS) {
@@ -457,8 +526,8 @@ class Resolution {
 
   // The session opens no sync database for this action, so no repository signature level takes part (REQ-F-056). Each
   // staged copy is loaded and checked against its expected identity; a dependency that is not installed is
-  // PackageNotFound naming it. Updating an installed package of the same name is the point of the plan, so it is not
-  // a partial upgrade; a protected package is still refused.
+  // PackageNotFound naming the request package that needs it. Updating an installed package of the same name is the
+  // point of the plan, so it is not a partial upgrade; a protected package is still refused.
   std::expected<ResolvedPlan, TransactionFailure> installLocal() {
     if (!request_->local || request_->local->packages.empty()) {
       return std::unexpected(refuse(TransactionErrorCode::InvalidArgument));

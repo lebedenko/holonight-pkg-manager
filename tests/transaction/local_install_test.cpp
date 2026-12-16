@@ -32,7 +32,9 @@ using holonight_transaction_testing::PackageSpec;
 using holonight_transaction_testing::RepoBuilder;
 using holonight_transaction_testing::RepoConf;
 using holonight_transaction_testing::writePackageFile;
+using ::testing::Contains;
 using ::testing::ElementsAre;
+using ::testing::HasSubstr;
 
 PackageSpec spec(std::string name, std::string version, std::vector<std::string> depends = {}) {
   PackageSpec result;
@@ -183,10 +185,117 @@ TEST_F(LocalInstallTest, SplitPackagesInstallTogetherAndAMissingDependencyIsName
   ASSERT_TRUE(plan.has_value()) << static_cast<int>(plan.error().code);
   EXPECT_EQ(plan->changes.size(), 2U);
 
+  // Helper protocol 5: the name is the request package that has the unmet dependency; the dependency goes to the
+  // journal only.
   const auto missing = engine().resolve(localRequest({stage(spec("bar", "1.0-1", {"libbar"}))}));
   ASSERT_FALSE(missing.has_value());
   EXPECT_EQ(missing.error().code, TransactionErrorCode::PackageNotFound);
-  EXPECT_THAT(missing.error().names, ElementsAre("libbar"));
+  EXPECT_THAT(missing.error().names, ElementsAre("bar"));
+  EXPECT_THAT(journal_, Contains(HasSubstr("local plan refused: bar needs libbar")));
+}
+
+// aur-bulk-update T-001, REQ-F-041, REQ-C-003: a refused local plan of several files names only the request's
+// packages that cause the refusal, and the local database is unchanged.
+TEST_F(LocalInstallTest, AnUnmetDependencyNamesOnlyTheRequestPackageThatHasIt) {
+  finish();
+  world_.installPackage(spec("tool", "1.0-1"));
+  const auto before = world_.installedVersions();
+  const auto refused = engine().resolve(localRequest({
+      stage(spec("tool", "1.1-1")),
+      stage(spec("bar", "1.0-1", {"libbar"})),
+      stage(spec("baz", "1.0-1", {"libbaz"})),
+  }));
+  ASSERT_FALSE(refused.has_value());
+  EXPECT_EQ(refused.error().code, TransactionErrorCode::PackageNotFound);
+  EXPECT_THAT(refused.error().names, ElementsAre("bar", "baz"));
+  EXPECT_EQ(world_.installedVersions(), before);
+}
+
+TEST_F(LocalInstallTest, TwoConflictingRequestPackagesAreBothNamed) {
+  finish();
+  PackageSpec left = spec("left", "1.0-1");
+  left.conflicts = {"right"};
+  const auto refused =
+      engine().resolve(localRequest({stage(left), stage(spec("right", "1.0-1")), stage(spec("other", "1.0-1"))}));
+  ASSERT_FALSE(refused.has_value());
+  EXPECT_EQ(refused.error().code, TransactionErrorCode::NeedsDecision);
+  EXPECT_THAT(refused.error().names, ElementsAre("left", "right"));
+  EXPECT_TRUE(world_.installedVersions().empty());
+}
+
+TEST_F(LocalInstallTest, AConflictWithAnInstalledPackageNamesOnlyRequestCandidates) {
+  finish();
+  world_.installPackage(spec("old", "1.0-1"));
+  PackageSpec fresh = spec("fresh", "1.0-1");
+  fresh.conflicts = {"old"};
+  const auto before = world_.installedVersions();
+  const auto refused = engine().resolve(localRequest({stage(fresh), stage(spec("other", "1.0-1"))}));
+  ASSERT_FALSE(refused.has_value());
+  EXPECT_EQ(refused.error().code, TransactionErrorCode::NeedsDecision);
+  EXPECT_THAT(refused.error().names, ElementsAre("fresh"));
+  EXPECT_FALSE(refused.error().choices.empty());
+  EXPECT_EQ(world_.installedVersions(), before);
+}
+
+TEST_F(LocalInstallTest, AnUpdateThatBreaksAnInstalledPackageNamesTheRequestPackage) {
+  finish();
+  world_.installPackage(spec("libx", "1.0-1"));
+  world_.installPackage(spec("app", "1.0-1", {"libx=1.0-1"}));
+  const auto before = world_.installedVersions();
+  const auto refused = engine().resolve(localRequest({stage(spec("libx", "2.0-1")), stage(spec("other", "1.0-1"))}));
+  ASSERT_FALSE(refused.has_value());
+  EXPECT_EQ(refused.error().code, TransactionErrorCode::PartialUpgradeRequired);
+  EXPECT_THAT(refused.error().names, ElementsAre("libx"));
+  EXPECT_THAT(journal_, Contains(HasSubstr("local plan refused: libx breaks app")));
+  EXPECT_EQ(world_.installedVersions(), before);
+}
+
+TEST_F(LocalInstallTest, AConflictingFileIsRefusedAndNamed) {
+  finish();
+  world_.installPackage(spec("owner", "1.0-1"));
+  PackageSpec clash = spec("clash", "1.0-1");
+  clash.files = {{"usr/share/owner/file", "clash"}};
+  const PlanRequest request = localRequest({stage(clash), stage(spec("other", "1.0-1"))});
+  const auto plan = engine().resolve(request);
+  ASSERT_TRUE(plan.has_value()) << static_cast<int>(plan.error().code);
+  const auto result = engine().execute(request, *plan, {});
+  EXPECT_EQ(result.outcome, ExecutionOutcome::Failed);
+  EXPECT_EQ(result.failure.code, TransactionErrorCode::FileConflicts);
+  EXPECT_THAT(result.failure.names, ElementsAre("clash"));
+  EXPECT_EQ(world_.readFile("usr/share/owner/file"), "owner 1.0-1");
+  EXPECT_FALSE(world_.isInstalled("clash"));
+  EXPECT_FALSE(world_.isInstalled("other"));
+}
+
+// aur-bulk-update T-004, REQ-F-038, REQ-F-039: several staged files install in one transaction and keep the install
+// reason of the versions they replace.
+TEST_F(LocalInstallTest, ThreeStagedFilesInstallInOneTransaction) {
+  finish();
+  world_.installPackage(spec("one", "1.0-1"));
+  world_.installPackage(spec("two", "1.0-1"));
+  world_.installPackage(spec("three", "1.0-1"));
+  const PlanRequest request =
+      localRequest({stage(spec("one", "1.1-1")), stage(spec("two", "2.0-1")), stage(spec("three", "3.0-1"))});
+  const auto plan = engine().resolve(request);
+  ASSERT_TRUE(plan.has_value()) << static_cast<int>(plan.error().code);
+  EXPECT_EQ(plan->changes.size(), 3U);
+  ASSERT_EQ(engine().execute(request, *plan, {}).outcome, ExecutionOutcome::Succeeded);
+  const auto installed = world_.installedVersions();
+  EXPECT_EQ(installed.at("one"), "1.1-1");
+  EXPECT_EQ(installed.at("two"), "2.0-1");
+  EXPECT_EQ(installed.at("three"), "3.0-1");
+}
+
+TEST_F(LocalInstallTest, InstallReasonsAreUnchanged) {
+  finish();
+  world_.installPackage(spec("lib", "1.0-1"), holonight_transaction_testing::InstallReason::Dependency);
+  world_.installPackage(spec("app", "1.0-1"), holonight_transaction_testing::InstallReason::Explicit);
+  const PlanRequest request = localRequest({stage(spec("lib", "1.1-1")), stage(spec("app", "1.1-1"))});
+  const auto plan = engine().resolve(request);
+  ASSERT_TRUE(plan.has_value()) << static_cast<int>(plan.error().code);
+  ASSERT_EQ(engine().execute(request, *plan, {}).outcome, ExecutionOutcome::Succeeded);
+  EXPECT_EQ(reasonOf("lib", "1.1-1"), "1");
+  EXPECT_EQ(reasonOf("app", "1.1-1"), "0");
 }
 
 TEST_F(LocalInstallTest, AStagedFileChangedAfterThePreviewIsDigestMismatchAndInstallsNothing) {

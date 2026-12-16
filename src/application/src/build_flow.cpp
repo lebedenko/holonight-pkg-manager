@@ -45,7 +45,7 @@ BuildFlow::BuildFlow(holonight_packages_domain::BuildPipelinePort& pipeline, Hel
                      std::function<std::string()> trust_notice)
     : pipeline_(pipeline), helper_(helper), trust_notice_(std::move(trust_notice)) {
   const std::weak_ptr<Alive> alive = alive_;
-  pipeline_.setEvents({
+  listener_ = pipeline_.listen({
       .state_changed =
           [this, alive](const BuildStateChange& change) {
             if (!alive.expired()) {
@@ -67,7 +67,7 @@ BuildFlow::BuildFlow(holonight_packages_domain::BuildPipelinePort& pipeline, Hel
   });
 }
 
-BuildFlow::~BuildFlow() { pipeline_.setEvents({}); }
+BuildFlow::~BuildFlow() { pipeline_.unlisten(listener_); }
 
 template <typename T>
 holonight_packages_domain::BuildPipelinePort::Done<T> BuildFlow::guarded(std::function<void(Reply<T>)> handler) {

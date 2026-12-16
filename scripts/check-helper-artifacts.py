@@ -103,7 +103,7 @@ def check(root: Path) -> list[str]:
                 fail("A-001", INTERFACE_XML, f"interface {interface} not declared (found {interfaces})")
             methods = {element.get("name") for element in tree.iter("method")}
             # system-upgrade REQ-F-072: exactly these methods, so no standalone refresh can be added unnoticed.
-            # Local-package design 5.2 adds PrepareLocalPlan (ProtocolVersion 4).
+            # Local-package design 5.2 adds PrepareLocalPlan (ProtocolVersion 4); version 5 adds no member.
             expected_methods = {"PreparePlan", "PrepareUpgrade", "PrepareLocalPlan", "Execute", "Cancel"}
             if methods != expected_methods:
                 fail("A-001", INTERFACE_XML, f"methods must be exactly {sorted(expected_methods)}, found {sorted(methods)}")

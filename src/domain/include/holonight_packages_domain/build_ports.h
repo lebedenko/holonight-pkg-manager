@@ -170,11 +170,12 @@ struct BuildJournalEntry {
   std::optional<BuildState> state;
   std::string outcome;  // "ok", "refused" or "failed"
   BuildReason reason = BuildReason::None;
+  std::string batch;  // the batch of a member build (aur-bulk-update REQ-NF-003), empty otherwise
 
   bool operator==(const BuildJournalEntry&) const = default;
 };
 
-// "build <id|-> pkgbase=<p|-> state=<s|-> outcome=<o> reason=<code|->"
+// "build <id|-> pkgbase=<p|-> state=<s|-> outcome=<o> reason=<code|->", then " batch=<id>" for a member build
 [[nodiscard]] std::string buildJournalLine(const BuildJournalEntry& entry);
 
 class BuildJournal {

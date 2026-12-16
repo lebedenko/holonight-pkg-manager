@@ -57,6 +57,12 @@ struct BuildLimits {
   std::size_t binary_probe_bytes = 8000;
   std::chrono::milliseconds review_idle_timeout{std::chrono::hours(1)};
 
+  // Batch updates (aur-bulk-update DESIGN 4.4): the helper's local-package request limit, which is also the system
+  // bus limit of descriptors in one message (REQ-F-045). The review idle timeout above restarts at every review action.
+  std::size_t batch_members_max = 16;
+  std::size_t batch_files_max = 16;
+  std::size_t batches_kept = 10;
+
   // Records.
   std::size_t records_kept = 10;
   std::size_t approvals_per_pkgbase = 5;

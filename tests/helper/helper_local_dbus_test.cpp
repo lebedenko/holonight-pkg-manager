@@ -286,6 +286,29 @@ TEST_F(HelperLocalDbusTest, ALockedDatabaseAnswersBusy) {
   EXPECT_EQ(left, 0U);
 }
 
+// aur-bulk-update T-003, REQ-F-041: a refused local plan of several files replies with the request package that causes
+// the refusal (protocol 5), both staged files reach one engine request, and nothing stays staged.
+TEST_F(HelperLocalDbusTest, TheRefusalNamesTheRequestPackage) {
+  refusal_ = TransactionFailure{.code = TransactionErrorCode::PackageNotFound, .names = {"tool-data"}, .choices = {}};
+  const QDBusMessage reply = prepareLocal(
+      {wire(QStringLiteral("tool"), openFile("a", "x")), wire(QStringLiteral("tool-data"), openFile("b", "y"))},
+      {QStringLiteral("tool"), QStringLiteral("tool-data")});
+  const StatusWire status = statusOf(reply);
+  EXPECT_EQ(status.code, QStringLiteral("PackageNotFound"));
+  EXPECT_EQ(status.names, QStringList{QStringLiteral("tool-data")});
+  {
+    const std::scoped_lock lock(mutex_);
+    ASSERT_EQ(seen_.size(), 1U);
+    ASSERT_TRUE(seen_.front().local.has_value());
+    EXPECT_EQ(seen_.front().local->packages.size(), 2U);
+  }
+  std::size_t left = 0;
+  for (const auto& entry : std::filesystem::directory_iterator(state_.path().toStdString())) {
+    left += entry.path().filename().string().starts_with("local-") ? 1 : 0;
+  }
+  EXPECT_EQ(left, 0U);
+}
+
 TEST_F(HelperLocalDbusTest, TheInstallReasonOptionReachesTheEngineAndAnUnknownOptionIsStillRefused) {
   const QDBusMessage dependency = call(
       QStringLiteral("PreparePlan"), {

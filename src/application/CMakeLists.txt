@@ -2,6 +2,7 @@ add_library(holonight_packages_application STATIC
   src/advisor_inputs.cpp
   src/advisor_service.cpp
   src/arch_news_input.cpp
+  src/batch_flow.cpp
   src/build_flow.cpp
   src/explore_search.cpp
   src/history_presentation.cpp

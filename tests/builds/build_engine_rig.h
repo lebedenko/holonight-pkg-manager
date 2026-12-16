@@ -18,10 +18,13 @@
 
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <gtest/gtest.h>
 #include <iterator>
+#include <map>
 #include <memory>
 #include <optional>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -93,7 +96,13 @@ class BuildEngineRig {
     if (!engine_) {
       engine_ = std::make_unique<holonight_packages_build_runner::BuildEngine>(
           options(), holonight_packages_build_runner::BuildEngineEvents{
-                         .state_changed = [this](const auto& record) { states.push_back(record); },
+                         .state_changed =
+                             [this](const auto& record) {
+                               states.push_back(record);
+                               if (on_state) {
+                                 on_state(record);
+                               }
+                             },
                          .log_line = [this](std::string_view, const auto& line) { lines.push_back(line); },
                      });
     }
@@ -220,24 +229,50 @@ class BuildEngineRig {
   bool unit_stall = false;
   std::vector<holonight_packages_domain::BuildRecord> states;
   std::vector<holonight_packages_build::LogLine> lines;
+  // aur-bulk-update: per-pkgbase makepkg outcomes, the batch engine's hook and the unit order.
+  std::map<std::string, std::vector<Package>> packages_of;  // replaces `packages` for that pkgbase
+  std::set<std::string> failing;                            // exits 1
+  std::set<std::string> stalling;                           // runs until stopped
+  int unit_delay_ms = 0;
+  std::function<void(const holonight_packages_domain::BuildRecord&)> on_state;
+  std::vector<std::string> unit_bases;  // the pkgbase of every started unit, in order
+  int overlaps = 0;                     // starts while an earlier unit still ran
+  std::function<void(const std::string& pkgbase)> on_unit;
 
  private:
   FakeScript script(const holonight_packages_build::ProcessSpec& spec) {
     std::filesystem::path pkgdest;
+    std::string pkgbase;
     for (const std::string& argument : spec.arguments) {
       if (argument.starts_with("PKGDEST=")) {
         pkgdest = argument.substr(std::string_view("PKGDEST=").size());
       }
+      if (argument.starts_with("--unit=holonight-build-")) {
+        const auto built = store->loadBuild(argument.substr(std::string_view("--unit=holonight-build-").size()));
+        pkgbase = built ? built->pkgbase : std::string();
+      }
     }
-    if (unit_exit == 0 && !unit_stall) {
-      for (const Package& package : packages) {
+    // The process being started is the last one; every earlier one must have ended.
+    for (std::size_t index = 0; index + 1 < processes->started.size(); ++index) {
+      overlaps += processes->started[index]->running() ? 1 : 0;
+    }
+    unit_bases.push_back(pkgbase);
+    if (on_unit) {
+      on_unit(pkgbase);
+    }
+    const bool stall = unit_stall || stalling.contains(pkgbase);
+    const int exit = failing.contains(pkgbase) ? 1 : unit_exit;
+    const auto own = packages_of.find(pkgbase);
+    const std::vector<Package>& made = own != packages_of.end() ? own->second : packages;
+    if (exit == 0 && !stall) {
+      for (const Package& package : made) {
         std::ofstream(pkgdest / package.file, std::ios::binary) << package.content;
         reader->identities[package.file] = package.info;
       }
     }
     // A stalled unit exists until it is stopped; a unit that ends by itself is gone when its client exits.
     for (const std::string& argument : spec.arguments) {
-      if (unit_stall && argument.starts_with("--unit=")) {
+      if (stall && argument.starts_with("--unit=")) {
         units->running.insert(argument.substr(std::string_view("--unit=").size()));
       }
     }
@@ -246,11 +281,12 @@ class BuildEngineRig {
         .result =
             {
                 .outcome = holonight_packages_build::ProcessOutcome::Exited,
-                .exit_code = unit_exit,
+                .exit_code = exit,
                 .output = {},
                 .errors = {},
             },
-        .stall = unit_stall,
+        .stall = stall,
+        .delay_ms = unit_delay_ms,
     };
   }
 

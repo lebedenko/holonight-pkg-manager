@@ -7,14 +7,20 @@ import Holonight.Core
 import HolonightPackages
 
 // REQ-F-019, REQ-F-020: the files of the review in the service order (a diff review: the changed files first). A
-// Metadata is shown inline for entries without review text.
+// Metadata is shown inline for entries without review text. Shared by the build and the batch review (aur-bulk-update
+// DESIGN 5.5): the view-model passes its files and current entry, and opens the entry the user picks.
 ListView {
     id: root
 
-    required property BuildsController controller
+    required property ReviewFileModel files
+    // The entry whose text is shown, and whether the review is a diff since the approved commit.
+    property int shownIndex: -1
+    property bool diffReview: false
+
+    signal fileRequested(int index, bool diff)
 
     objectName: "reviewFileList"
-    model: root.controller.reviewFiles
+    model: root.files
     clip: true
     boundsBehavior: Flickable.StopAtBounds
     Controls.ScrollBar.vertical: Controls.ScrollBar {}
@@ -32,14 +38,14 @@ ListView {
         required property int serviceIndex
         required property var size
 
-        readonly property bool diffReview: root.controller.reviewKind === "diff"
+        readonly property bool diffReview: root.diffReview
 
         objectName: "reviewFile_" + entry.serviceIndex
         width: ListView.view ? ListView.view.width : implicitWidth
         enabled: !entry.binary
-        highlighted: entry.serviceIndex === root.controller.reviewIndex
+        highlighted: entry.serviceIndex === root.shownIndex
 
-        onClicked: root.controller.showReviewFile(entry.serviceIndex, entry.diffReview)
+        onClicked: root.fileRequested(entry.serviceIndex, entry.diffReview)
 
         contentItem: ColumnLayout {
             spacing: 2

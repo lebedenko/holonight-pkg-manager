@@ -44,7 +44,6 @@ class DBusBuildsClient final : public QObject, public holonight_packages_domain:
 
   [[nodiscard]] const Timeouts& timeouts() const noexcept { return timeouts_; }
 
-  void setEvents(Events events) override { events_ = std::move(events); }
   [[nodiscard]] bool available() const override { return available_; }
 
   void checkToolchain(Done<std::vector<std::string>> done) override;
@@ -102,7 +101,6 @@ class DBusBuildsClient final : public QObject, public holonight_packages_domain:
   std::shared_ptr<DBusOwnerTracker> tracker_;
   Sender sender_;
   Timeouts timeouts_;
-  Events events_;
   bool available_ = false;
   QString subscribed_owner_;
 };

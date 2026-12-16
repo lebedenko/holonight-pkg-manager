@@ -392,6 +392,47 @@ CASES = {
             'qInfo().noquote() << "holonight-packaged:" << QString::fromStdString(buildJournalLine(entry));\n'}),
     "legit-b008-review-words": (None, {
         "src/build_runner/src/build_engine.cpp": "// The review idle timer; reviewFiles() keeps the review open.\n"}),
+    # aur-bulk-update DESIGN 10.3: B-010 to B-013 and the T-001 and B-008 extensions.
+    "b010-batches-name-in-the-controller": ("B-010", {
+        "apps/packages/app/BatchController.cpp": 'const QString iface = "org.holonight.Packages1.Batches";\n'}),
+    "b010-batches-name-in-the-builds-service": ("B-010", {
+        "apps/packaged/BuildsService.cpp": 'call("org.holonight.Packages1.Batches", "Skip");\n'}),
+    "legit-b010-wire-constant-and-client": (None, {
+        "src/builds_protocol/BatchesProtocol.h":
+            'inline constexpr std::string_view kInterfaceName = "org.holonight.Packages1.Batches";\n',
+        "apps/packaged/BatchesAdaptor.h": 'Q_CLASSINFO("D-Bus Interface", "org.holonight.Packages1.Batches")\n',
+        "apps/packages/app/DBusBatchesClient.cpp": "// the client of org.holonight.Packages1.Batches\n"}),
+    "t001-batches-client-names-builds": ("T-001", {
+        "apps/packages/app/DBusBatchesClient.cpp": 'const auto other = QStringLiteral("org.holonight.Packages1.Builds");\n'}),
+    "b011-batch-flow-approves-a-member-build": ("B-011", {
+        "src/application/src/batch_flow.cpp": "builds_.approve(member.build, commit, done);\n"}),
+    "b011-batch-flow-installs-a-member-build": ("B-011", {
+        "src/application/src/batch_flow.cpp": "builds_.beginInstall(member.build, names, done);\n"}),
+    "b011-builds-controller-in-batch-qml": ("B-011", {
+        "qml/builds/BatchInstallPage.qml": "Controls.Button { onClicked: buildsController.install() }\n"}),
+    "legit-b011-review-and-log-reads": (None, {
+        "src/application/src/batch_flow.cpp":
+            "builds_.reviewPlan(build, done);\nbuilds_.reviewFiles(build, done);\nbuilds_.attach(build, 0, done);\n",
+        "qml/builds/BuildReadyPage.qml": "Controls.Button { onClicked: root.controller.install() }\n"}),
+    "b012-size-on-the-checklist": ("B-012", {
+        "qml/builds/BatchChecklistPage.qml": 'HnLabel { rawText: qsTr("%1 MiB").arg(total) }\n'}),
+    "b012-bytes-in-the-checklist-model": ("B-012", {
+        "apps/packages/app/BatchChecklistModel.cpp": "qint64 bytes = 0;\n"}),
+    "legit-b012-counts-and-the-4b-binary-size": (None, {
+        "qml/builds/BatchChecklistPage.qml": 'HnLabel { rawText: qsTr("%1 packages, %2 package files") }\n',
+        "qml/builds/ReviewFileList.qml": 'HnLabel { rawText: qsTr("Binary file, %1 bytes").arg(size) }\n'}),
+    "b013-execute-in-the-batch-engine": ("B-013", {
+        "src/build_runner/src/batch_engine.cpp": "helper.Execute(plan_id);\n"}),
+    "b013-prepare-plan-in-the-batches-service": ("B-013", {
+        "apps/packaged/BatchesService.cpp": 'call("PreparePlan", names);\n'}),
+    "b013-pacman-in-the-batch-engine": ("B-013", {
+        "src/build_runner/src/batch_engine.cpp": 'const char* tool = "pacman";\n'}),
+    "b008-skip-review-control-in-the-batch": ("B-008", {
+        "qml/builds/BatchReviewPage.qml": 'Controls.Button { text: qsTr("Skip review") }\n'}),
+    "b008-skip-all-in-the-batch-review": ("B-008", {
+        "qml/builds/BatchReviewPage.qml": "Controls.Button { onClicked: root.controller.skip() }\n"}),
+    "legit-skip-this-package-while-building": (None, {
+        "qml/builds/BatchProgressPage.qml": 'Controls.Button { text: qsTr("Skip this package") }\n'}),
 }
 
 

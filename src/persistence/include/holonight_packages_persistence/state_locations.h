@@ -20,6 +20,7 @@ struct BuildLocations {
   [[nodiscard]] std::filesystem::path builds() const { return state / "builds"; }
   [[nodiscard]] std::filesystem::path logs() const { return state / "logs"; }
   [[nodiscard]] std::filesystem::path approvals() const { return state / "approvals"; }
+  [[nodiscard]] std::filesystem::path batches() const { return state / "batches"; }  // aur-bulk-update DESIGN 4.3
   [[nodiscard]] std::filesystem::path work() const { return cache / "builds"; }
   [[nodiscard]] std::filesystem::path artifacts() const { return cache / "artifacts"; }
 };

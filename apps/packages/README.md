@@ -3,7 +3,8 @@
 The Qt Quick GUI of HoloNight Packages. It shows the Installed, Updates, Explore and History pages and can **install** one
 official-repository package (Explore details panel), **remove** one (Installed details panel), or **update the whole
 system** ("Update system…" on the Updates page). It also builds and installs AUR packages one at a time through
-`holonight-packaged` (see "How an AUR build runs"). It never changes
+`holonight-packaged` (see "How an AUR build runs"), or all AUR updates in one batch (see "How a batch update of AUR
+packages runs"). It never changes
 packages itself: every change is a request to the privileged `holonight-package-helper` on the system bus
 (`apps/helper/README.md` has the helper's client contract). The design and the requirements are in
 `docs/sdd/gui-package-transactions/` and, for the system upgrade, `docs/sdd/system-upgrade/` (`SPEC.md`, `DESIGN.md`,
@@ -53,6 +54,57 @@ Every package change of the flow is a helper plan with its own confirmation dial
 6. **Cleanup.** After an install, a failure or a cancel, `GetCleanup` names the build-only dependencies that nothing
    requires; removing them is one helper remove plan with several names. The toolchain and packages that were
    installed explicitly before the build are never offered.
+
+## How a batch update of AUR packages runs
+
+The design and the requirements are in `docs/sdd/aur-bulk-update/`. **Update all AUR packages** on the AUR group of
+the Updates page opens the batch dialog (`BatchController` over a `BatchFlow`). The GUI calls only the session D-Bus
+interface `org.holonight.Packages1.Batches` of `holonight-packaged`, with asynchronous calls (status 10 s, `Begin`
+120 s, `Skip` and `Cancel` 60 s, the rest 30 s). A member's review and log use the `Builds` read methods
+(`GetReviewPlan`, `GetReviewFiles`, `GetReviewText`, `Attach`); no member build is approved, started or installed
+through `Builds`. One build or one batch runs at a time. The helper plans of a batch are the same kinds as for one
+build, each with its own confirmation and polkit prompt, but there is one of each for the whole batch:
+
+1. **Checklist.** One row per installed pkgbase with an AUR update, all checked; a split package lists every package
+   it updates. Development packages (`-git` and similar) are not in the list; use **Rebuild** for them. A row whose
+   built package waits to be installed or discarded is disabled with "A built package is waiting to be installed or
+   discarded". The dialog counts the checked packages and their package files and shows no download size (the AUR
+   gives none). **Start** is disabled above 16 package files or 16 packages: "A batch holds at most 16 package files".
+2. **Toolchain plan.** Missing `git` and `base-devel` members are offered once for the batch, before any review.
+3. **Trust notice and pre-checks.** The notice is shown once. Then every package is checked before the first review;
+   a refused package shows its reason, for example "needs bar >= 2, which this batch is updating; update bar first,
+   then foo" (a package whose dependency only the batch would bring is dropped, never built after the other).
+4. **Review.** One package at a time, "1 of 3": the 4b review of its recipe at the pinned commit (the changes since
+   the approved commit first for a package you approved before). **Approve this commit** approves exactly that
+   commit; **Drop** leaves the package out; **Back** shows the previous package with its decision, **Next** goes on
+   without deciding again. There is no control that skips a review. After an hour without a review action the
+   service ends the batch ("review timed out"); the approvals already written stay.
+5. **Summary.** The approved, dropped and refused packages with their reasons; **Continue** goes on, **Back** returns
+   to the review, **Cancel batch** ends the batch.
+6. **Plan (a).** One install plan with every missing official dependency of the approved packages, installed as
+   dependencies. Its confirmation names, for each dependency, the packages that need it ("libfoo: needed by one,
+   two"). If it is declined or fails, the batch ends ("The build dependencies were not installed").
+7. **Builds.** The approved packages build one after another, unattended, each in the 4b sandbox, with the log of the
+   one that builds now. A failed build drops only that package. **Skip this package** stops the current build
+   ("skipped by the user") and starts the next; **Cancel batch** asks once inside the page, stops the current build
+   and leaves the rest unbuilt ("batch cancelled"); the packages built so far go to the install step. **Hide** keeps
+   the batch running; the workspace indicator shows it again. If `holonight-packaged` restarts during the batch, the
+   batch ends, nothing more is built and the build that ran fails with "Service restarted during the build"; the
+   packages built before are kept for 7 days.
+8. **Install (plan (b)).** One row per built package with its installed and new version, all checked, and the trust
+   notice. **Install…** sends the files of every checked package to the helper's `PrepareLocalPlan` in one plan. If
+   the helper rejects the preview because of a conflict or an unmet dependency, it names the packages; the dialog
+   says "Conflict or unmet dependency: <names>", and **Uncheck the named packages** clears them so the rest can be
+   installed in a new plan. A helper below protocol 5 disables **Install…** with "Update the package helper to install
+   batches". **Discard** ends the batch and deletes the built packages.
+9. **Result and cleanup.** The result lists the installed packages and the others with their reasons. Then one remove
+   plan offers the build-only dependencies of the batch that nothing requires; **Keep them** removes nothing.
+
+Other refusals and end reasons of a batch: "a batch update is running", "“name” is not an installed AUR package
+with an update", "None of the installed packages of “name” is built by its recipe any more", "dropped by the user",
+"The toolchain was not installed", "No package was approved", "No package can be updated", "No package was built" and
+"Every package needs a decision first". `holonight-packaged` sends no desktop notification at the end of the builds;
+the dialog and the indicator show it.
 
 ## How a system upgrade runs
 

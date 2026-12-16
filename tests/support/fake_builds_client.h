@@ -20,7 +20,6 @@ class FakeBuildsClient final : public holonight_packages_domain::BuildPipelinePo
   template <typename T>
   using Reply = std::expected<T, holonight_packages_domain::PipelineFailure>;
 
-  void setEvents(Events events) override { events_ = std::move(events); }
   [[nodiscard]] bool available() const override { return available_; }
 
   void checkToolchain(Done<std::vector<std::string>> done) override {
@@ -116,6 +115,7 @@ class FakeBuildsClient final : public holonight_packages_domain::BuildPipelinePo
       reply();
     }
   }
+  [[nodiscard]] std::size_t pending() const { return pending_.size(); }
   void deliverLatest() {
     if (!pending_.empty()) {
       auto reply = std::move(pending_.back());
@@ -123,27 +123,17 @@ class FakeBuildsClient final : public holonight_packages_domain::BuildPipelinePo
       reply();
     }
   }
-  void emitState(const holonight_packages_domain::BuildStateChange& change) const {
-    if (events_.state_changed) {
-      events_.state_changed(change);
-    }
-  }
-  void emitLine(const holonight_packages_domain::BuildLogEvent& line) const {
-    if (events_.log_line) {
-      events_.log_line(line);
-    }
-  }
+  void emitState(const holonight_packages_domain::BuildStateChange& change) const { emitStateChanged(change); }
+  void emitLine(const holonight_packages_domain::BuildLogEvent& line) const { emitLogLine(line); }
   void setAvailable(bool available) {
     available_ = available;
-    if (events_.availability_changed) {
-      events_.availability_changed(available);
-    }
+    emitAvailability(available);
   }
   [[nodiscard]] std::size_t callsStartingWith(const std::string& prefix) const {
     return static_cast<std::size_t>(
         std::ranges::count_if(calls, [&](const std::string& call) { return call.starts_with(prefix); }));
   }
-  [[nodiscard]] bool hasEvents() const { return static_cast<bool>(events_.state_changed); }
+  [[nodiscard]] bool hasEvents() const { return hasListeners(); }
 
   std::vector<std::string> calls;
   std::deque<Reply<std::vector<std::string>>> toolchain_replies;
@@ -178,7 +168,6 @@ class FakeBuildsClient final : public holonight_packages_domain::BuildPipelinePo
   }
   void record(std::string call) { calls.push_back(std::move(call)); }
 
-  Events events_;
   bool available_ = true;
   std::deque<std::function<void()>> pending_;
 };

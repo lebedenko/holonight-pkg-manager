@@ -22,6 +22,7 @@ struct FakeScript {
   std::vector<std::string> chunks;
   holonight_packages_build::ProcessResult result;
   bool stall = false;
+  int delay_ms = 0;  // the result arrives this long after the start (aur-bulk-update T-022)
 };
 
 class FakeRunningProcess final : public holonight_packages_build::RunningProcess {
@@ -49,8 +50,8 @@ class FakeRunningProcess final : public holonight_packages_build::RunningProcess
       }
     });
   }
-  void finishLater(holonight_packages_build::ProcessResult result) {
-    QTimer::singleShot(0, [weak = weak_, result = std::move(result)] {
+  void finishLater(holonight_packages_build::ProcessResult result, int delay_ms = 0) {
+    QTimer::singleShot(delay_ms, [weak = weak_, result = std::move(result)] {
       if (auto self = weak.lock(); self && self->running_) {
         self->finish(result);
       }
@@ -111,7 +112,7 @@ class FakeProcessRunner final : public holonight_packages_build::ProcessRunner {
       process->emitLater(std::move(chunk));
     }
     if (!script.stall) {
-      process->finishLater(script.result);
+      process->finishLater(script.result, script.delay_ms);
     }
     return process;
   }

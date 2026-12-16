@@ -1,5 +1,7 @@
 #include "BuildHost.h"
 
+#include "holonight_packages_build/batch_state_machine.h"
+
 #include <QMetaObject>
 
 #include <algorithm>
@@ -49,13 +51,28 @@ bool isLive(BuildState state) {
 
 }  // namespace
 
-BuildHost::BuildHost(holonight_packages_build_runner::BuildEngineOptions options, QObject* parent)
+BuildHost::BuildHost(holonight_packages_build_runner::BuildEngineOptions options, BatchHostOptions batches,
+                     QObject* parent)
     : QObject(parent),
       limits_(options.limits),
       store_(options.store),
       context_(new QObject()) {  // NOLINT(cppcoreguidelines-owning-memory): deleted on its thread in ~BuildHost
   thread_.setObjectName(QStringLiteral("build"));
   context_->moveToThread(&thread_);
+  holonight_packages_build_runner::BatchEngineOptions batchOptions{
+      .engine = nullptr,
+      .store = std::move(batches.store),
+      .candidates = std::move(batches.candidates),
+      .installed = options.installed,
+      .oracle = options.oracle,
+      .clock = options.clock,
+      .journal = std::move(batches.journal),
+      .new_id = batches.new_id ? std::move(batches.new_id) : options.new_id,
+      .aur_enabled = options.aur_enabled,
+      .limits = options.limits,
+      .compare = std::move(batches.compare),
+  };
+  has_batches_ = batchOptions.store != nullptr && batchOptions.candidates != nullptr;
   engine_ = std::make_unique<BuildEngine>(
       std::move(options),
       holonight_packages_build_runner::BuildEngineEvents{
@@ -64,12 +81,31 @@ BuildHost::BuildHost(holonight_packages_build_runner::BuildEngineOptions options
                              const holonight_packages_build::LogLine& line) { onLogLine(build, line); },
       });
   thread_.start();
+  if (has_batches_) {
+    batchOptions.engine = engine_.get();
+    QMetaObject::invokeMethod(
+        context_,
+        [this, &batchOptions] {
+          batches_ = std::make_unique<Batches>(
+              std::move(batchOptions),
+              holonight_packages_build_runner::BatchEngineEvents{
+                  .changed = [this](const holonight_packages_domain::BatchRecord& record) { onBatchChanged(record); },
+              });
+        },
+        Qt::BlockingQueuedConnection);
+  }
 }
 
 BuildHost::~BuildHost() {
   // The engine's destructor stops a running unit; its timers belong to the build thread, so it is deleted there. The
   // context is deleted once the thread has ended.
-  QMetaObject::invokeMethod(context_, [this] { engine_.reset(); }, Qt::BlockingQueuedConnection);
+  QMetaObject::invokeMethod(
+      context_,
+      [this] {
+        batches_.reset();
+        engine_.reset();
+      },
+      Qt::BlockingQueuedConnection);
   thread_.quit();
   thread_.wait();
   delete context_;  // NOLINT(cppcoreguidelines-owning-memory)
@@ -84,12 +120,31 @@ void BuildHost::recover() {
       context_,
       [this] {
         engine_->recover();
+        if (batches_) {
+          batches_->recover();  // after the engine: a running batch ends, nothing resumes (REQ-F-037)
+        }
         refreshSnapshot();
       },
       Qt::BlockingQueuedConnection);
 }
 
 void BuildHost::interrupt() { engine_->interrupt(); }
+
+void BuildHost::installCallerLeft(const std::string& caller) {
+  post([this, caller] {
+    if (batches_) {
+      batches_->installCallerLeft(caller);
+    }
+    engine_->installCallerLeft(caller);
+    refreshSnapshot();
+  });
+}
+
+void BuildHost::touchBatchOf(std::string_view build) {
+  if (const std::string batch = batchOf(build); !batch.empty() && batches_) {
+    post([this, batch] { batches_->touch(batch); });
+  }
+}
 
 void BuildHost::refreshSnapshot() {
   std::map<std::string, BuildSummary, std::less<>> summaries;
@@ -100,12 +155,33 @@ void BuildHost::refreshSnapshot() {
       outputs.emplace(record.id, engine_->outputs(record.id));
     }
   }
+  std::map<std::string, holonight_packages_domain::BatchSummary, std::less<>> batchSummaries;
+  if (batches_) {
+    for (const auto& record : batches_->list()) {
+      batchSummaries.emplace(record.id, Batches::summaryOf(record));
+    }
+  }
   const std::scoped_lock lock(mutex_);
   summaries_ = std::move(summaries);
   outputs_ = std::move(outputs);
+  batch_summaries_ = std::move(batchSummaries);
+}
+
+void BuildHost::onBatchChanged(const holonight_packages_domain::BatchRecord& record) {
+  auto summary = Batches::summaryOf(record);
+  {
+    const std::scoped_lock lock(mutex_);
+    batch_summaries_.insert_or_assign(record.id, summary);
+  }
+  // REQ-NF-005: the signal leaves from the callback that persisted the change.
+  QMetaObject::invokeMethod(
+      this, [this, summary = std::move(summary)] { emit batchChanged(summary); }, Qt::QueuedConnection);
 }
 
 void BuildHost::onStateChanged(const BuildRecord& record) {
+  if (batches_) {
+    batches_->onBuildChanged(record);  // the batch moves its member before the Builds signal (DESIGN 5.3)
+  }
   BuildSummary summary = BuildEngine::summaryOf(record);
   std::optional<std::vector<holonight_packages_domain::BuildOutput>> outputs;
   if (record.state == BuildState::Ready || record.state == BuildState::Installing) {
@@ -123,7 +199,8 @@ void BuildHost::onStateChanged(const BuildRecord& record) {
     } else {
       outputs_.erase(record.id);
     }
-    if (record.state == BuildState::Planning) {
+    // A batch member plans, waits and builds later: its live log starts again when it builds.
+    if (record.state == BuildState::Planning || (record.state == BuildState::Building && live_build_ != record.id)) {
       live_build_ = record.id;
       live_log_ = std::make_unique<holonight_packages_build::LogBuffer>(limits_.buffer_lines, limits_.buffer_bytes);
     } else if (!isLive(record.state) && live_build_ == record.id) {
@@ -163,6 +240,44 @@ std::vector<BuildSummary> BuildHost::summaries() const {
     return left.started_at != right.started_at ? left.started_at > right.started_at : left.id > right.id;
   });
   return list;
+}
+
+std::vector<holonight_packages_domain::BatchSummary> BuildHost::batches() const {
+  std::vector<holonight_packages_domain::BatchSummary> list;
+  {
+    const std::scoped_lock lock(mutex_);
+    list.reserve(batch_summaries_.size());
+    for (const auto& entry : batch_summaries_) {
+      list.push_back(entry.second);
+    }
+  }
+  std::ranges::sort(list, [](const auto& left, const auto& right) {
+    return left.created_at != right.created_at ? left.created_at > right.created_at : left.id > right.id;
+  });
+  return list;
+}
+
+std::optional<holonight_packages_domain::BatchSummary> BuildHost::batch(std::string_view batch) const {
+  const std::scoped_lock lock(mutex_);
+  const auto found = batch_summaries_.find(batch);
+  return found != batch_summaries_.end() ? std::optional(found->second) : std::nullopt;
+}
+
+std::string BuildHost::batchOf(std::string_view build) const {
+  const std::scoped_lock lock(mutex_);
+  for (const auto& [key, summary] : batch_summaries_) {
+    if (summary.state != holonight_packages_domain::BatchState::Ended &&
+        std::ranges::any_of(summary.members, [build](const auto& member) { return member.build == build; })) {
+      return key;
+    }
+  }
+  return {};
+}
+
+bool BuildHost::batchRunning() const {
+  const std::scoped_lock lock(mutex_);
+  return std::ranges::any_of(
+      batch_summaries_, [](const auto& entry) { return holonight_packages_build::batchHoldsSlot(entry.second.state); });
 }
 
 std::optional<BuildSummary> BuildHost::summary(std::string_view build) const {

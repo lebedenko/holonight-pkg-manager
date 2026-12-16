@@ -1,3 +1,6 @@
+#include "BatchChecklistModel.h"
+#include "BatchController.h"
+#include "BatchMemberModel.h"
 #include "BuildLogModel.h"
 #include "BuildOutputModel.h"
 #include "BuildsController.h"
@@ -45,6 +48,13 @@ int main(int argc, char* argv[]) {
   qmlRegisterUncreatableType<BuildLogModel>("HolonightPackages", 1, 0, "BuildLogModel",
                                             QStringLiteral("Provided by the test"));
   qmlRegisterUncreatableType<BuildOutputModel>("HolonightPackages", 1, 0, "BuildOutputModel",
+                                               QStringLiteral("Provided by the test"));
+  // aur-bulk-update: the batch update of AUR packages.
+  qmlRegisterUncreatableType<BatchController>("HolonightPackages", 1, 0, "BatchController",
+                                              QStringLiteral("Provided by the test"));
+  qmlRegisterUncreatableType<BatchChecklistModel>("HolonightPackages", 1, 0, "BatchChecklistModel",
+                                                  QStringLiteral("Provided by the test"));
+  qmlRegisterUncreatableType<BatchMemberModel>("HolonightPackages", 1, 0, "BatchMemberModel",
                                                QStringLiteral("Provided by the test"));
   testing::InitGoogleMock(&argc, argv);
   return RUN_ALL_TESTS();

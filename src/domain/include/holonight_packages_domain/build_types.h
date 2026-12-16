@@ -61,8 +61,29 @@ enum class BuildReason : std::uint8_t {
   WrongState,
   UnknownBuild,
   NotText,
+  // Batch updates (aur-bulk-update DESIGN 8), appended so that the ordinals above stay.
+  BatchRunning,
+  BatchMember,
+  BatchTooLarge,
+  NotCandidate,
+  BatchDependency,
+  NoInstalledOutput,
+  SkippedByUser,
+  BatchCancelled,
+  DroppedByUser,
+  ReviewTimedOut,
+  ToolchainDeclined,
+  ToolchainFailed,
+  DependenciesDeclined,
+  DependenciesFailed,
+  NoApprovedMembers,
+  NothingToDo,
+  NothingBuilt,
+  UndecidedMembers,
+  Installed,
+  Cancelled,
 };
-inline constexpr std::size_t kBuildReasonCount = 38;
+inline constexpr std::size_t kBuildReasonCount = 58;
 
 [[nodiscard]] std::string_view buildKindName(BuildKind kind) noexcept;
 [[nodiscard]] std::optional<BuildKind> parseBuildKind(std::string_view name) noexcept;
@@ -122,6 +143,7 @@ struct BuildRecord {
   std::vector<DependencyEntry> dependencies;
   std::vector<std::string> build_only;  // build-only targets that were missing at plan time (REQ-F-012)
   std::vector<std::string> outputs;     // pkgnames from .SRCINFO (and "<pkgbase>-debug" after a build)
+  std::string batch;                    // the batch this build belongs to; empty for a single build
 
   bool operator==(const BuildRecord&) const = default;
 };
@@ -183,6 +205,7 @@ struct BuildSummary {
   bool approved = false;
   std::int64_t started_at = 0;
   std::int64_t ended_at = 0;
+  std::string batch;  // not on the Builds wire
 
   bool operator==(const BuildSummary&) const = default;
 };

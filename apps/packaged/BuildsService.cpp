@@ -26,6 +26,9 @@ BuildResult reasonResult(BuildReason reason) {
 
 BuildResult unavailable() { return reasonResult(BuildReason::BuildUnavailable); }
 
+// aur-bulk-update DESIGN 5.1: the member of an open batch answers batch_member to the per-build changes.
+bool batchMember(const BuildHost& host, const std::string& build) { return !host.batchOf(build).empty(); }
+
 InvalidBuildsArgument invalid(const char* what) {
   return {.message = QStringLiteral("invalid %1").arg(QLatin1StringView(what))};
 }
@@ -126,6 +129,10 @@ BuildsService::Refusal BuildsService::plan(const QString& pkgname, const QString
     done(builds_wire::PlanReplyData{.result = unavailable()});
     return std::nullopt;
   }
+  if (host_->batchRunning()) {
+    done(builds_wire::PlanReplyData{.result = reasonResult(BuildReason::BatchRunning)});
+    return std::nullopt;
+  }
   // The name is checked by the engine: an invalid one is the refusal invalid_name, not a malformed argument.
   host_->callLater<PlanReply>(
       [name = pkgname.toStdString(), kind = *kind](BuildEngine& engine, std::function<void(PlanReply)> reply) {
@@ -144,6 +151,7 @@ BuildsService::Refusal BuildsService::reviewPlan(const QString& build, Sink<buil
     done(builds_wire::PlanReplyData{.result = unavailable()});
     return std::nullopt;
   }
+  host_->touchBatchOf(*ref);
   host_->call<PlanReply>([ref = *ref](BuildEngine& engine) { return engine.reviewPlan(ref); },
                          [done = std::move(done)](PlanReply reply) { done(planData(std::move(reply))); });
   return std::nullopt;
@@ -158,6 +166,7 @@ BuildsService::Refusal BuildsService::reviewFiles(const QString& build, Sink<bui
     done({.result = unavailable(), .files = {}});
     return std::nullopt;
   }
+  host_->touchBatchOf(*ref);
   host_->call<builds_wire::ReviewFilesData>(
       [ref = *ref](BuildEngine& engine) {
         auto reply = engine.reviewFiles(ref);
@@ -180,6 +189,7 @@ BuildsService::Refusal BuildsService::reviewText(const QString& build, uint inde
     done({.result = unavailable(), .text = {}, .truncated = false, .total = 0});
     return std::nullopt;
   }
+  host_->touchBatchOf(*ref);
   host_->call<builds_wire::ReviewTextData>(
       [ref = *ref, index, diff = view == u"diff"](BuildEngine& engine) {
         auto reply = engine.reviewText(ref, index, diff);
@@ -207,6 +217,10 @@ BuildsService::Refusal BuildsService::approve(const QString& build, const QStrin
     done(unavailable());
     return std::nullopt;
   }
+  if (batchMember(*host_, *ref)) {
+    done(reasonResult(BuildReason::BatchMember));
+    return std::nullopt;
+  }
   host_->call<BuildResult>([ref = *ref, pinned](BuildEngine& engine) { return engine.approve(ref, pinned); },
                            std::move(done));
   return std::nullopt;
@@ -221,6 +235,10 @@ BuildsService::Refusal BuildsService::start(const QString& build, Sink<BuildResu
     done(unavailable());
     return std::nullopt;
   }
+  if (batchMember(*host_, *ref)) {
+    done(reasonResult(BuildReason::BatchMember));
+    return std::nullopt;
+  }
   host_->call<BuildResult>([ref = *ref](BuildEngine& engine) { return engine.start(ref); }, std::move(done));
   return std::nullopt;
 }
@@ -232,6 +250,10 @@ BuildsService::Refusal BuildsService::cancel(const QString& build, Sink<BuildRes
   }
   if (host_ == nullptr) {
     done(unavailable());
+    return std::nullopt;
+  }
+  if (batchMember(*host_, *ref)) {
+    done(reasonResult(BuildReason::BatchMember));
     return std::nullopt;
   }
   // A cancel during planning ends the git step at once; the queued cancel then finds the record (DESIGN 6.3).
@@ -294,12 +316,7 @@ BuildsService::Refusal BuildsService::detach(const QString& build, const QString
 
 void BuildsService::clientLeft(const QString& client) {
   if (host_ != nullptr) {
-    host_->call<bool>(
-        [caller = client.toStdString()](BuildEngine& engine) {
-          engine.installCallerLeft(caller);
-          return true;
-        },
-        [](bool) {});
+    host_->installCallerLeft(client.toStdString());
   }
   for (auto it = attached_.begin(); it != attached_.end();) {
     it->second.erase(client);
@@ -316,7 +333,13 @@ std::set<QString> BuildsService::attachedClients() const {
 }
 
 std::vector<BuildSummary> BuildsService::list() const {
-  return host_ != nullptr ? host_->summaries() : std::vector<BuildSummary>{};
+  if (host_ == nullptr) {
+    return {};
+  }
+  // The members of an open batch are shown by the batch (DESIGN 5.1).
+  auto builds = host_->summaries();
+  std::erase_if(builds, [this](const BuildSummary& summary) { return batchMember(*host_, summary.id); });
+  return builds;
 }
 
 std::expected<builds_wire::ArtifactsData, InvalidBuildsArgument> BuildsService::artifacts(const QString& build) const {
@@ -356,6 +379,10 @@ BuildsService::Refusal BuildsService::beginInstall(const QString& build, const Q
     done({.result = unavailable(), .files = {}});
     return std::nullopt;
   }
+  if (batchMember(*host_, *ref)) {
+    done({.result = reasonResult(BuildReason::BatchMember), .files = {}});
+    return std::nullopt;
+  }
   host_->call<BeginInstallOutcome>(
       [ref = *ref, names = std::move(names), caller = caller.toStdString()](BuildEngine& engine) {
         BeginInstallReply reply = engine.beginInstall(ref, names, caller);
@@ -390,6 +417,10 @@ BuildsService::Refusal BuildsService::endInstall(const QString& build, const QSt
     done(unavailable());
     return std::nullopt;
   }
+  if (batchMember(*host_, *ref)) {
+    done(reasonResult(BuildReason::BatchMember));
+    return std::nullopt;
+  }
   host_->call<BuildResult>(
       [ref = *ref, installed = outcome == u"installed", unknown = outcome == u"unknown",
        caller = caller.toStdString()](BuildEngine& engine) {
@@ -407,6 +438,10 @@ BuildsService::Refusal BuildsService::discard(const QString& build, Sink<BuildRe
   }
   if (host_ == nullptr) {
     done(unavailable());
+    return std::nullopt;
+  }
+  if (batchMember(*host_, *ref)) {
+    done(reasonResult(BuildReason::BatchMember));
     return std::nullopt;
   }
   host_->call<BuildResult>([ref = *ref](BuildEngine& engine) { return engine.discard(ref); }, std::move(done));

@@ -294,7 +294,11 @@ void BuildEngine::removeWork(std::string_view build) const {
 }
 
 BuildEngine::Active* BuildEngine::activeFor(std::string_view build) const {
-  return active_ && active_->record.id == build ? active_.get() : nullptr;
+  if (active_ && active_->record.id == build) {
+    return active_.get();
+  }
+  const auto parked = parked_.find(build);
+  return parked != parked_.end() ? parked->second.get() : nullptr;
 }
 
 std::optional<BuildRecord> BuildEngine::findRecord(std::string_view build) const {
@@ -322,6 +326,7 @@ void BuildEngine::publish(const BuildRecord& record) {
           .state = record.state,
           .outcome = record.state == BuildState::Failed ? "failed" : "ok",
           .reason = record.reason,
+          .batch = record.batch,
       });
     }
   }
@@ -335,6 +340,7 @@ void BuildEngine::journalRefusal(std::string_view build, std::string_view pkgbas
         .state = std::nullopt,
         .outcome = "refused",
         .reason = reason,
+        .batch = {},
     });
   }
 }
@@ -368,25 +374,35 @@ bool BuildEngine::endActive(BuildState state, BuildReason reason) {
   return true;
 }
 
-PlanReply BuildEngine::planReply(EngineResult outcome) const {
-  PlanReply reply{
-      .result = std::move(outcome),
-      .build = std::nullopt,
-      .review_kind = ReviewKind::Full,
-      .baseline = {},
-      .dependencies = {},
-      .outputs = {},
-      .missing_official = {},
-  };
-  if (active_) {
-    reply.build = active_->record;
-    reply.review_kind = active_->review_kind;
-    reply.baseline = active_->baseline;
-    reply.dependencies = active_->dependencies;
-    reply.outputs = active_->outputs;
-    reply.missing_official = active_->missing_official;
+// A parked batch member ends without a unit: its clone is removed and nothing else runs (aur-bulk-update D-C4).
+bool BuildEngine::endParked(std::string_view build, BuildState state, BuildReason reason) {
+  const auto parked = parked_.find(build);
+  if (parked == parked_.end() || !writeState(parked->second->record, state, reason)) {
+    return false;
   }
-  return reply;
+  std::unique_ptr<Active> ended = std::move(parked->second);
+  parked_.erase(parked);
+  removeWork(ended->record.id);
+  publish(ended->record);
+  options_.store->prune();
+  QTimer::singleShot(0, [ended = std::shared_ptr<Active>(std::move(ended))] {});
+  return true;
+}
+
+PlanReply BuildEngine::planReplyOf(EngineResult outcome, const Active& active) {
+  return PlanReply{
+      .result = std::move(outcome),
+      .build = active.record,
+      .review_kind = active.review_kind,
+      .baseline = active.baseline,
+      .dependencies = active.dependencies,
+      .outputs = active.outputs,
+      .missing_official = active.missing_official,
+  };
+}
+
+PlanReply BuildEngine::planReply(EngineResult outcome) const {
+  return active_ ? planReplyOf(std::move(outcome), *active_) : refusedReply(std::move(outcome));
 }
 
 PlanReply BuildEngine::reviewPlan(std::string_view build) const {
@@ -394,7 +410,7 @@ PlanReply BuildEngine::reviewPlan(std::string_view build) const {
   if (active == nullptr || active->record.state != BuildState::Reviewing) {
     return refusedReply(result(findRecord(build) ? BuildReason::WrongState : BuildReason::UnknownBuild));
   }
-  return planReply({});
+  return planReplyOf({}, *active);
 }
 
 void BuildEngine::recover() {
@@ -446,7 +462,7 @@ std::vector<std::string> BuildEngine::checkToolchain() const {
   return holonight_packages_build::planToolchain(*options_.oracle);
 }
 
-std::optional<EngineResult> BuildEngine::planRefusal(const std::string& pkgname, BuildKind intent) {
+std::optional<EngineResult> BuildEngine::probeRefusal() const {
   if (const auto failure = options_.probe ? options_.probe() : std::nullopt) {
     return result(failure->reason, ReasonArguments{
                                        .name = failure->property,
@@ -454,6 +470,13 @@ std::optional<EngineResult> BuildEngine::planRefusal(const std::string& pkgname,
                                        .names = {},
                                        .detail = "the user service manager did not start the probe",
                                    });
+  }
+  return std::nullopt;
+}
+
+std::optional<EngineResult> BuildEngine::planRefusal(const std::string& pkgname, BuildKind intent) {
+  if (auto refused = probeRefusal()) {
+    return refused;
   }
   options_.oracle->refresh();
   if (auto missing = holonight_packages_build::planToolchain(*options_.oracle); !missing.empty()) {
@@ -482,7 +505,9 @@ std::optional<EngineResult> BuildEngine::planRefusal(const std::string& pkgname,
   return std::nullopt;
 }
 
-void BuildEngine::plan(const std::string& pkgname, BuildKind intent, std::function<void(PlanReply)> reply) {
+void BuildEngine::plan(const std::string& pkgname, BuildKind intent, std::function<void(PlanReply)> reply,
+                       std::optional<BatchTag> batch) {
+  const std::string batchId = batch ? batch->batch : std::string();
   // Every refusal without a record gets a journal line; a valid name is the only request text written.
   auto done = [this, valid = holonight_packages_domain::isValidBuildPackageName(pkgname) ? pkgname : std::string(),
                reply = std::move(reply)](PlanReply answer) {
@@ -500,7 +525,11 @@ void BuildEngine::plan(const std::string& pkgname, BuildKind intent, std::functi
     done(refusedReply(result(BuildReason::AurDisabled)));
     return;
   }
-  if (slotBusy()) {
+  if (!batchId.empty() && !holonight_packages_domain::isValidBuildRef(batchId)) {
+    done(refusedReply(result(BuildReason::WrongState)));
+    return;
+  }
+  if (slotBusy(batchId)) {
     done(refusedReply(result(BuildReason::Busy)));
     return;
   }
@@ -509,17 +538,17 @@ void BuildEngine::plan(const std::string& pkgname, BuildKind intent, std::functi
     return;
   }
   lookup_pending_ = true;
-  options_.aur->lookup({pkgname}, [this, alive = std::weak_ptr<bool>(alive_), pkgname, intent,
+  options_.aur->lookup({pkgname}, [this, alive = std::weak_ptr<bool>(alive_), pkgname, intent, batchId,
                                    done = std::move(done)](const AurAnswer& answer) mutable {
     if (!alive.expired()) {
       lookup_pending_ = false;
-      planFound(pkgname, intent, answer, std::move(done));
+      planFound(pkgname, intent, answer, std::move(done), batchId);
     }
   });
 }
 
 void BuildEngine::planFound(const std::string& pkgname, BuildKind intent, const AurAnswer& answer,
-                            std::function<void(PlanReply)> done) {
+                            std::function<void(PlanReply)> done, const std::string& batch) {
   if (!answer) {
     done(refusedReply(result(BuildReason::CloneFailed)));  // the AUR could not be asked; DESIGN 8 has no own code
     return;
@@ -529,7 +558,7 @@ void BuildEngine::planFound(const std::string& pkgname, BuildKind intent, const 
     done(refusedReply(result(BuildReason::NotFound)));
     return;
   }
-  if (slotBusy()) {
+  if (slotBusy(batch)) {
     done(refusedReply(result(BuildReason::Busy)));
     return;
   }
@@ -540,11 +569,11 @@ void BuildEngine::planFound(const std::string& pkgname, BuildKind intent, const 
     done(refusedReply(result(BuildReason::ArtifactWaiting)));
     return;
   }
-  planWithRecord(pkgname, intent, found->package_base, std::move(done));
+  planWithRecord(pkgname, intent, found->package_base, std::move(done), batch);
 }
 
 void BuildEngine::planWithRecord(const std::string& pkgname, BuildKind intent, std::string pkgbase,
-                                 std::function<void(PlanReply)> done) {
+                                 std::function<void(PlanReply)> done, const std::string& batch) {
   const std::string build = options_.new_id ? options_.new_id() : std::string();
   if (!holonight_packages_domain::isValidBuildRef(build)) {
     done(planReply(result(BuildReason::BuildUnavailable)));
@@ -571,6 +600,7 @@ void BuildEngine::planWithRecord(const std::string& pkgname, BuildKind intent, s
       .dependencies = {},
       .build_only = {},
       .outputs = {},
+      .batch = batch,
   };
   if (!persist(active.record)) {
     active_.reset();
@@ -749,15 +779,22 @@ void BuildEngine::planDependencies(const std::string& build, const std::function
     done(refusedReply(result(BuildReason::DiskSpace)));
     return;
   }
-  armIdle();
+  if (!active->record.batch.empty()) {
+    // A batch member waits parked for the batch's review; the slot is free for the next member's plan.
+    PlanReply reply = planReply(EngineResult{});
+    const std::string parked = active_->record.id;
+    parked_.insert_or_assign(parked, std::move(active_));
+    done(std::move(reply));
+    return;
+  }
+  armIdle(*active);
   done(planReply(EngineResult{}));
 }
 
-void BuildEngine::armIdle() {
-  if (!active_) {
-    return;
+void BuildEngine::armIdle(Active& active) {
+  if (!active.record.batch.empty()) {
+    return;  // the batch owns the idle timer of its members (aur-bulk-update REQ-F-022)
   }
-  Active& active = *active_;
   if (!active.idle.isActive()) {
     active.idle.setSingleShot(true);
     QObject::disconnect(&active.idle, nullptr, nullptr, nullptr);
@@ -782,7 +819,7 @@ ReviewFilesReply BuildEngine::reviewFiles(std::string_view build) {
   if (active->record.state != BuildState::Reviewing) {
     return ReviewFilesReply{.result = result(BuildReason::WrongState), .files = {}};
   }
-  armIdle();
+  armIdle(*active);
   if (active->files) {
     return ReviewFilesReply{.result = {}, .files = *active->files};
   }
@@ -871,7 +908,7 @@ ReviewTextReply BuildEngine::reviewText(std::string_view build, std::size_t inde
     reply.result = result(BuildReason::WrongState);
     return reply;
   }
-  armIdle();
+  armIdle(*active);
   const ReviewFile& file = (*active->files)[index];
   const std::size_t cap = options_.limits.review_text_max;
   if (diff) {
@@ -918,7 +955,7 @@ EngineResult BuildEngine::approve(std::string_view build, std::string_view commi
   if (commit != active->record.commit) {
     return result(BuildReason::CommitMismatch);
   }
-  armIdle();
+  armIdle(*active);
   if (active->record.approved) {
     return {};  // idempotent
   }
@@ -1027,7 +1064,16 @@ EngineResult BuildEngine::startChecked(std::string_view build) {
   if (active->record.state != BuildState::Reviewing) {
     return result(BuildReason::WrongState);
   }
-  armIdle();
+  if (active != active_.get()) {
+    // aur-bulk-update D-C4: a parked batch member becomes the active build; from here the single-build path runs.
+    if (active_) {
+      return result(BuildReason::Busy);
+    }
+    const auto parked = parked_.find(build);
+    active_ = std::move(parked->second);
+    parked_.erase(parked);
+  }
+  armIdle(*active);
   if (auto refused = startRefusal(*active)) {
     return std::move(*refused);
   }
@@ -1215,8 +1261,11 @@ BuildReason BuildEngine::keepOutputs() {
   return BuildReason::None;
 }
 
-EngineResult BuildEngine::cancel(std::string_view build) {
+EngineResult BuildEngine::cancel(std::string_view build, BuildReason reason) {
   Active* active = activeFor(build);
+  if (active != nullptr && active != active_.get()) {
+    return endParked(build, BuildState::Cancelled, reason) ? EngineResult{} : result(BuildReason::DiskSpace);
+  }
   if (active == nullptr) {
     auto record = options_.store->loadBuild(build);
     if (!record) {
@@ -1238,14 +1287,14 @@ EngineResult BuildEngine::cancel(std::string_view build) {
   switch (active->record.state) {
     case BuildState::Planning:
     case BuildState::Reviewing:
-      return endActive(BuildState::Cancelled, BuildReason::None) ? EngineResult{} : result(BuildReason::DiskSpace);
+      return endActive(BuildState::Cancelled, reason) ? EngineResult{} : result(BuildReason::DiskSpace);
     case BuildState::Building: {
       const auto process = active->unit;
       if (!active->unit_inactive && !options_.units->stop(active->record.unit)) {
         return result(BuildReason::SandboxUnavailable);
       }
       active->unit_inactive = true;
-      if (!endActive(BuildState::Cancelled, BuildReason::None)) {
+      if (!endActive(BuildState::Cancelled, reason)) {
         return result(BuildReason::DiskSpace);
       }
       if (process) {
@@ -1337,6 +1386,7 @@ holonight_packages_domain::BuildSummary BuildEngine::summaryOf(const BuildRecord
       .approved = record.approved,
       .started_at = record.started_at,
       .ended_at = record.ended_at,
+      .batch = record.batch,
   };
 }
 
@@ -1359,26 +1409,32 @@ void BuildEngine::sweepArtifacts() {
   (void)options_.artifacts->sweep(now(), keep);
 }
 
-bool BuildEngine::slotBusy() const {
+bool BuildEngine::slotBusy(std::string_view batch) const {
   if (active_ || lookup_pending_) {
     return true;
   }
-  return std::ranges::any_of(options_.store->loadBuilds(), [](const BuildRecord& record) {
-    return record.state == BuildState::Planning || record.state == BuildState::Reviewing ||
-           record.state == BuildState::Building || record.state == BuildState::Installing;
+  return std::ranges::any_of(options_.store->loadBuilds(), [batch](const BuildRecord& record) {
+    return (batch.empty() || record.batch != batch) &&
+           (record.state == BuildState::Planning || record.state == BuildState::Reviewing ||
+            record.state == BuildState::Building || record.state == BuildState::Installing);
   });
 }
 
 BeginInstallReply BuildEngine::beginInstall(std::string_view build, const std::vector<std::string>& selected,
                                             std::string_view caller) {
   BeginInstallReply reply{.result = {}, .files = {}};
-  if (slotBusy()) {
+  auto record = options_.store->loadBuild(build);
+  // The members of one batch install together: their own installing records do not make the slot busy.
+  if (slotBusy(record ? std::string_view(record->batch) : std::string_view())) {
     reply.result = result(BuildReason::Busy);
     return reply;
   }
-  auto record = options_.store->loadBuild(build);
   if (!record) {
     reply.result = result(BuildReason::UnknownBuild);
+    return reply;
+  }
+  if (!install_builds_.empty() && (record->batch.empty() || caller != install_owner_)) {
+    reply.result = result(BuildReason::Busy);
     return reply;
   }
   const auto artifact = options_.artifacts->load(record->id);
@@ -1407,15 +1463,18 @@ BeginInstallReply BuildEngine::beginInstall(std::string_view build, const std::v
     reply.result = result(BuildReason::DiskSpace);
   } else {
     install_owner_ = caller;
-    install_build_ = build;
+    install_builds_.insert(std::string(build));
     publish(*record);
   }
   return reply;
 }
 
 void BuildEngine::installCallerLeft(std::string_view caller) {
-  if (!install_build_.empty() && install_owner_ == caller) {
-    (void)endInstall(install_build_, false, BuildReason::InstallOutcomeUnknown, caller);
+  if (install_builds_.empty() || install_owner_ != caller) {
+    return;
+  }
+  for (const std::string& build : std::set<std::string, std::less<>>(install_builds_)) {
+    (void)endInstall(build, false, BuildReason::InstallOutcomeUnknown, caller);
   }
 }
 
@@ -1426,14 +1485,18 @@ EngineResult BuildEngine::endInstall(std::string_view build, bool installed, Bui
     return result(BuildReason::UnknownBuild);
   }
   if (record->state != BuildState::Installing || caller != install_owner_ ||
-      (!install_build_.empty() && build != install_build_)) {
+      (!install_builds_.empty() && !install_builds_.contains(build))) {
     return result(BuildReason::WrongState);
   }
   if (!writeState(*record, installed ? BuildState::Installed : BuildState::Ready, reason)) {
     return result(BuildReason::DiskSpace);
   }
-  install_owner_.clear();
-  install_build_.clear();
+  if (const auto entry = install_builds_.find(build); entry != install_builds_.end()) {
+    install_builds_.erase(entry);
+  }
+  if (install_builds_.empty()) {
+    install_owner_.clear();
+  }
   if (installed) {
     (void)options_.artifacts->discard(record->id);  // installed: the files are no longer needed
     options_.store->prune();
@@ -1464,19 +1527,24 @@ std::vector<std::string> BuildEngine::cleanup(std::string_view build) const {
   if (!record || holonight_packages_domain::isActiveBuildState(record->state)) {
     return {};
   }
+  return cleanupOf(record->build_only);
+}
+
+std::vector<std::string> BuildEngine::cleanupOf(const std::vector<std::string>& recorded) const {
   options_.oracle->refresh();
   std::set<std::string> toolchain{"git", "base-devel"};
   for (const std::string& member : options_.oracle->groupOrMetaMembers("base-devel")) {
     toolchain.insert(member.substr(0, member.find_first_of("<>=")));
   }
   std::vector<std::string> offered;
-  for (const std::string& name : record->build_only) {
+  for (const std::string& name : recorded) {
     const auto facts = options_.installed->factsOf(name);
     if (facts && facts->dependency_reason && facts->required_by.empty() && !toolchain.contains(name)) {
       offered.push_back(name);
     }
   }
   std::ranges::sort(offered);
+  offered.erase(std::ranges::unique(offered).begin(), offered.end());
   return offered;
 }
 

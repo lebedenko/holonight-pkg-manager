@@ -1,6 +1,8 @@
 # The pure logic of the AUR build workflow (aur-build-workflow DESIGN 3.1): Qt-free and libalpm-free, it links the
 # domain only. Processes, D-Bus and files belong to holonight_packages_build_runner and the stores.
 add_library(holonight_packages_build STATIC
+  src/batch_rules.cpp
+  src/batch_state_machine.cpp
   src/build_reasons.cpp
   src/build_state_machine.cpp
   src/dependency_planning.cpp

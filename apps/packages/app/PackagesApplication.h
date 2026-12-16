@@ -20,7 +20,9 @@ class TransactionController;
 class WindowCloseGuard;
 class AdvisorController;
 class AurStatusReader;
+class BatchController;
 class BuildsController;
+class DBusBatchesClient;
 class DBusBuildsClient;
 class DBusSourcesClient;
 class ExploreSourcesController;
@@ -76,6 +78,9 @@ class PackagesApplication : public QGuiApplication {
   // aur-build-workflow (DESIGN 5.7): builds run in holonight-packaged; the GUI calls its Builds interface only.
   std::unique_ptr<DBusBuildsClient> builds_client_;
   std::unique_ptr<BuildsController> builds_controller_;
+  // aur-bulk-update (DESIGN 5.4): a batch also runs in holonight-packaged; the GUI calls its Batches interface only.
+  std::unique_ptr<DBusBatchesClient> batches_client_;
+  std::unique_ptr<BatchController> batch_controller_;
   std::unique_ptr<QQuickView> view_;
   std::unique_ptr<WindowCloseGuard> close_guard_;
   bool ready_ = false;

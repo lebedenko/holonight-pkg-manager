@@ -1,6 +1,7 @@
 #include "BuildWiring.h"
 
 #include "AurService.h"
+#include "AurStatusCandidates.h"
 #include "BuildJournal.h"
 #include "DBusUserUnitManager.h"
 #include "SourceSettings.h"
@@ -11,6 +12,8 @@
 #include "holonight_packages_build_runner/qt_process_runner.h"
 #include "holonight_packages_build_runner/sandbox_probe.h"
 #include "holonight_packages_persistence/artifact_store.h"
+#include "holonight_packages_persistence/json_aur_status_store.h"
+#include "holonight_packages_persistence/json_batch_store.h"
 #include "holonight_packages_persistence/json_build_store.h"
 #include "holonight_packages_persistence/state_locations.h"
 
@@ -75,6 +78,14 @@ BuildsInterface::BuildsInterface(QObject* exported, const ConnectionGetter& conn
   // NOLINTNEXTLINE(cppcoreguidelines-owning-memory): owned by the exported object, as every adaptor
   adaptor_ =
       new BuildsAdaptor(exported, service_.get(), connection, QString::fromLatin1(UpdateStatusService::kObjectPath));
+  batches_ = std::make_unique<BatchesService>(host_.get());
+  // NOLINTNEXTLINE(cppcoreguidelines-owning-memory): owned by the exported object, as every adaptor
+  batches_adaptor_ =
+      new BatchesAdaptor(exported, batches_.get(), connection, QString::fromLatin1(UpdateStatusService::kObjectPath));
+  batches_->setSignals({
+      .batch_changed = [adaptor = batches_adaptor_](
+                           const holonight_packages_domain::BatchSummary& batch) { adaptor->sendBatchChanged(batch); },
+  });
   service_->setSignals({
       .state_changed =
           [adaptor = adaptor_](const builds_wire::StateChangedData& change) { adaptor->sendStateChanged(change); },
@@ -91,6 +102,12 @@ BuildsInterface::BuildsInterface(QObject* exported, const ConnectionGetter& conn
             return true;
           },
           [](bool /*swept*/) {});
+      (void)host->callBatch<bool>(
+          [](BuildHost::Batches& batches) {
+            batches.sweep();
+            return true;
+          },
+          [](bool /*swept*/) {});
     });
     timer->start(std::chrono::duration_cast<std::chrono::milliseconds>(kSweepInterval));
   }
@@ -99,6 +116,7 @@ BuildsInterface::BuildsInterface(QObject* exported, const ConnectionGetter& conn
 BuildsInterface::~BuildsInterface() {
   sweeper_.reset();
   service_->setSignals({});
+  batches_->setSignals({});
   host_.reset();  // stops a running unit and joins the build thread before the service goes
 }
 
@@ -130,10 +148,30 @@ std::unique_ptr<BuildsInterface> wireBuilds(UpdateStatusService& service, AurSer
                                                                           .client = client,
                                                                           .new_probe_id = [] { return randomHex(1); },
                                                                       });
+  auto builds = std::make_shared<holonight_packages_persistence::JsonBuildStore>(locations->state);
+  auto batches = std::make_shared<holonight_packages_persistence::JsonBatchStore>(
+      locations->state, holonight_packages_persistence::BatchStoreLimits{},
+      [](const std::string& line) { qWarning().noquote() << "holonight-packaged:" << QString::fromStdString(line); });
+  // The records and logs of the members of an open batch, or of one that still offers its cleanup, are kept.
+  builds->setRetainedBatch([batches](std::string_view batch) {
+    const auto record = batches->loadBatch(batch);
+    return record && (record->state != holonight_packages_domain::BatchState::Ended ||
+                      (!record->build_only.empty() && !record->cleanup_dismissed));
+  });
+  BatchHostOptions batchOptions{
+      .store = batches,
+      .candidates = std::make_shared<AurStatusCandidates>(
+          std::make_shared<holonight_packages_persistence::JsonAurStatusStore>(
+              locations->cache / std::string(holonight_packages_persistence::kAurStatusFileName)),
+          adapters.installed, builds),
+      .compare = std::move(adapters.compare),
+      .journal = writeBatchJournalLine,
+      .new_id = [] { return randomHex(4); },
+  };
   BuildEngineOptions options{
       .processes = processes,
       .units = units,
-      .store = std::make_shared<holonight_packages_persistence::JsonBuildStore>(locations->state),
+      .store = builds,
       .artifacts = std::make_shared<holonight_packages_persistence::ArtifactStore>(locations->artifacts()),
       .oracle = std::move(adapters.oracle),
       .installed = std::move(adapters.installed),
@@ -151,5 +189,6 @@ std::unique_ptr<BuildsInterface> wireBuilds(UpdateStatusService& service, AurSer
       .journal = std::make_shared<QtBuildJournal>(),
       .free_space = {},
   };
-  return std::make_unique<BuildsInterface>(&service, connection, std::make_unique<BuildHost>(std::move(options)));
+  return std::make_unique<BuildsInterface>(&service, connection,
+                                           std::make_unique<BuildHost>(std::move(options), std::move(batchOptions)));
 }
