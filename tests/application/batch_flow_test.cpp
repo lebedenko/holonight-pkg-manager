@@ -722,5 +722,69 @@ TEST_F(BatchFlowTest, RechecksEachDistinctCleanupInListOrder) {
   EXPECT_THAT(flow.cleanupNames(), ElementsAre("make"));
   EXPECT_THAT(helper.calls, IsEmpty());
 }
+
+TEST_F(BatchFlowTest, RejectedCleanupCanRetryAndOldCompletionCannotReleaseNewPlan) {
+  built({member("one", MemberState::Built)});
+  batches.cleanup_replies.emplace_back(std::vector<std::string>{"cmake"});
+  flow.discard();
+  deliver();
+  helper.refuse_requests = true;
+  flow.removeBuildOnly();
+  EXPECT_EQ(flow.state(), State::Cleanup);
+  EXPECT_EQ(flow.notice(), Notice::HelperBusy);
+  helper.refuse_requests = false;
+  flow.removeBuildOnly();
+  flow.removeBuildOnly();
+  ASSERT_EQ(helper.calls.size(), 1U);
+  auto stale = helper.calls.front().done;
+  flow.close();
+  begun({member("one", MemberState::Queued)}, {"git"});
+  flow.installToolchain();
+  stale(HelperPlanEnd::Succeeded);
+  flow.installToolchain();
+  EXPECT_EQ(helper.count(HelperPlanPurpose::Toolchain), 1U);
+  EXPECT_EQ(flow.state(), State::ToolchainOffer);
+}
+
+TEST_F(BatchFlowTest, RejectedToolchainDoesNotBlockTheNextBatch) {
+  helper.refuse_requests = true;
+  begun({member("one", MemberState::Queued)}, {"git"});
+  flow.installToolchain();
+  deliver();
+  EXPECT_EQ(flow.notice(), Notice::ToolchainFailed);
+  flow.close();
+  helper.refuse_requests = false;
+  begun({member("one", MemberState::Queued)}, {"git"});
+  flow.installToolchain();
+  EXPECT_EQ(helper.count(HelperPlanPurpose::Toolchain), 1U);
+}
+
+TEST_F(BatchFlowTest, RejectedLocalPlanReturnsToSelectionAndCanRetry) {
+  built({member("one", MemberState::Built)});
+  helper.refuse_requests = true;
+  helper.version = 5;
+  batches.begin_install_replies.emplace_back(BuildBeginInstallReply{.result = {}, .files = {handle("one", "one")}});
+  flow.install();
+  helper.completeProbe();
+  deliver();
+  EXPECT_EQ(flow.state(), State::Built);
+  EXPECT_EQ(flow.notice(), Notice::HelperBusy);
+  helper.refuse_requests = false;
+  installing({handle("one", "one")});
+  EXPECT_EQ(helper.calls.size(), 1U);
+}
+
+TEST_F(BatchFlowTest, RejectedDependencyPlanEndsWithoutStartingBuilds) {
+  reviewing({member("one", MemberState::Pending)});
+  approveAll();
+  batches.continue_replies.emplace_back(
+      BatchContinueReply{.result = {}, .missing = {MissingDependency{.name = "cmake", .members = {"one"}}}});
+  helper.refuse_requests = true;
+  flow.continueAfterSummary();
+  deliver();
+  EXPECT_EQ(flow.notice(), Notice::DependenciesFailed);
+  EXPECT_EQ(batches.callsStartingWith("StartBuilds"), 0U);
+  EXPECT_EQ(batches.callsStartingWith("End " + kBatch + " dependencies_failed"), 1U);
+}
 }  // namespace
 }  // namespace holonight_packages_application

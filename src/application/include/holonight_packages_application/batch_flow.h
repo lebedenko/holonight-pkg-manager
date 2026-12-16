@@ -153,7 +153,8 @@ class BatchFlow {
   // Wraps a callback so it does nothing after the flow was destroyed or a newer generation began.
   template <typename T>
   holonight_packages_domain::BuildPipelinePort::Done<T> guarded(std::function<void(Reply<T>)> handler);
-  std::function<void(HelperPlanEnd)> guardedPlan(std::function<void(HelperPlanEnd)> handler);
+  bool submitPlan(const holonight_packages_domain::PlanRequest& request, HelperPlanPurpose purpose,
+                  std::function<void(HelperPlanEnd)> handler);
 
   void changeState(State next, Notice notice = Notice::None);
   void notify();

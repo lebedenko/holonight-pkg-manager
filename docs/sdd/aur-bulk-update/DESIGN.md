@@ -828,3 +828,7 @@ A followed batch missing from List is retrieved with Get, including an ended res
 A failed write freezes the batch, stops the review timer and answers a pending Plan once with DiskSpace. Get, List and BatchChanged expose that diagnostic on the last durable phase. The build thread releases parked and active work through BuildEngine, retrying a completed member's final write when necessary. It preserves approvals, checked artifacts, completed outcomes and recorded cleanup names. Unfinished members become cancelled.
 
 The slot stays reserved through cleanup and the atomic terminal write. After an immediate attempt, failures back off from 100 ms to 5 s. Only a durable terminal record publishes Ended. The retry never schedules another member. Invalid transitions never enter storage recovery. A service restart follows the normal restart rule from the last durable state.
+
+### Helper plan ownership
+
+One submission guard covers all four helper plans. Synchronous rejection releases it immediately. Reset invalidates older callbacks. A rejected cleanup retains the offer and shows the busy notice so the user can retry. Each accepted plan still requires its own confirmation.

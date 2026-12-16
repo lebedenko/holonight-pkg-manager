@@ -94,18 +94,24 @@ holonight_packages_domain::BuildPipelinePort::Done<T> BatchFlow::guarded(std::fu
 }
 
 // One helper plan at a time: the flag is set while the transaction dialog of this flow is open.
-std::function<void(HelperPlanEnd)> BatchFlow::guardedPlan(std::function<void(HelperPlanEnd)> handler) {
+bool BatchFlow::submitPlan(const PlanRequest& request, HelperPlanPurpose purpose,
+                           std::function<void(HelperPlanEnd)> handler) {
+  if (plan_open_) {
+    return false;
+  }
   plan_open_ = true;
-  return [this, alive = std::weak_ptr<Alive>(alive_), generation = generation_,
-          handler = std::move(handler)](HelperPlanEnd end) {
-    if (alive.expired()) {
-      return;
-    }
+  const bool opened = helper_.requestPlan(request, purpose,
+                                          [this, alive = std::weak_ptr<Alive>(alive_), generation = generation_,
+                                           handler = std::move(handler)](HelperPlanEnd end) {
+                                            if (!alive.expired() && generation == generation_) {
+                                              plan_open_ = false;
+                                              handler(end);
+                                            }
+                                          });
+  if (!opened) {
     plan_open_ = false;
-    if (generation == generation_) {
-      handler(end);
-    }
-  };
+  }
+  return opened;
 }
 
 void BatchFlow::setObserver(std::function<void()> changed) { observer_ = std::move(changed); }
@@ -136,6 +142,7 @@ void BatchFlow::changeState(State next, Notice notice) {
 
 void BatchFlow::reset() {
   install_probe_.reset();
+  plan_open_ = false;
   pending_cleanup_.clear();
   ++generation_;  // replies for the previous batch are ignored
   state_ = State::Idle;
@@ -279,14 +286,18 @@ void BatchFlow::onLogLine(const BuildLogEvent& event) {
 void BatchFlow::reattach() {
   const auto recovery = ++recovery_;
   batches_.list(guarded<std::vector<BatchSummary>>([this, recovery](Reply<std::vector<BatchSummary>> batches) {
-    if (!batches || recovery != recovery_) return;
+    if (!batches || recovery != recovery_) {
+      return;
+    }
     if (!batch_.id.empty()) {
       const auto ours = std::ranges::find(*batches, batch_.id, &BatchSummary::id);
       if (ours != batches->end()) {
         resume(*ours);
       } else {
         batches_.get(batch_.id, guarded<BatchGetReply>([this, recovery](Reply<BatchGetReply> reply) {
-                       if (recovery != recovery_) return;
+                       if (recovery != recovery_) {
+                         return;
+                       }
                        if (!reply) {
                          failCall(reply.error());
                          return;
@@ -301,7 +312,9 @@ void BatchFlow::reattach() {
       }
       return;
     }
-    if (state_ != State::Idle) return;
+    if (state_ != State::Idle) {
+      return;
+    }
     pending_cleanup_.clear();
     for (const auto& batch : *batches) {
       if (batch.state != BatchState::Ended) {
@@ -319,13 +332,17 @@ void BatchFlow::reattach() {
 }
 
 void BatchFlow::nextCleanup() {
-  if (pending_cleanup_.empty()) return;
+  if (pending_cleanup_.empty()) {
+    return;
+  }
   auto candidate = std::move(pending_cleanup_.front());
   pending_cleanup_.erase(pending_cleanup_.begin());
   const auto id = candidate.id;
   batches_.cleanup(id, guarded<std::vector<std::string>>([this, recovery = recovery_, candidate = std::move(candidate)](
                                                              Reply<std::vector<std::string>> names) {
-                     if (recovery != recovery_ || (state_ != State::Idle && state_ != State::Ended)) return;
+                     if (recovery != recovery_ || (state_ != State::Idle && state_ != State::Ended)) {
+                       return;
+                     }
                      if (!names || names->empty()) {
                        nextCleanup();
                        return;
@@ -444,19 +461,18 @@ void BatchFlow::installToolchain() {
   }
   // Explicit reason: the toolchain is never offered for cleanup.
   const PlanRequest request{.action = PlanAction::Install, .names = toolchain_, .reason = {}, .local = {}};
-  const bool opened =
-      helper_.requestPlan(request, HelperPlanPurpose::Toolchain, guardedPlan([this](HelperPlanEnd end) {
-                            if (state_ != State::ToolchainOffer) {
-                              return;
-                            }
-                            if (end == HelperPlanEnd::Succeeded) {
-                              showNotice();
-                            } else if (end == HelperPlanEnd::Dismissed) {
-                              endBatch(BatchEndReason::ToolchainDeclined, Notice::None);
-                            } else {
-                              endBatch(BatchEndReason::ToolchainFailed, Notice::ToolchainFailed);  // REQ-F-014
-                            }
-                          }));
+  const bool opened = submitPlan(request, HelperPlanPurpose::Toolchain, [this](HelperPlanEnd end) {
+    if (state_ != State::ToolchainOffer) {
+      return;
+    }
+    if (end == HelperPlanEnd::Succeeded) {
+      showNotice();
+    } else if (end == HelperPlanEnd::Dismissed) {
+      endBatch(BatchEndReason::ToolchainDeclined, Notice::None);
+    } else {
+      endBatch(BatchEndReason::ToolchainFailed, Notice::ToolchainFailed);  // REQ-F-014
+    }
+  });
   if (!opened) {
     endBatch(BatchEndReason::ToolchainFailed, Notice::ToolchainFailed);
   }
@@ -783,19 +799,18 @@ void BatchFlow::installDependencies() {
     request.names.push_back(missing.name);
   }
   changeState(State::InstallingDependencies, dependency_reason ? Notice::None : Notice::DependenciesExplicit);
-  const bool opened =
-      helper_.requestPlan(request, HelperPlanPurpose::Dependencies, guardedPlan([this](HelperPlanEnd end) {
-                            if (state_ != State::InstallingDependencies) {
-                              return;
-                            }
-                            if (end == HelperPlanEnd::Succeeded) {
-                              startBuilds();
-                            } else if (end == HelperPlanEnd::Dismissed) {
-                              endBatch(BatchEndReason::DependenciesDeclined, Notice::DependenciesFailed);
-                            } else {
-                              endBatch(BatchEndReason::DependenciesFailed, Notice::DependenciesFailed);  // REQ-F-026
-                            }
-                          }));
+  const bool opened = submitPlan(request, HelperPlanPurpose::Dependencies, [this](HelperPlanEnd end) {
+    if (state_ != State::InstallingDependencies) {
+      return;
+    }
+    if (end == HelperPlanEnd::Succeeded) {
+      startBuilds();
+    } else if (end == HelperPlanEnd::Dismissed) {
+      endBatch(BatchEndReason::DependenciesDeclined, Notice::DependenciesFailed);
+    } else {
+      endBatch(BatchEndReason::DependenciesFailed, Notice::DependenciesFailed);  // REQ-F-026
+    }
+  });
   if (!opened) {
     endBatch(BatchEndReason::DependenciesFailed, Notice::DependenciesFailed);
   }
@@ -1075,12 +1090,11 @@ void BatchFlow::onBeginInstall(Reply<BuildBeginInstallReply> reply) {
     });
   }
   request.local = std::move(local);
-  const bool opened =
-      helper_.requestPlan(request, HelperPlanPurpose::LocalInstall, guardedPlan([this](HelperPlanEnd end) {
-                            if (state_ == State::Installing) {
-                              onInstallEnded(end);
-                            }
-                          }));
+  const bool opened = submitPlan(request, HelperPlanPurpose::LocalInstall, [this](HelperPlanEnd end) {
+    if (state_ == State::Installing) {
+      onInstallEnded(end);
+    }
+  });
   if (!opened) {
     endInstall(BatchInstallEnd::Busy, Notice::HelperBusy);
     return;
@@ -1229,11 +1243,16 @@ void BatchFlow::removeBuildOnly() {
     return;
   }
   const PlanRequest request{.action = PlanAction::Remove, .names = cleanup_, .reason = {}, .local = {}};
-  (void)helper_.requestPlan(request, HelperPlanPurpose::Cleanup, guardedPlan([this](HelperPlanEnd end) {
-                              if (state_ == State::Cleanup && end == HelperPlanEnd::Succeeded) {
-                                dismissCleanup();
-                              }
-                            }));
+  const bool opened = submitPlan(request, HelperPlanPurpose::Cleanup, [this, id = batch_.id](HelperPlanEnd end) {
+    if (state_ == State::Cleanup && batch_.id == id && end == HelperPlanEnd::Succeeded) {
+      dismissCleanup();
+    }
+  });
+  if (!opened) {
+    changeState(State::Cleanup, Notice::HelperBusy);
+  } else if (notice_ == Notice::HelperBusy) {
+    changeState(State::Cleanup);
+  }
 }
 
 void BatchFlow::dismissCleanup() {
