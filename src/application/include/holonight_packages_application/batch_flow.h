@@ -227,6 +227,7 @@ class BatchFlow {
   // Scalars last, to keep the class free of padding gaps.
   std::size_t review_index_ = 0;
   std::uint64_t review_request_ = 0;
+  void recoverFollowed();
   void nextCleanup();
   std::vector<holonight_packages_domain::BatchSummary> pending_cleanup_;
   unsigned recovery_ = 0;

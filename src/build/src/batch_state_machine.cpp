@@ -86,6 +86,7 @@ std::expected<void, BuildReason> transitionMember(BatchMember& member, MemberSta
   if (!allowedMemberTransition(member.state, next)) {
     return std::unexpected(BuildReason::WrongState);
   }
+  member.reason_text.clear();
   member.state = next;
   member.reason = reason;
   if (reason != BuildReason::BatchDependency) {

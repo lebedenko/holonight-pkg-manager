@@ -2,6 +2,7 @@
 
 #include "holonight_packages_domain/build_types.h"
 
+#include <cstddef>
 #include <cstdint>
 #include <optional>
 #include <string>
@@ -47,6 +48,8 @@ enum class MemberState : std::uint8_t {
 [[nodiscard]] std::string_view memberStateName(MemberState state) noexcept;
 [[nodiscard]] std::optional<MemberState> parseMemberState(std::string_view name) noexcept;
 
+inline constexpr std::size_t kBatchReasonTextBytes = 1024;
+
 struct BatchMember {
   std::string pkgbase;
   std::vector<std::string> pkgnames;  // installed outputs that the update rebuilds (REQ-F-002, REQ-F-039)
@@ -56,6 +59,8 @@ struct BatchMember {
   MemberState state = MemberState::Queued;
   BuildReason reason = BuildReason::None;  // set for refused, dropped, failed, skipped and cancelled members
   std::string reason_arg;                  // the other package of the batch-dependency reason, "" otherwise
+
+  std::string reason_text;  // sanitized refusal, absent from older records
 
   bool operator==(const BatchMember&) const = default;
 };

@@ -40,6 +40,15 @@ std::string primaryOf(const BatchMember& member) {
   return std::ranges::contains(member.pkgnames, member.pkgbase) ? member.pkgbase : member.pkgnames.front();
 }
 
+std::string boundedReason(const std::string& text) {
+  auto length = std::min(text.size(), holonight_packages_domain::kBatchReasonTextBytes);
+  // Keep a complete UTF-8 prefix even for long dependency lists.
+  while (length > 0 && length < text.size() && (static_cast<unsigned char>(text[length]) & 0xc0U) == 0x80U) {
+    --length;
+  }
+  return text.substr(0, length);
+}
+
 bool unbuilt(MemberState state) {
   return state == MemberState::Queued || state == MemberState::Checking || state == MemberState::Pending ||
          state == MemberState::Approved;
@@ -71,22 +80,7 @@ BatchEngine::BatchEngine(BatchEngineOptions options, BatchEngineEvents events)
     if (alive.expired() || pending_) {
       return;
     }
-    auto record = load(build.batch);
-    if (!record || !holonight_packages_build::batchHoldsSlot(record->state)) {
-      return;
-    }
-    for (auto& member : record->members) {
-      if (member.state == MemberState::Checking) {
-        member.build = build.id;
-      }
-      if (member.build == build.id && member.state == MemberState::Building &&
-          (build.state == BuildState::Ready || build.state == BuildState::Failed)) {
-        completed_ = build;
-        moveMember(*record, member, build.state == BuildState::Ready ? MemberState::Built : MemberState::Failed,
-                   build.reason);
-      }
-    }
-    storageFailure(std::move(*record));
+    memberWriteFailed(build);
   });
   idle_.setSingleShot(true);
   QObject::connect(&idle_, &QTimer::timeout, [this] {
@@ -118,6 +112,25 @@ std::optional<BatchRecord> BatchEngine::load(std::string_view batch) const {
     return std::nullopt;
   }
   return holonight_packages_domain::isValidBuildRef(batch) ? options_.store->loadBatch(batch) : std::nullopt;
+}
+
+void BatchEngine::memberWriteFailed(const BuildRecord& build) {
+  auto record = load(build.batch);
+  if (!record || !holonight_packages_build::batchHoldsSlot(record->state)) {
+    return;
+  }
+  for (auto& member : record->members) {
+    if (member.state == MemberState::Checking) {
+      member.build = build.id;
+    }
+    if (member.build == build.id && member.state == MemberState::Building &&
+        (build.state == BuildState::Ready || build.state == BuildState::Failed)) {
+      completed_ = build;
+      moveMember(*record, member, build.state == BuildState::Ready ? MemberState::Built : MemberState::Failed,
+                 build.reason);
+    }
+  }
+  storageFailure(std::move(*record));
 }
 
 // Keep the durable phase visible with an error until both stores have recovered. Defer
@@ -234,8 +247,8 @@ holonight_packages_domain::BatchSummary BatchEngine::summaryOf(const BatchRecord
   };
   summary.members.reserve(record.members.size());
   for (const BatchMember& member : record.members) {
-    std::string text;
-    if (member.reason == BuildReason::BatchDependency) {
+    std::string text = member.reason_text;
+    if (text.empty() && member.reason == BuildReason::BatchDependency) {
       // "needs bar >= 2, which this batch is updating; update bar first, then foo" (REQ-F-010)
       const std::string other = member.reason_arg.substr(0, member.reason_arg.find_first_of(" <>="));
       text = result(member.reason,
@@ -246,7 +259,7 @@ holonight_packages_domain::BatchSummary BatchEngine::summaryOf(const BatchRecord
                         .detail = member.reason_arg,
                     })
                  .text;
-    } else if (member.reason != BuildReason::None) {
+    } else if (text.empty() && member.reason != BuildReason::None) {
       text = result(member.reason, named(member.pkgbase)).text;
     }
     summary.members.push_back(holonight_packages_domain::MemberSummary{
@@ -380,6 +393,7 @@ BeginReply BatchEngine::begin(const std::vector<std::string>& pkgbases) {
         .state = MemberState::Queued,
         .reason = BuildReason::None,
         .reason_arg = {},
+        .reason_text = {},
     });
   }
   reply.toolchain_missing = options_.engine->checkToolchain();
@@ -483,6 +497,9 @@ void BatchEngine::planAnswered(const std::string& batch, std::size_t index, cons
       }
     }
     moveMember(*record, member, MemberState::Refused, reason);
+    if (reason != BuildReason::BatchDependency) {
+      member.reason_text = boundedReason(reply.result.text);
+    }
   } else if (std::ranges::none_of(reply.outputs, [&](const OutputInfo& output) {
                return std::ranges::contains(member.pkgnames, output.pkgname);
              })) {

@@ -23,7 +23,7 @@ using json_fields::textArray;
 constexpr int kSchemaVersion = 1;
 
 QJsonObject memberToJson(const BatchMember& member) {
-  return QJsonObject{
+  QJsonObject object{
       {QStringLiteral("pkgbase"), text(member.pkgbase)},
       {QStringLiteral("pkgnames"), textArray(member.pkgnames)},
       {QStringLiteral("installed"), text(member.installed_version)},
@@ -33,6 +33,10 @@ QJsonObject memberToJson(const BatchMember& member) {
       {QStringLiteral("reason"), text(holonight_packages_domain::buildReasonName(member.reason))},
       {QStringLiteral("reasonArg"), text(member.reason_arg)},
   };
+  if (!member.reason_text.empty()) {
+    object.insert(QStringLiteral("reasonText"), text(member.reason_text));
+  }
+  return object;
 }
 
 std::optional<BatchMember> memberFromJson(const QJsonValue& value) {
@@ -48,6 +52,14 @@ std::optional<BatchMember> memberFromJson(const QJsonValue& value) {
   const auto stateText = string(object, "state");
   const auto reasonText = string(object, "reason");
   auto reasonArg = string(object, "reasonArg");
+  std::string diagnostic;
+  if (object.contains(QStringLiteral("reasonText"))) {
+    auto valueText = string(object, "reasonText");
+    if (!valueText || valueText->size() > holonight_packages_domain::kBatchReasonTextBytes) {
+      return std::nullopt;
+    }
+    diagnostic = std::move(*valueText);
+  }
   if (!pkgbase || !pkgnames || !installed || !fresh || !build || !stateText || !reasonText || !reasonArg) {
     return std::nullopt;
   }
@@ -67,6 +79,7 @@ std::optional<BatchMember> memberFromJson(const QJsonValue& value) {
       .state = *state,
       .reason = *reason,
       .reason_arg = std::move(*reasonArg),
+      .reason_text = std::move(diagnostic),
   };
 }
 
@@ -146,7 +159,10 @@ JsonBatchStore::JsonBatchStore(std::filesystem::path state_dir, BatchStoreLimits
     : state_dir_(std::move(state_dir)), limits_(limits), journal_(std::move(journal)) {}
 
 std::expected<void, std::string> JsonBatchStore::saveBatch(const BatchRecord& record) {
-  if (!holonight_packages_domain::isValidBuildRef(record.id) || record.members.size() > limits_.members_max) {
+  if (!holonight_packages_domain::isValidBuildRef(record.id) || record.members.size() > limits_.members_max ||
+      std::ranges::any_of(record.members, [](const BatchMember& member) {
+        return member.reason_text.size() > holonight_packages_domain::kBatchReasonTextBytes;
+      })) {
     return std::unexpected(std::string("invalid batch record"));
   }
   const QByteArray json = batchToJson(record);

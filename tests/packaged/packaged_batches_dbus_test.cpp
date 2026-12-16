@@ -277,6 +277,7 @@ TEST_F(PackagedBatchesDbusTest, TwoRefusedMembersEndTheBatchWithZeroHelperCallsA
   const auto ended = get(batch);
   EXPECT_EQ(ended.state, BatchState::Ended);
   EXPECT_EQ(ended.reason, BuildReason::NothingToDo);
+  EXPECT_NE(memberOf(batch, "one").reason_text.find("nowhere"), std::string::npos);
   EXPECT_FALSE(ended.reason_text.empty());
   EXPECT_TRUE(engine_.processes->starts.empty());
 }
@@ -526,6 +527,7 @@ TEST_F(PackagedBatchesDbusTest, ARecordedBatchEndsBeforeAnyRequestIsServed) {
       .state = MemberState::Pending,
       .reason = BuildReason::None,
       .reason_arg = {},
+      .reason_text = {},
   });
   ASSERT_TRUE(batch_store_->saveBatch(recorded).has_value());
   batchService();
@@ -542,7 +544,7 @@ TEST_F(PackagedBatchesDbusTest, APlanningWriteFailureIsVisibleThroughGet) {
   batchService();
   const auto begun = begin({QStringLiteral("one")});
   ASSERT_TRUE(begun.result.ok());
-  batch_store_->setBeforeRename([count = 0]() mutable { return ++count != 2; });
+  batch_store_->setBeforeRename([count = 0] mutable { return ++count != 2; });
   ASSERT_TRUE(batchResult(QStringLiteral("Plan"), {QString::fromStdString(begun.batch)}).ok());
   ASSERT_TRUE(waitForBatch(begun.batch, BatchState::Ended, 3000));
   EXPECT_EQ(get(begun.batch).reason, BuildReason::DiskSpace);

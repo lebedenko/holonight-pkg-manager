@@ -693,7 +693,8 @@ TEST_F(BatchFlowTest, LatestRecoveryRestoresDecisions) {
   batches.list_replies.emplace_back(std::vector{batchOf(BatchState::Building, {})});
   flow.reattach();
   batches.list_replies.emplace_back(std::vector{
-      batchOf(BatchState::Reviewing, {member("one", MemberState::Approved), member("two", MemberState::Dropped)})});
+      batchOf(BatchState::Reviewing, {member("one", MemberState::Approved), member("two", MemberState::Dropped)}),
+  });
   flow.reattach();
   deliver();
   EXPECT_EQ(flow.state(), State::Summary);

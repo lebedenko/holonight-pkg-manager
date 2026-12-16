@@ -294,21 +294,7 @@ void BatchFlow::reattach() {
       if (ours != batches->end()) {
         resume(*ours);
       } else {
-        batches_.get(batch_.id, guarded<BatchGetReply>([this, recovery](Reply<BatchGetReply> reply) {
-                       if (recovery != recovery_) {
-                         return;
-                       }
-                       if (!reply) {
-                         failCall(reply.error());
-                         return;
-                       }
-                       if (!reply->result.ok() || reply->batch.id != batch_.id) {
-                         reset();
-                         changeState(State::Ended, Notice::Unavailable);
-                         return;
-                       }
-                       resume(reply->batch);
-                     }));
+        recoverFollowed();
       }
       return;
     }
@@ -331,15 +317,34 @@ void BatchFlow::reattach() {
   }));
 }
 
+void BatchFlow::recoverFollowed() {
+  batches_.get(batch_.id, guarded<BatchGetReply>([this, recovery = recovery_](Reply<BatchGetReply> reply) {
+                 if (recovery != recovery_) {
+                   return;
+                 }
+                 if (!reply) {
+                   failCall(reply.error());
+                   return;
+                 }
+                 if (!reply->result.ok() || reply->batch.id != batch_.id) {
+                   reset();
+                   changeState(State::Ended, Notice::Unavailable);
+                   return;
+                 }
+                 resume(reply->batch);
+               }));
+}
+
 void BatchFlow::nextCleanup() {
   if (pending_cleanup_.empty()) {
     return;
   }
   auto candidate = std::move(pending_cleanup_.front());
   pending_cleanup_.erase(pending_cleanup_.begin());
-  const auto id = candidate.id;
-  batches_.cleanup(id, guarded<std::vector<std::string>>([this, recovery = recovery_, candidate = std::move(candidate)](
-                                                             Reply<std::vector<std::string>> names) {
+  const auto batchId = candidate.id;
+  batches_.cleanup(batchId,
+                   guarded<std::vector<std::string>>([this, recovery = recovery_, candidate = std::move(candidate)](
+                                                         Reply<std::vector<std::string>> names) {
                      if (recovery != recovery_ || (state_ != State::Idle && state_ != State::Ended)) {
                        return;
                      }
@@ -1243,8 +1248,8 @@ void BatchFlow::removeBuildOnly() {
     return;
   }
   const PlanRequest request{.action = PlanAction::Remove, .names = cleanup_, .reason = {}, .local = {}};
-  const bool opened = submitPlan(request, HelperPlanPurpose::Cleanup, [this, id = batch_.id](HelperPlanEnd end) {
-    if (state_ == State::Cleanup && batch_.id == id && end == HelperPlanEnd::Succeeded) {
+  const bool opened = submitPlan(request, HelperPlanPurpose::Cleanup, [this, batchId = batch_.id](HelperPlanEnd end) {
+    if (state_ == State::Cleanup && batch_.id == batchId && end == HelperPlanEnd::Succeeded) {
       dismissCleanup();
     }
   });

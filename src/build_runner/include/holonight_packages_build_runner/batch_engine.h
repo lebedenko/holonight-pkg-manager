@@ -155,6 +155,7 @@ class BatchEngine {
   BatchEngineOptions options_;
   BatchEngineEvents events_;
   std::shared_ptr<bool> alive_;
+  void memberWriteFailed(const holonight_packages_domain::BuildRecord& build);
   void storageFailure(holonight_packages_domain::BatchRecord record);
   void retryTerminal();
   QTimer retry_;

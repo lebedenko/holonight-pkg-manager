@@ -310,7 +310,7 @@ std::optional<BuildRecord> BuildEngine::findRecord(std::string_view build) const
 
 std::expected<void, std::string> BuildEngine::persist(const BuildRecord& record) {
   auto saved = options_.store->saveBuild(record);
-  if (!saved && !record.batch.empty() && batch_write_failure_ && activeFor(record.id)) {
+  if (!saved && !record.batch.empty() && batch_write_failure_ && activeFor(record.id) != nullptr) {
     batch_write_failure_(record);
   }
   return saved;
@@ -326,15 +326,15 @@ bool BuildEngine::releaseBatchWork(std::string_view batch, const std::optional<B
     if (completed && active_->record.id == completed->id) {
       released = endActive(completed->state, completed->reason) && released;
     } else {
-      const auto id = active_->record.id;
-      released = cancel(id, BuildReason::DiskSpace).ok() && released;
+      const auto buildId = active_->record.id;
+      released = cancel(buildId, BuildReason::DiskSpace).ok() && released;
     }
   }
   for (auto it = parked_.begin(); it != parked_.end();) {
     const auto current = it++;
     if (current->second->record.batch == batch) {
-      const auto id = current->first;
-      released = cancel(id, BuildReason::DiskSpace).ok() && released;
+      const auto buildId = current->first;
+      released = cancel(buildId, BuildReason::DiskSpace).ok() && released;
     }
   }
   return released;

@@ -132,6 +132,11 @@ TEST(BatchEnginePlanTest, FourMembersFailingFourChecksYieldFourReasonsAndNoRevie
   EXPECT_EQ(record.reason, BuildReason::NothingToDo);
   EXPECT_THAT(statesOf(record),
               ElementsAre(MemberState::Refused, MemberState::Refused, MemberState::Refused, MemberState::Refused));
+  rig.restart();
+  const auto restored = holonight_packages_build_runner::BatchEngine::summaryOf(rig.record(batch));
+  ASSERT_EQ(restored.members.size(), 4U);
+  EXPECT_NE(restored.members[0].reason_text.find("extra"), std::string::npos);
+  EXPECT_NE(restored.members[2].reason_text.find("nowhere"), std::string::npos);
   EXPECT_EQ(rig.memberOf(batch, "inrepo").reason, BuildReason::InRepository);
   EXPECT_EQ(rig.memberOf(batch, "gone").reason, BuildReason::NotFound);
   EXPECT_EQ(rig.memberOf(batch, "needy").reason, BuildReason::UnsatisfiedDependencies);

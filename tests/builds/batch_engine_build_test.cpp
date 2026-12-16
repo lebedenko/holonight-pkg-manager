@@ -245,12 +245,12 @@ TEST(BatchEngineBuildTest, FailedWriteBeforeStartAfterCompletionOrAtFinalization
     rig.member("two");
     std::vector<std::string> bases = {"one"};
     if (failure != 3) {
-      bases.push_back("two");
+      bases.emplace_back("two");
     }
     const auto batch = rig.planned(bases);
     rig.approveAll(batch);
     ASSERT_TRUE(rig.engine().continueReview(batch).result.ok());
-    rig.store->setBeforeRename([failure, count = 0]() mutable { return ++count != failure; });
+    rig.store->setBeforeRename([failure, count = 0] mutable { return ++count != failure; });
     ASSERT_TRUE(rig.waitFor(batch, BatchState::Ended, 3000));
     EXPECT_EQ(rig.record(batch).reason, BuildReason::DiskSpace);
     EXPECT_EQ(rig.build.unit_bases.size(), failure == 1 ? 0U : 1U);
@@ -265,7 +265,7 @@ TEST(BatchEngineBuildTest, FailedReadyWriteRetainsArtifactAndStopsBatch) {
   rig.member("two");
   const auto batch = rig.planned({"one", "two"});
   rig.approveAll(batch);
-  rig.build.store->setBeforeRename([count = 0]() mutable { return ++count != 2; });
+  rig.build.store->setBeforeRename([count = 0] mutable { return ++count != 2; });
   ASSERT_TRUE(rig.engine().continueReview(batch).result.ok());
   ASSERT_TRUE(rig.waitFor(batch, BatchState::Ended, 3000));
   EXPECT_EQ(rig.record(batch).reason, BuildReason::DiskSpace);

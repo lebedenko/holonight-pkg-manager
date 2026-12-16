@@ -39,6 +39,7 @@ BatchMember member(std::string pkgbase, MemberState state) {
       .state = state,
       .reason = BuildReason::None,
       .reason_arg = {},
+      .reason_text = {},
   };
 }
 
@@ -187,5 +188,28 @@ TEST_F(JsonBatchStoreTest, TwelveEndedBatchesLeaveTheTenNewestAndOpenOnesStay) {
   EXPECT_FALSE(offer->cleanup_dismissed);
 }
 
+TEST_F(JsonBatchStoreTest, RefusalTextIsOptionalTypedAndBounded) {
+  auto batches = store();
+  auto record = batch(42, BatchState::Ended, 100);
+  auto& refused = record.members.front();
+  refused.state = MemberState::Refused;
+  refused.reason = BuildReason::InRepository;
+  const auto path = file(record.id + ".json");
+  ASSERT_TRUE(batches.saveBatch(record).has_value());
+  EXPECT_EQ(readAll(path).find("reasonText"), std::string::npos);
+  EXPECT_EQ(batches.loadBatch(record.id), record);
+  refused.reason_text = "one is in extra";
+  ASSERT_TRUE(batches.saveBatch(record).has_value());
+  EXPECT_EQ(batches.loadBatch(record.id), record);
+  const auto json = readAll(path);
+  const auto pos = json.find("\"one is in extra\"");
+  ASSERT_NE(pos, std::string::npos);
+  for (const std::string& invalid : {std::string("false"), "\"" + std::string(1025, 'x') + "\""}) {
+    std::ofstream(path) << std::string(json).replace(pos, refused.reason_text.size() + 2, invalid);
+    EXPECT_FALSE(batches.loadBatch(record.id));
+  }
+  refused.reason_text = std::string(1025, 'x');
+  EXPECT_FALSE(batches.saveBatch(record).has_value());
+}
 }  // namespace
 }  // namespace holonight_packages_persistence

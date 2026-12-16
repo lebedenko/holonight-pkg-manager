@@ -832,3 +832,7 @@ The slot stays reserved through cleanup and the atomic terminal write. After an 
 ### Helper plan ownership
 
 One submission guard covers all four helper plans. Synchronous rejection releases it immediately. Reset invalidates older callbacks. A rejected cleanup retains the offer and shows the busy notice so the user can retry. Each accepted plan still requires its own confirmation.
+
+### Refusal diagnostics
+
+Schema 1 optionally stores the sanitized member refusal as reasonText, limited to 1024 UTF-8 bytes per member within the 64 KiB file limit. Transitions clear stale text. The summary uses this diagnostic when present and otherwise formats the reason code. Batch dependencies still use reasonArg. The wire field and display remain unchanged.

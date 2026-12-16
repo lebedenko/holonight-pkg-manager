@@ -94,8 +94,10 @@ TEST(BatchStateMachineTest, TransitionsSetTheReasonAndTheEndTimeOnce) {
       .state = MemberState::Checking,
       .reason = BuildReason::None,
       .reason_arg = "bar",
+      .reason_text = "obsolete",
   };
   ASSERT_TRUE(transitionMember(member, MemberState::Refused, BuildReason::BatchDependency).has_value());
+  EXPECT_TRUE(member.reason_text.empty());
   EXPECT_EQ(member.reason_arg, "bar");
   EXPECT_EQ(transitionMember(member, MemberState::Pending, BuildReason::None).error(), BuildReason::WrongState);
 }
