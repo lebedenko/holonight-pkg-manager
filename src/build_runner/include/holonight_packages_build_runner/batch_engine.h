@@ -155,6 +155,12 @@ class BatchEngine {
   BatchEngineOptions options_;
   BatchEngineEvents events_;
   std::shared_ptr<bool> alive_;
+  void storageFailure(holonight_packages_domain::BatchRecord record);
+  void retryTerminal();
+  QTimer retry_;
+  int delay_ms_ = 0;
+  std::optional<holonight_packages_domain::BatchRecord> pending_;
+  std::optional<holonight_packages_domain::BuildRecord> completed_;
   QTimer idle_;
   std::function<void(EngineResult)> plan_done_;
   bool cancelling_ = false;

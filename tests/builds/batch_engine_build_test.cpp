@@ -237,5 +237,40 @@ TEST(BatchEngineBuildTest, EveryBuildFailingEndsTheBatchWithNothingBuilt) {
   EXPECT_FALSE(rig.engine().running());
 }
 
+TEST(BatchEngineBuildTest, FailedWriteBeforeStartAfterCompletionOrAtFinalizationStopsLoop) {
+  for (int failure : {1, 2, 3}) {
+    SCOPED_TRACE(failure);
+    BatchEngineRig rig;
+    rig.member("one");
+    rig.member("two");
+    std::vector<std::string> bases = {"one"};
+    if (failure != 3) {
+      bases.push_back("two");
+    }
+    const auto batch = rig.planned(bases);
+    rig.approveAll(batch);
+    ASSERT_TRUE(rig.engine().continueReview(batch).result.ok());
+    rig.store->setBeforeRename([failure, count = 0]() mutable { return ++count != failure; });
+    ASSERT_TRUE(rig.waitFor(batch, BatchState::Ended, 3000));
+    EXPECT_EQ(rig.record(batch).reason, BuildReason::DiskSpace);
+    EXPECT_EQ(rig.build.unit_bases.size(), failure == 1 ? 0U : 1U);
+    EXPECT_EQ(rig.memberOf(batch, "one").state, failure == 1 ? MemberState::Cancelled : MemberState::Built);
+    EXPECT_EQ(std::ranges::count(rig.changes, BatchState::Ended, &holonight_packages_domain::BatchRecord::state), 1);
+  }
+}
+
+TEST(BatchEngineBuildTest, FailedReadyWriteRetainsArtifactAndStopsBatch) {
+  BatchEngineRig rig;
+  rig.member("one");
+  rig.member("two");
+  const auto batch = rig.planned({"one", "two"});
+  rig.approveAll(batch);
+  rig.build.store->setBeforeRename([count = 0]() mutable { return ++count != 2; });
+  ASSERT_TRUE(rig.engine().continueReview(batch).result.ok());
+  ASSERT_TRUE(rig.waitFor(batch, BatchState::Ended, 3000));
+  EXPECT_EQ(rig.record(batch).reason, BuildReason::DiskSpace);
+  EXPECT_EQ(rig.memberOf(batch, "one").state, MemberState::Built);
+  EXPECT_THAT(rig.build.unit_bases, ElementsAre("one"));
+}
 }  // namespace
 }  // namespace holonight_packages_build_runner

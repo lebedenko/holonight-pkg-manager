@@ -242,5 +242,44 @@ TEST(BatchEngineLifecycleTest, OneJournalLinePerMemberChangeWithBatchIdAndReason
   EXPECT_EQ(linesOf("two"), 5);
 }
 
+TEST(BatchEngineLifecycleTest, PersistentFailureCompletesPlanningOnceAndReservesSlot) {
+  BatchEngineRig rig;
+  rig.member("one");
+  const auto batch = rig.engine().begin({"one"}).batch;
+  int calls = 0;
+  rig.engine().plan(batch, [&](const EngineResult& reply) {
+    ++calls;
+    EXPECT_EQ(reply.reason, BuildReason::DiskSpace);
+  });
+  rig.store->setBeforeRename([] { return false; });
+  ASSERT_TRUE(QTest::qWaitFor([&] { return calls == 1; }, 2000));
+  EXPECT_EQ(rig.record(batch).reason, BuildReason::DiskSpace);
+  EXPECT_TRUE(rig.engine().running());
+  EXPECT_FALSE(rig.engine().idleTimeout());
+  EXPECT_FALSE(rig.engine().begin({"one"}).result.ok());
+  rig.store->setBeforeRename({});
+  ASSERT_TRUE(rig.waitFor(batch, BatchState::Ended, 3000));
+  EXPECT_EQ(rig.record(batch).reason, BuildReason::DiskSpace);
+  EXPECT_EQ(calls, 1);
+  EXPECT_TRUE(rig.engine().begin({"one"}).result.ok());
+}
+
+TEST(BatchEngineLifecycleTest, FailedMemberCancellationRetainsSlotUntilReleased) {
+  BatchEngineRig rig;
+  rig.member("one");
+  rig.member("two");
+  rig.build.stalling = {"one"};
+  const auto batch = buildingUntil(rig, {"one", "two"}, 1);
+  rig.build.store->setBeforeRename([] { return false; });
+  EXPECT_EQ(rig.engine().cancel(batch).reason, BuildReason::DiskSpace);
+  QTest::qWait(100);
+  EXPECT_TRUE(rig.engine().running());
+  rig.build.store->setBeforeRename({});
+  ASSERT_TRUE(rig.waitFor(batch, BatchState::Ended, 3000));
+  EXPECT_EQ(rig.record(batch).reason, BuildReason::DiskSpace);
+  EXPECT_THAT(rig.build.unit_bases, ElementsAre("one"));
+  EXPECT_EQ(approvalFiles(rig), 2U);
+  EXPECT_TRUE(rig.engine().begin({"two"}).result.ok());
+}
 }  // namespace
 }  // namespace holonight_packages_build_runner

@@ -150,4 +150,12 @@ TEST_F(RuntimeBatchInstall, RestoredReviewShowsDecisions) {
   reattached(batchOf(BatchState::Reviewing, {member("one", MemberState::Approved)}));
   EXPECT_TRUE(showsLabel("batchSummaryApproved", QStringLiteral("one")));
 }
+
+TEST_F(RuntimeBatchInstall, StorageFailureShowsServiceDiagnostic) {
+  auto batch = batchOf(BatchState::Building, {member("one", MemberState::Building)}, "one");
+  batch.reason = holonight_packages_domain::BuildReason::DiskSpace;
+  batch.reason_text = "Storage unavailable";
+  reattached(batch);
+  EXPECT_TRUE(showsLabel("batchPages", QStringLiteral("Storage unavailable")));
+}
 }  // namespace

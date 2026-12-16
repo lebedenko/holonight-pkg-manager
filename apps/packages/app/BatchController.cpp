@@ -182,6 +182,9 @@ QString BatchController::textFor(State state) const {
 }
 
 QString BatchController::stateText() const {
+  if (flow_.batch().reason == holonight_packages_domain::BuildReason::DiskSpace && flow_.active()) {
+    return QString::fromStdString(flow_.batch().reason_text);
+  }
   return flow_.notice() == Notice::CheckingHelper ? tr("Checking the package helper…") : textFor(flow_.state());
 }
 

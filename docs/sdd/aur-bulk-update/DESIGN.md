@@ -822,3 +822,9 @@ Rationale: group A is the only change to a privileged process, so it is small, t
 ### Reattachment and cleanup recovery
 
 A followed batch missing from List is retrieved with Get, including an ended result without cleanup. A missing record clears progress. Reviewing resumes at the first pending decision or at Summary when all decisions are recorded. Fresh attachment prefers an open batch. Otherwise the GUI rechecks distinct ended offers newest first through GetCleanup, skipping empty answers. Each removal still needs confirmation. Newer attachment attempts supersede outstanding recovery reads.
+
+### Storage failure during planning and building
+
+A failed write freezes the batch, stops the review timer and answers a pending Plan once with DiskSpace. Get, List and BatchChanged expose that diagnostic on the last durable phase. The build thread releases parked and active work through BuildEngine, retrying a completed member's final write when necessary. It preserves approvals, checked artifacts, completed outcomes and recorded cleanup names. Unfinished members become cancelled.
+
+The slot stays reserved through cleanup and the atomic terminal write. After an immediate attempt, failures back off from 100 ms to 5 s. Only a durable terminal record publishes Ended. The retry never schedules another member. Invalid transitions never enter storage recovery. A service restart follows the normal restart rule from the last durable state.

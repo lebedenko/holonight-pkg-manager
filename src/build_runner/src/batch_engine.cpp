@@ -65,6 +65,29 @@ std::string batchJournalLine(std::string_view batch, std::string_view pkgbase, s
 
 BatchEngine::BatchEngine(BatchEngineOptions options, BatchEngineEvents events)
     : options_(std::move(options)), events_(std::move(events)), alive_(std::make_shared<bool>(true)) {
+  retry_.setSingleShot(true);
+  QObject::connect(&retry_, &QTimer::timeout, [this] { retryTerminal(); });
+  options_.engine->setBatchWriteFailure([this, alive = std::weak_ptr<bool>(alive_)](const BuildRecord& build) {
+    if (alive.expired() || pending_) {
+      return;
+    }
+    auto record = load(build.batch);
+    if (!record || !holonight_packages_build::batchHoldsSlot(record->state)) {
+      return;
+    }
+    for (auto& member : record->members) {
+      if (member.state == MemberState::Checking) {
+        member.build = build.id;
+      }
+      if (member.build == build.id && member.state == MemberState::Building &&
+          (build.state == BuildState::Ready || build.state == BuildState::Failed)) {
+        completed_ = build;
+        moveMember(*record, member, build.state == BuildState::Ready ? MemberState::Built : MemberState::Failed,
+                   build.reason);
+      }
+    }
+    storageFailure(std::move(*record));
+  });
   idle_.setSingleShot(true);
   QObject::connect(&idle_, &QTimer::timeout, [this] {
     // REQ-F-022: the review was left alone for the whole interval; the approvals already written stay.
@@ -91,13 +114,71 @@ void BatchEngine::journal(const BatchRecord& record, std::string_view pkgbase, s
 }
 
 std::optional<BatchRecord> BatchEngine::load(std::string_view batch) const {
+  if (pending_ && pending_->id == batch) {
+    return std::nullopt;
+  }
   return holonight_packages_domain::isValidBuildRef(batch) ? options_.store->loadBatch(batch) : std::nullopt;
+}
+
+// Keep the durable phase visible with an error until both stores have recovered. Defer
+// cancellation because a failed write can be reported from inside a BuildEngine callback.
+void BatchEngine::storageFailure(BatchRecord record) {
+  if (pending_) {
+    return;
+  }
+  idle_.stop();
+  cancelling_ = false;
+  record.current.clear();
+  for (auto& member : record.members) {
+    if (unbuilt(member.state) || member.state == MemberState::Building) {
+      moveMember(record, member, MemberState::Cancelled, BuildReason::DiskSpace);
+    }
+  }
+  record.reason = BuildReason::DiskSpace;
+  record.state = BatchState::Ended;
+  record.ended_at = record.last_activity_at = now();
+  pending_ = std::move(record);
+  journal(*pending_, {}, "storage", "failed", BuildReason::DiskSpace);
+  if (events_.changed) {
+    if (auto status = get(pending_->id)) {
+      events_.changed(*status);
+    }
+  }
+  delay_ms_ = 0;
+  retry_.start(0);
+  if (auto done = std::exchange(plan_done_, {})) {
+    done(result(BuildReason::DiskSpace));
+  }
+}
+
+void BatchEngine::retryTerminal() {
+  if (!options_.engine->releaseBatchWork(pending_->id, completed_) || !options_.store->saveBatch(*pending_)) {
+    delay_ms_ = std::clamp(delay_ms_ * 2, 100, 5000);
+    retry_.start(delay_ms_);
+    return;
+  }
+  auto ended = std::move(*pending_);
+  pending_.reset();
+  completed_.reset();
+  journal(ended, {}, "ended", "ended", BuildReason::DiskSpace);
+  if (events_.changed) {
+    events_.changed(ended);
+  }
+  options_.store->prune();
 }
 
 // REQ-NF-002: the record is written before the step it announces starts, then announced.
 bool BatchEngine::save(BatchRecord& record) {
+  if (pending_ && pending_->id == record.id) {
+    return false;
+  }
   record.last_activity_at = now();
   if (!options_.store->saveBatch(record)) {
+    if (const auto previous = options_.store->loadBatch(record.id);
+        previous && holonight_packages_build::batchHoldsSlot(previous->state) &&
+        previous->state != BatchState::Installing) {
+      storageFailure(record);
+    }
     return false;
   }
   if (events_.changed) {
@@ -190,9 +271,9 @@ holonight_packages_domain::CandidateSummary BatchEngine::summaryOf(const Candida
 }
 
 bool BatchEngine::running() const {
-  return std::ranges::any_of(options_.store->loadBatches(), [](const BatchRecord& record) {
-    return holonight_packages_build::batchHoldsSlot(record.state);
-  });
+  return pending_ || std::ranges::any_of(options_.store->loadBatches(), [](const BatchRecord& record) {
+           return holonight_packages_build::batchHoldsSlot(record.state);
+         });
 }
 
 std::string BatchEngine::batchOf(std::string_view build) const {
@@ -205,10 +286,21 @@ std::string BatchEngine::batchOf(std::string_view build) const {
   return {};
 }
 
-std::optional<BatchRecord> BatchEngine::get(std::string_view batch) const { return load(batch); }
+std::optional<BatchRecord> BatchEngine::get(std::string_view batch) const {
+  auto record = options_.store->loadBatch(batch);
+  if (record && pending_ && pending_->id == batch) {
+    record->reason = BuildReason::DiskSpace;
+  }
+  return record;
+}
 
 std::vector<BatchRecord> BatchEngine::list() const {
   auto records = options_.store->loadBatches();
+  for (auto& record : records) {
+    if (pending_ && pending_->id == record.id) {
+      record.reason = BuildReason::DiskSpace;
+    }
+  }
   std::ranges::reverse(records);
   return records;
 }
@@ -377,7 +469,9 @@ void BatchEngine::planAnswered(const std::string& batch, std::size_t index, cons
     if (reply.result.ok() && reply.build) {
       (void)options_.engine->cancel(reply.build->id, record->reason);
     }
-    (void)save(*record);
+    if (record->reason != BuildReason::DiskSpace) {
+      (void)save(*record);
+    }
     return;
   }
   if (!reply.result.ok()) {
@@ -452,7 +546,9 @@ void BatchEngine::finishPlanning(BatchRecord& record) {
   const bool anyPending = std::ranges::any_of(
       record.members, [](const BatchMember& member) { return member.state == MemberState::Pending; });
   if (anyPending) {
-    (void)moveBatch(record, BatchState::Reviewing, BuildReason::None);
+    if (!moveBatch(record, BatchState::Reviewing, BuildReason::None)) {
+      return;
+    }
     armIdle(record.id);
   } else {
     (void)moveBatch(record, BatchState::Ended, BuildReason::NothingToDo);  // REQ-F-012
@@ -527,7 +623,9 @@ ContinueReply BatchEngine::continueReview(std::string_view batch) {
   const bool anyApproved = std::ranges::any_of(
       record->members, [](const BatchMember& member) { return member.state == MemberState::Approved; });
   if (!anyApproved) {
-    (void)moveBatch(*record, BatchState::Ended, BuildReason::NoApprovedMembers);  // REQ-F-021
+    if (!moveBatch(*record, BatchState::Ended, BuildReason::NoApprovedMembers)) {
+      reply.result = result(BuildReason::DiskSpace);  // REQ-F-021
+    }
     return reply;
   }
   std::map<std::string, std::vector<std::string>> missing;
@@ -635,7 +733,10 @@ void BatchEngine::startNext(const std::string& batch) {
   if (const auto started = options_.engine->start(build); !started.ok()) {
     // A refused start (disk space, artifact store, dependencies) drops only this member (REQ-F-032). The engine ends
     // the parked or adopted build with that reason; onBuildChanged then moves the member and starts the next one.
-    if (!options_.engine->cancel(build, started.reason).ok()) {
+    if (pending_) {
+      return;
+    }
+    if (!options_.engine->cancel(build, started.reason).ok() && !pending_) {
       if (auto refused = load(batch)) {
         const auto member = std::ranges::find(refused->members, build, &BatchMember::build);
         if (member != refused->members.end() && member->state == MemberState::Building) {

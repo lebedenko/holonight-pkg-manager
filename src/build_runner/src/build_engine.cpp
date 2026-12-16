@@ -309,7 +309,35 @@ std::optional<BuildRecord> BuildEngine::findRecord(std::string_view build) const
 }
 
 std::expected<void, std::string> BuildEngine::persist(const BuildRecord& record) {
-  return options_.store->saveBuild(record);
+  auto saved = options_.store->saveBuild(record);
+  if (!saved && !record.batch.empty() && batch_write_failure_ && activeFor(record.id)) {
+    batch_write_failure_(record);
+  }
+  return saved;
+}
+
+void BuildEngine::setBatchWriteFailure(std::function<void(const BuildRecord&)> handler) {
+  batch_write_failure_ = std::move(handler);
+}
+
+bool BuildEngine::releaseBatchWork(std::string_view batch, const std::optional<BuildRecord>& completed) {
+  bool released = !lookup_pending_;
+  if (active_ && active_->record.batch == batch) {
+    if (completed && active_->record.id == completed->id) {
+      released = endActive(completed->state, completed->reason) && released;
+    } else {
+      const auto id = active_->record.id;
+      released = cancel(id, BuildReason::DiskSpace).ok() && released;
+    }
+  }
+  for (auto it = parked_.begin(); it != parked_.end();) {
+    const auto current = it++;
+    if (current->second->record.batch == batch) {
+      const auto id = current->first;
+      released = cancel(id, BuildReason::DiskSpace).ok() && released;
+    }
+  }
+  return released;
 }
 
 void BuildEngine::publish(const BuildRecord& record) {

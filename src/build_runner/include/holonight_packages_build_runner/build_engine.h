@@ -136,6 +136,11 @@ class BuildEngine {
   [[nodiscard]] EngineResult approve(std::string_view build, std::string_view commit);
   // Step 3: returns once the unit was started or the start was refused.
   [[nodiscard]] EngineResult start(std::string_view build);
+  // BatchEngine owns recovery. Never release an active member until its final write succeeds.
+  void setBatchWriteFailure(std::function<void(const holonight_packages_domain::BuildRecord&)> handler);
+  [[nodiscard]] bool releaseBatchWork(std::string_view batch,
+                                      const std::optional<holonight_packages_domain::BuildRecord>& completed);
+
   // Step 6. `reason` is written on the record (a skip, a drop, a batch cancel); a parked member is ended too.
   [[nodiscard]] EngineResult cancel(std::string_view build, holonight_packages_domain::BuildReason reason =
                                                                 holonight_packages_domain::BuildReason::None);
@@ -227,6 +232,7 @@ class BuildEngine {
 
   BuildEngineOptions options_;
   BuildEngineEvents events_;
+  std::function<void(const holonight_packages_domain::BuildRecord&)> batch_write_failure_;
   std::unique_ptr<Active> active_;
   std::map<std::string, std::unique_ptr<Active>, std::less<>> parked_;  // batch members in reviewing
   std::shared_ptr<bool> alive_;

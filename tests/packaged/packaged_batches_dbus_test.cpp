@@ -537,5 +537,16 @@ TEST_F(PackagedBatchesDbusTest, ARecordedBatchEndsBeforeAnyRequestIsServed) {
   EXPECT_TRUE(begin({QStringLiteral("one")}).result.ok());
 }
 
+TEST_F(PackagedBatchesDbusTest, APlanningWriteFailureIsVisibleThroughGet) {
+  member("one");
+  batchService();
+  const auto begun = begin({QStringLiteral("one")});
+  ASSERT_TRUE(begun.result.ok());
+  batch_store_->setBeforeRename([count = 0]() mutable { return ++count != 2; });
+  ASSERT_TRUE(batchResult(QStringLiteral("Plan"), {QString::fromStdString(begun.batch)}).ok());
+  ASSERT_TRUE(waitForBatch(begun.batch, BatchState::Ended, 3000));
+  EXPECT_EQ(get(begun.batch).reason, BuildReason::DiskSpace);
+  EXPECT_FALSE(get(begun.batch).reason_text.empty());
+}
 }  // namespace
 }  // namespace holonight_packages_testing
