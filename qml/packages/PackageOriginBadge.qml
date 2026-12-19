@@ -9,6 +9,7 @@ Rectangle {
 
     required property string text
     property bool emphasized: true
+    property color foreground: root.accentColor
     property real maximumWidth: implicitWidth
     property string toolTipText: text
     // external-sources-aur (REQ-F-035): the trust level of the source; "community" draws in the warning colour.
@@ -29,7 +30,7 @@ Rectangle {
 
     radius: height / 2
     color: "transparent"
-    border.color: root.accentColor
+    border.color: root.foreground
     border.width: HnMetrics.borderWidth
 
     HnLabel {
@@ -40,6 +41,6 @@ Rectangle {
         elide: Text.ElideRight
         role: HnTypographyRole.Caption
         rawText: root.text
-        color: root.accentColor
+        color: root.foreground
     }
 }

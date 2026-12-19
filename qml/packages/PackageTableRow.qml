@@ -67,7 +67,7 @@ HnListDelegate {
             HnLabel {
                 role: HnTypographyRole.Body
                 rawText: root.name
-                color: HoloniightPalette.textPrimary
+                color: root.contentForeground
                 elide: Text.ElideRight
                 Controls.ToolTip.text: text
                 Controls.ToolTip.visible: truncated && nameHover.hovered
@@ -83,7 +83,7 @@ HnListDelegate {
                 Controls.ToolTip.visible: truncated && descriptionHover.hovered
                 Controls.ToolTip.delay: 500
                 HoverHandler { id: descriptionHover }
-                color: HoloniightPalette.textMuted
+                color: root.mutedForeground
                 elide: Text.ElideRight
                 maximumLineCount: 1
                 visible: text.length > 0
@@ -104,6 +104,7 @@ HnListDelegate {
 
                 text: root.originText
                 emphasized: root.isOfficial
+                foreground: root.selected ? root.contentForeground : accentColor
                 maximumWidth: parent.width
                 toolTipText: root.isOfficial && root.repository.length > 0
                     ? qsTr("Repository: %1").arg(root.repository) : text
@@ -117,7 +118,7 @@ HnListDelegate {
             Controls.ToolTip.visible: truncated && versionHover.hovered
             Controls.ToolTip.delay: 500
             HoverHandler { id: versionHover }
-            color: HoloniightPalette.textSecondary
+            color: root.secondaryForeground
             elide: Text.ElideRight
             Layout.minimumWidth: root.columns.version
             Layout.maximumWidth: root.columns.version
@@ -133,7 +134,7 @@ HnListDelegate {
             Controls.ToolTip.visible: truncated && sizeHover.hovered
             Controls.ToolTip.delay: 500
             HoverHandler { id: sizeHover }
-            color: HoloniightPalette.textSecondary
+            color: root.secondaryForeground
             Layout.minimumWidth: root.columns.size
             Layout.maximumWidth: root.columns.size
             horizontalAlignment: Text.AlignRight
@@ -149,7 +150,7 @@ HnListDelegate {
             Controls.ToolTip.visible: truncated && reasonHover.hovered
             Controls.ToolTip.delay: 500
             HoverHandler { id: reasonHover }
-            color: HoloniightPalette.textSecondary
+            color: root.secondaryForeground
             Layout.minimumWidth: root.columns.reason
             Layout.maximumWidth: root.columns.reason
             Layout.preferredWidth: root.columns.reason

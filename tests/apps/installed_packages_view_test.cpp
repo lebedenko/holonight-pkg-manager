@@ -408,11 +408,20 @@ TEST_F(InstalledPackagesViewTest, OriginBadgesFitTheirLabelsAndPreserveFullRepos
     auto* list = stateObject(*view, "packageList");
     ASSERT_TRUE(QTest::qWaitFor([&] { return list->property("currentItem").value<QQuickItem*>() != nullptr; }));
     auto* row = list->property("currentItem").value<QQuickItem*>();
+    ASSERT_TRUE(row->property("selected").toBool());
+    auto* checkbox = stateObject(*row, "packageRowCheckBox");
+    ASSERT_NE(checkbox, nullptr);
+    checkbox->setProperty("checked", true);
+    EXPECT_TRUE(row->property("selected").toBool());
+    EXPECT_EQ(row->property("secondaryForeground"), row->property("contentForeground"));
     for (auto* badge : {
              qobject_cast<QQuickItem*>(stateObject(*row, "packageRowOriginBadge")),
              qobject_cast<QQuickItem*>(stateObject(*view, "packageDetailOriginBadge")),
          }) {
       ASSERT_NE(badge, nullptr);
+      EXPECT_EQ(badge->property("foreground"), badge->objectName() == "packageRowOriginBadge"
+                                                   ? row->property("contentForeground")
+                                                   : badge->property("accentColor"));
       EXPECT_EQ(badge->property("text").toString(), label);
       EXPECT_EQ(badge->property("toolTipText").toString(),
                 !foreign && !repository.isEmpty() ? QStringLiteral("Repository: ") + repository : label);
