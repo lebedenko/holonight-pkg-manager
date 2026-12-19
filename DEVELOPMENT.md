@@ -1,5 +1,8 @@
 # Development
 
+Before changing package lists and actions, read the umbrella theme usage rules
+([coordinated checkout](../docs/design/theme-usage.md) · [standalone](https://github.com/lebedenko/holonight/blob/main/docs/design/theme-usage.md)).
+
 `task build` and `task test` call CMake and CTest directly. Install dependencies first;
 CMake reports missing packages and never downloads them. Use `cmake --preset dev
 -DCMAKE_PREFIX_PATH=/path/to/prefix` for an additional installed provider prefix.
