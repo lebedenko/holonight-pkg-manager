@@ -24,7 +24,6 @@ HnListDelegate {
     implicitHeight: 44
     leftPadding: root.columns.padding
     rightPadding: root.columns.padding
-    selectionStyle: HnListDelegate.AccentEdge
     Accessible.name: qsTr("%1, %2, %3, %4").arg(root.timeLabel).arg(root.originLabel).arg(root.summaryText)
                                             .arg(root.statusLabel)
 

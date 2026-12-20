@@ -27,7 +27,6 @@ HnListDelegate {
     implicitHeight: 64
     leftPadding: root.columns.padding
     rightPadding: root.columns.padding
-    selectionStyle: HnListDelegate.AccentEdge
     Accessible.name: root.isInstalled ? qsTr("%1, %2").arg(root.name).arg(root.installedBadgeText) : root.name
     Accessible.description: root.description
 

@@ -26,7 +26,6 @@ HnListDelegate {
     implicitHeight: 64
     leftPadding: root.columns.padding
     rightPadding: root.columns.padding
-    selectionStyle: HnListDelegate.AccentEdge
     Accessible.name: root.name
     Accessible.description: root.description
 
