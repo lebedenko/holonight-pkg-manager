@@ -53,10 +53,33 @@ tasks:
     desc: Authoritative container acceptance
     cmds:
     - python3 scripts/ci/container.py check {{.CLI_ARGS}}
+  check:local:
+    desc: Check the native development build with incremental static analysis
+    cmds:
+    - python3 scripts/test-quality.py
+    - task: format-check
+    - task: build
+      vars:
+        PRESET: dev
+    - dbus-run-session -- ctest --preset dev -j {{default "4" .TEST_JOBS}} -E '^runtime_controls_'
+    - dbus-run-session -- ctest --preset dev -j 1 -R '^runtime_controls_'
+    - task: qml-lint
+      vars:
+        PRESET: dev
+    - task: tidy:changed
+      vars:
+        PRESET: dev
   configure:
     desc: configure
     cmds:
     - cmake --preset {{.PRESET}} {{.CLI_ARGS}}
+  configure:ccache:
+    desc: Enable ccache for subsequent native dev builds
+    preconditions:
+    - sh: command -v ccache
+      msg: Install ccache or use task configure without caching.
+    cmds:
+    - cmake --preset dev -DCMAKE_CXX_COMPILER_LAUNCHER=ccache {{.CLI_ARGS}}
   build:
     desc: build
     cmds:
@@ -102,6 +125,10 @@ tasks:
     desc: tidy
     cmds:
     - python3 scripts/quality.py tidy --build build/{{.PRESET}}
+  tidy:changed:
+    desc: Check changed C++ sources and consumers of changed headers after building
+    cmds:
+    - python3 scripts/quality.py tidy-changed --build build/{{.PRESET}}
   check:integration:
     desc: Container acceptance plus Release staging and runtime checks
     cmds:

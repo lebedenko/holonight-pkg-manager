@@ -31,8 +31,8 @@ C++ targets live in `src/domain/`, `src/application/`, `src/backends/`, `src/adv
 
 ## Commands
 
-Use `task` as the primary workflow: `task configure`, `task build`, `task run`, `task test`, `task format-check`,
-`task tidy`, and `task qml-lint`.
+Use `task` as the primary workflow. Start with focused tests and use `task check:local` for routine verification.
+See Development and documentation below for acceptance levels.
 
 ## Style and tests
 
@@ -70,12 +70,18 @@ See `docs/sdd/unified-qtquick-controls/SPEC.md`.
 
 ## Development and documentation
 
-Use `task build` and `task test` for incremental native CMake/CTest work. Native builds
-consume installed packages; use `CMAKE_PREFIX_PATH` for an explicit development prefix.
-Use `task format` for the pinned formatter and `task check` for container acceptance.
-Run `task check:integration` for installation/runtime changes. Container builds use
-fresh build/prefix directories, separate from `build/dev` and `build/release`.
-clangd reads `build/dev/compile_commands.json` directly.
+- During development use `task build`, `task test -- -R '<pattern>'` and `task tidy:changed`
+  after building. Native builds use installed packages and accept an explicit `CMAKE_PREFIX_PATH`.
+  `task configure:ccache` opts the local dev build into compiler caching.
+- For routine changes run `task check:local` before committing. It includes the native tests,
+  both runtime styles in sequence, formatting checks, QML lint and incremental clang-tidy.
+  The incremental selection compares the working tree with HEAD. Use `task tidy` for full analysis.
+- Use `task check` for standalone container acceptance of substantial changes.
+  For installation or runtime changes run `task check:integration` instead. It includes
+  `task check`, so run only the integration gate for the same source and provider revisions.
+  CI runs integration. Container builds use fresh build and prefix directories separate from native builds.
+
+Use `task format` for the pinned formatter. clangd reads `build/dev/compile_commands.json` directly.
 
 Routine changes need tests and a commit explanation; update user documentation when
 behavior changes. Substantial designs need one local SDD describing intent, decisions,
