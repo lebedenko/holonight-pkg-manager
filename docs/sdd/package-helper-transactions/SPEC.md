@@ -83,6 +83,7 @@ In scope:
 - Two consecutive `PreparePlan` calls for the same request return different plan IDs, each 32 lowercase hexadecimal characters.
 
 ### REQ-F-002: Preview content [E]
+*Amended 2026-12-26 by `docs/sdd/install-provider-choice/SPEC.md` (REQ-C-002): the interface also offers `GetPlanTotals` (REQ-F-008..010, REQ-F-027, protocol version 6), which returns the download total and the installed-size change of a prepared plan; the preview itself is unchanged. Expired totals queries leave the plan untouched for normal cleanup (REQ-F-027).*
 **Statement:** When `PreparePlan` succeeds, the helper shall return a preview that lists every explicit target, every dependency or orphan the plan changes, the action, old version and new version for each, the repository for each install, the hooks that will run, and the plan's expiry time. The hook list shall contain every hook whose package trigger matches the plan and, marked as conditional, every hook whose file trigger cannot be excluded before the packages are downloaded. The hook list is a preview and not the authority for which hooks libalpm runs (REQ-F-062).
 **Acceptance criteria:**
 - A fixture install of `app`, which depends on the uninstalled `lib`, previews exactly `app` and `lib`, each with its repository name, and no other package.
@@ -178,6 +179,7 @@ In scope:
 - Three requests (zero names, 65 names, a duplicate) each return `InvalidArgument` and create no plan.
 
 ### REQ-F-016: Unknown action or option [X]
+*Amended 2026-12-26 by `docs/sdd/install-provider-choice/SPEC.md` (REQ-C-002): the key `providers` (`a{ss}`, subject to chosen package) is recognised for `install` only (REQ-F-001, REQ-F-006); every other key, and `providers` for another action, is still `InvalidArgument`.*
 **Statement:** If the action is neither `install` nor `remove`, or the options map contains any key, then the helper shall return `InvalidArgument`. No option key is recognised in this version.
 **Acceptance criteria:**
 - The action `upgrade` returns `InvalidArgument`.
@@ -230,6 +232,7 @@ In scope:
 - Installing one current package together with one new package previews only the new package.
 
 ### REQ-F-024: Decisions are refused, not guessed [X]
+*Amended 2026-12-26 by `docs/sdd/install-provider-choice/SPEC.md` (REQ-C-002): a provider question of an install is answered by the caller's `providers` entry for its subject when it names one of the candidates (REQ-F-002); an unanswered one is still `NeedsDecision` with a `Provider` choice (REQ-F-003). Conflict and replace decisions are unchanged.*
 **Statement:** If resolution requires a choice (a dependency with several providers, a conflict whose resolution requires removing an installed package, or a sync package that replaces an installed package), then the helper shall detect the choice while preparing the transaction, discard the prepared transaction, fail `PreparePlan` (and any re-resolution) with `NeedsDecision` naming the choice kind and its candidates, and shall create no plan. libalpm applies `replaces` only during a system upgrade and raises no question for an install, so the helper itself detects a replacement: after the prepare step it matches the `replaces` entries of every added package against the local database and reports a match as a `replace` choice.
 **Acceptance criteria:**
 - A fixture with two providers for one dependency returns `NeedsDecision` listing both providers, and the first provider is not installed.
@@ -368,6 +371,7 @@ In scope:
 ### 6. Plan equality, re-resolution and execution
 
 ### REQ-F-043: Plan equality [U]
+*Amended by `docs/sdd/install-provider-choice/SPEC.md` (REQ-F-004). An install also requires equal candidate package names per answered subject, independent of order. A membership change causes `PlanChanged` before commit.*
 **Statement:** The helper shall treat two plans as equal only when they have the same action, the same set of (name, new version, repository) for every install target and dependency install (without regard to whether a package is a target or a dependency), the same set of (name, installed version) for every removal and orphan (a removal that becomes an orphan is a change), the same ordered hook list compared by (name, conditional flag), and no refusal condition applying to either plan. Download sizes and mirror URLs shall not take part in equality.
 **Acceptance criteria:**
 - A unit test shows that changing only a mirror URL or a download size leaves two plans equal.
@@ -434,6 +438,7 @@ In scope:
 - A test hook injects an error carrying a unique marker string; the marker appears in the journal capture and does not appear in any D-Bus reply.
 
 ### REQ-F-053: Questions take the safe default [E]
+*Amended 2026-12-26 by `docs/sdd/install-provider-choice/SPEC.md` (REQ-C-002): a provider question with a valid `providers` answer is answered with that candidate's index (REQ-F-002) and journalled with the subject and the chosen name; every other question keeps the answer below.*
 **Statement:** When libalpm raises a question, the helper shall answer it without blocking and without involving the caller, journal the question type, and act as follows. During `PreparePlan` and re-resolution, a provider, replace or conflict question is recorded and answered with a non-acting answer, the prepared transaction is discarded, and the request fails with `NeedsDecision` (REQ-F-024); an ignored-package question fails with `PackageIgnored`; a skip-unresolvable question fails with `PackageNotFound`. During `Execute`, a decision question that is raised before the commit point fails the run with `NeedsDecision`, a corrupted-package question follows REQ-F-055, and an import-key question follows REQ-F-054.
 **Acceptance criteria:**
 - A conflict-removal question raised while preparing is answered "no", the journal names the question type, and `PreparePlan` returns `NeedsDecision` with no plan.

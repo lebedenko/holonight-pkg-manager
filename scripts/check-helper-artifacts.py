@@ -103,8 +103,11 @@ def check(root: Path) -> list[str]:
                 fail("A-001", INTERFACE_XML, f"interface {interface} not declared (found {interfaces})")
             methods = {element.get("name") for element in tree.iter("method")}
             # system-upgrade REQ-F-072: exactly these methods, so no standalone refresh can be added unnoticed.
-            # Local-package design 5.2 adds PrepareLocalPlan (ProtocolVersion 4); version 5 adds no member.
-            expected_methods = {"PreparePlan", "PrepareUpgrade", "PrepareLocalPlan", "Execute", "Cancel"}
+            # Local-package design 5.2 adds PrepareLocalPlan (ProtocolVersion 4); version 5 adds no member;
+            # install-provider-choice adds the read-only GetPlanTotals (ProtocolVersion 6).
+            expected_methods = {
+                "PreparePlan", "PrepareUpgrade", "PrepareLocalPlan", "Execute", "Cancel", "GetPlanTotals"
+            }
             if methods != expected_methods:
                 fail("A-001", INTERFACE_XML, f"methods must be exactly {sorted(expected_methods)}, found {sorted(methods)}")
             signals = {element.get("name") for element in tree.iter("signal")}
@@ -120,6 +123,9 @@ def check(root: Path) -> list[str]:
                 if method.get("name") == "Execute":
                     if len(inputs) != 1 or inputs[0].get("type") != "s":
                         fail("A-001", INTERFACE_XML, "Execute must take exactly one input of type s")
+                if method.get("name") == "GetPlanTotals":
+                    if [(arg.get("name"), arg.get("type")) for arg in inputs] != [("plan_id", "s")]:
+                        fail("A-001", INTERFACE_XML, "GetPlanTotals must take exactly one input: plan_id s")
                 if method.get("name") == "PrepareUpgrade":
                     if [(arg.get("name"), arg.get("type")) for arg in inputs] != [("options", "a{sv}")]:
                         fail("A-001", INTERFACE_XML, "PrepareUpgrade must take exactly one input: options a{sv}")

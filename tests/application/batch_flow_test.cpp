@@ -30,6 +30,7 @@ using holonight_packages_domain::InstallReason;
 using holonight_packages_domain::MemberState;
 using holonight_packages_domain::MemberSummary;
 using holonight_packages_domain::MissingDependency;
+using holonight_packages_domain::NeedsDecisionChoice;
 using holonight_packages_domain::PipelineFailure;
 using holonight_packages_domain::PlanAction;
 using holonight_packages_domain::TransactionErrorCode;
@@ -416,6 +417,39 @@ TEST_P(PlanAEndTest, ANotSucceededPlanAEndsTheBatchAndKeepsApprovals) {
 INSTANTIATE_TEST_SUITE_P(DeniedAndFailed, PlanAEndTest,
                          ::testing::Values(HelperPlanEnd::NotAuthorized, HelperPlanEnd::Failed,
                                            HelperPlanEnd::Refused));
+
+// install-provider-choice T-027 (REQ-C-001): a provider question ends plan (a) of a batch like any refusal.
+TEST_F(BatchFlowTest, ProviderOnlyNeedsDecisionIsRefusedWithoutProviders) {
+  reviewing({member("one", MemberState::Pending)});
+  flow.approve();
+  deliver();
+  batches.continue_replies.emplace_back(BatchContinueReply{
+      .result = {},
+      .missing = {MissingDependency{.name = "cmake", .members = {"one"}}},
+  });
+  flow.continueAfterSummary();
+  deliver();
+  helper.finish(HelperPlanEnd::Refused, TransactionFailure{
+                                            .code = TransactionErrorCode::NeedsDecision,
+                                            .names = {},
+                                            .choices =
+                                                {
+                                                    {
+                                                        .kind = NeedsDecisionChoice::Kind::Provider,
+                                                        .subject = "cmake-backend",
+                                                        .candidates = {"a", "b"},
+                                                    },
+                                                },
+                                        });
+  deliver();
+  EXPECT_EQ(flow.state(), State::Ended);
+  EXPECT_EQ(flow.notice(), Notice::DependenciesFailed);
+  EXPECT_EQ(batches.callsStartingWith("StartBuilds"), 0U);
+  ASSERT_FALSE(helper.calls.empty());
+  for (const auto& call : helper.calls) {
+    EXPECT_TRUE(call.request.providers.empty());
+  }
+}
 
 TEST_F(BatchFlowTest, ADeclinedPlanAEndsTheBatchAsDeclined) {
   reviewing({member("one", MemberState::Pending)});

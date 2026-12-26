@@ -53,7 +53,8 @@ class BatchDocsTest(unittest.TestCase):
 
     def test_TheHelperReadmeStatesVersion5AndNoNetwork(self):
         text = document("apps/helper/README.md")
-        for phrase in ("protocolversion 5", "(now 5)", "the batch update of aur packages", "no network access"):
+        # install-provider-choice moved the current version to 6; version 5 is still described.
+        for phrase in ("protocolversion 5", "(now 6)", "the batch update of aur packages", "no network access"):
             self.assertIn(phrase, text)
 
     def test_TheUserGuideHasTheBatchSectionAndItsState(self):

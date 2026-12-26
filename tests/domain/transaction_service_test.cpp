@@ -1,6 +1,7 @@
 #include "holonight_packages_domain/transaction_service.h"
 
 #include <gtest/gtest.h>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -37,6 +38,16 @@ class PortOnlyDouble final : public TransactionService {
 
   ProgressHandler handler_;
 };
+
+// install-provider-choice T-019: an adapter that does not offer GetPlanTotals answers HelperUnavailable.
+TEST(TransactionServicePort, DefaultPlanTotalsIsHelperUnavailable) {
+  PortOnlyDouble service;
+  std::optional<TotalsReply> totals;
+  service.planTotals("plan-1", [&](TotalsReply reply) { totals = std::move(reply); });
+  ASSERT_TRUE(totals.has_value());
+  ASSERT_FALSE(totals->has_value());
+  EXPECT_EQ(totals->error().kind, ServiceError::Kind::HelperUnavailable);
+}
 
 TEST(TransactionServicePort, DoubleDrivesAllFourCalls) {
   PortOnlyDouble service;

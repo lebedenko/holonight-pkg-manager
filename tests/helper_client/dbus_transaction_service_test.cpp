@@ -1,8 +1,10 @@
 #include "DBusTransactionService.h"
 #include "helper_bus_fixture.h"
 
+#include <QDBusArgument>
 #include <QElapsedTimer>
 #include <QFile>
+#include <QMap>
 #include <QSet>
 #include <QTemporaryDir>
 #include <QTimer>
@@ -749,6 +751,90 @@ TEST_F(DBusTransactionServiceTest, OlderHelperPlanAHasNoOption) {
       [&](PrepareReply reply) { removed.reply = std::move(reply); });
   ASSERT_TRUE(waitFor([&] { return removed.done(); }));
   EXPECT_TRUE(optionsOf(fake.argumentsOf(QStringLiteral("PreparePlan")).back(), 2).isEmpty());
+}
+
+// ---- install-provider-choice T-018: providers as a{ss}, and GetPlanTotals ----
+
+TEST_F(DBusTransactionServiceTest, ProvidersArriveAsAnAOfSS) {
+  FakeHelperObject& fake = startFakeHelper();
+  fake.setProtocolVersion(6);
+  fake.script(QStringLiteral("PreparePlan"), {.mode = Mode::Immediate, .delay_ms = 0, .reply = preparedReply()});
+  const auto service = makeService();
+  Captured<PrepareReply> prepared;
+  service->preparePlan(
+      PlanRequest{
+          .action = PlanAction::Install,
+          .names = {"okular"},
+          .providers = {{"qt6-multimedia-backend", "qt6-multimedia-gstreamer"}},
+      },
+      [&](PrepareReply reply) { prepared.reply = std::move(reply); });
+  ASSERT_TRUE(waitFor([&] { return prepared.done(); }));
+  ASSERT_TRUE(prepared.reply->has_value());
+  EXPECT_TRUE(fake.rejected().isEmpty());
+  const QVariantMap options = optionsOf(fake.argumentsOf(QStringLiteral("PreparePlan")).front(), 2);
+  ASSERT_EQ(options.size(), 1);
+  const QVariant providers = options.value(QStringLiteral("providers"));
+  ASSERT_EQ(providers.metaType(), QMetaType::fromType<QDBusArgument>());
+  const auto argument = providers.value<QDBusArgument>();
+  EXPECT_EQ(argument.currentSignature(), QStringLiteral("a{ss}"));
+  QMap<QString, QString> entries;
+  argument >> entries;
+  EXPECT_EQ(entries.value(QStringLiteral("qt6-multimedia-backend")), QStringLiteral("qt6-multimedia-gstreamer"));
+
+  // An install without answers and a remove with answers send no providers key.
+  fake.script(QStringLiteral("PreparePlan"), {.mode = Mode::Immediate, .delay_ms = 0, .reply = preparedReply()});
+  Captured<PrepareReply> removed;
+  service->preparePlan(PlanRequest{.action = PlanAction::Remove, .names = {"okular"}, .providers = {{"a", "b"}}},
+                       [&](PrepareReply reply) { removed.reply = std::move(reply); });
+  ASSERT_TRUE(waitFor([&] { return removed.done(); }));
+  EXPECT_TRUE(optionsOf(fake.argumentsOf(QStringLiteral("PreparePlan")).back(), 2).isEmpty());
+}
+
+TEST_F(DBusTransactionServiceTest, TotalsComeFromTheHelperForThePlanId) {
+  FakeHelperObject& fake = startFakeHelper();
+  fake.setProtocolVersion(6);
+  const QVariantList reply{
+      QVariant::fromValue(helper_wire::StatusWire{}),
+      QVariant::fromValue(qulonglong{4096}),
+      QVariant::fromValue(qlonglong{-512}),
+  };
+  fake.script(QStringLiteral("GetPlanTotals"), {.mode = Mode::Immediate, .delay_ms = 0, .reply = reply});
+  const auto service = makeService();
+  Captured<TotalsReply> totals;
+  service->planTotals("plan-1", [&](TotalsReply reply) { totals.reply = std::move(reply); });
+  ASSERT_TRUE(waitFor([&] { return totals.done(); }));
+  ASSERT_TRUE(totals.reply->has_value()) << static_cast<int>(totals.reply->error().kind);
+  EXPECT_EQ((*totals.reply)->download_bytes, 4096U);
+  EXPECT_EQ((*totals.reply)->installed_size_change, -512);
+  EXPECT_TRUE(fake.rejected().isEmpty());
+  ASSERT_EQ(fake.argumentsOf(QStringLiteral("GetPlanTotals")).size(), 1);
+  EXPECT_EQ(fake.argumentsOf(QStringLiteral("GetPlanTotals")).front().at(0).toString(), QStringLiteral("plan-1"));
+}
+
+TEST_F(DBusTransactionServiceCalls, TotalsOfAMissingHelperAreHelperUnavailable) {
+  const auto service = makeService();
+  std::optional<TotalsReply> totals;
+  service->planTotals("plan-1", [&](TotalsReply reply) { totals = std::move(reply); });
+  ASSERT_TRUE(waitFor([&] { return totals.has_value(); }));
+  ASSERT_FALSE(totals->has_value());
+  EXPECT_EQ(totals->error().kind, ServiceError::Kind::HelperUnavailable);
+}
+
+TEST_F(DBusTransactionServiceTest, AVersionFiveHelperAnswersTotalsWithAnError) {
+  FakeHelperObject& fake = startFakeHelper();
+  fake.setProtocolVersion(5);
+  fake.forgetMethod(QStringLiteral("GetPlanTotals"));
+  const auto service = makeService();
+  Captured<VersionReply> version;
+  service->queryProtocolVersion(ProbeMode::NoAutoStart, [&](VersionReply reply) { version.reply = reply; });
+  ASSERT_TRUE(waitFor([&] { return version.done(); }));
+  ASSERT_TRUE(version.reply->has_value());
+  EXPECT_EQ(**version.reply, 5U);
+  Captured<TotalsReply> totals;
+  service->planTotals("plan-1", [&](TotalsReply reply) { totals.reply = std::move(reply); });
+  ASSERT_TRUE(waitFor([&] { return totals.done(); }));
+  ASSERT_FALSE(totals.reply->has_value());
+  EXPECT_EQ(totals.reply->error().kind, ServiceError::Kind::Rejected);
 }
 
 TEST_F(DBusTransactionServiceTest, PlanBSendsDescriptorsAndNoPath) {

@@ -101,12 +101,13 @@ TEST(TransactionErrorTest, RefusalOrderMatchesRequirementThirty) {
   EXPECT_EQ(one[4], TransactionErrorCode::InsecureSigLevel);
   EXPECT_EQ(one[5], TransactionErrorCode::ProtectedPackage);
   EXPECT_EQ(one[6], TransactionErrorCode::BreaksDependents);
-  ASSERT_EQ(two.size(), 5U);
+  ASSERT_EQ(two.size(), 6U);
   EXPECT_EQ(two[0], TransactionErrorCode::PackageNotFound);
-  EXPECT_EQ(two[1], TransactionErrorCode::NeedsDecision);
-  EXPECT_EQ(two[2], TransactionErrorCode::ProtectedPackage);
-  EXPECT_EQ(two[3], TransactionErrorCode::PartialUpgradeRequired);
-  EXPECT_EQ(two[4], TransactionErrorCode::NothingToDo);
+  EXPECT_EQ(two[1], TransactionErrorCode::InvalidArgument);  // install-provider-choice REQ-F-006 (e), (f)
+  EXPECT_EQ(two[2], TransactionErrorCode::NeedsDecision);
+  EXPECT_EQ(two[3], TransactionErrorCode::ProtectedPackage);
+  EXPECT_EQ(two[4], TransactionErrorCode::PartialUpgradeRequired);
+  EXPECT_EQ(two[5], TransactionErrorCode::NothingToDo);
 }
 
 TEST(TransactionErrorTest, EnvironmentAndServiceCodesAreNotInTheRefusalOrder) {

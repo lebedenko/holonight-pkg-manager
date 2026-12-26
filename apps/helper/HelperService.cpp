@@ -4,22 +4,48 @@
 #include "HelperIdentity.h"
 #include "WireTypes.h"
 
+#include <QDBusArgument>
+#include <QMap>
 #include <QMetaObject>
 
 #include <fcntl.h>
+#include <map>
+#include <optional>
+#include <string>
 
 namespace holonight_helper {
 namespace {
 
-// A string variant keeps its value; any other type keeps only the key, which validation then refuses.
+// A string variant keeps its value and an a{ss} its entries; any other type keeps only the key, which validation then
+// refuses.
+// An a{ss} inside the variant of an a{sv} arrives as a QDBusArgument; anything else is not a map
+// (install-provider-choice REQ-F-006 (b)).
+std::optional<std::map<std::string, std::string>> stringMapOf(const QVariant& value) {
+  if (value.typeId() != qMetaTypeId<QDBusArgument>()) {
+    return std::nullopt;
+  }
+  const auto argument = value.value<QDBusArgument>();
+  if (argument.currentSignature() != QLatin1String("a{ss}")) {
+    return std::nullopt;
+  }
+  QMap<QString, QString> entries;
+  argument >> entries;
+  std::map<std::string, std::string> result;
+  for (auto it = entries.cbegin(); it != entries.cend(); ++it) {
+    result.emplace(it.key().toStdString(), it.value().toStdString());
+  }
+  return result;
+}
+
 std::vector<holonight_packages_domain::PlanOption> toPlanOptions(const QVariantMap& options) {
   std::vector<holonight_packages_domain::PlanOption> result;
   result.reserve(static_cast<std::size_t>(options.size()));
   for (auto it = options.cbegin(); it != options.cend(); ++it) {
-    holonight_packages_domain::PlanOption option{.key = it.key().toStdString(), .value = std::nullopt};
+    holonight_packages_domain::PlanOption option{.key = it.key().toStdString(), .value = std::nullopt, .map = {}};
     if (it.value().typeId() == QMetaType::QString) {
       option.value = it.value().toString().toStdString();
     }
+    option.map = stringMapOf(it.value());
     result.push_back(std::move(option));
   }
   return result;
@@ -191,6 +217,16 @@ void HelperService::execute(const QDBusMessage& message, const QString& planId) 
 void HelperService::cancel(const QDBusMessage& message, const QString& planId) {
   const auto result = plans_->cancel(message.service().toStdString(), planId.toStdString());
   reply(message, {QVariant::fromValue(result ? okStatus() : toWire(result.error()))});
+}
+
+void HelperService::planTotals(const QDBusMessage& message, const QString& planId) {
+  const auto result = plans_->planTotals(message.service().toStdString(), planId.toStdString());
+  const QVariantList arguments{
+      QVariant::fromValue(result ? okStatus() : toWire(result.error())),
+      QVariant::fromValue(qulonglong{result ? result->download_bytes : 0}),
+      QVariant::fromValue(qlonglong{result ? result->installed_size_change : 0}),
+  };
+  reply(message, arguments);
 }
 
 void HelperService::sendExecutionFacts(const QString& owner, const helper_wire::ExecutionFactsWire& facts) {

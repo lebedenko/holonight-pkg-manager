@@ -2,6 +2,7 @@
 
 #include <gmock/gmock.h>
 #include <gtest/gtest.h>
+#include <map>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -115,6 +116,90 @@ TEST(ValidateRequestTest, UnknownOptionKeyIsRefusedEvenBesideTheReason) {
   ASSERT_FALSE(request.has_value());
   EXPECT_EQ(request.error().code, TransactionErrorCode::InvalidArgument);
   EXPECT_THAT(request.error().names, ElementsAre("overwrite?"));
+}
+
+// ---- install-provider-choice REQ-F-001, REQ-F-006 (a) to (d): the providers option ----
+
+PlanOption providers(std::map<std::string, std::string> entries) {
+  return PlanOption{.key = "providers", .value = std::nullopt, .map = std::move(entries)};
+}
+
+TEST(ValidateRequestTest, ProvidersWithInstallReasonIsAccepted) {
+  const std::vector<PlanOption> options{
+      PlanOption{.key = "install_reason", .value = "dependency", .map = std::nullopt},
+      providers({{"qt6-multimedia-backend", "qt6-multimedia-gstreamer"}}),
+  };
+  const auto request = validateRequest("install", {"okular"}, options);
+  ASSERT_TRUE(request.has_value());
+  EXPECT_EQ(request->reason, InstallReason::Dependency);
+  EXPECT_EQ(request->providers,
+            (std::map<std::string, std::string>{{"qt6-multimedia-backend", "qt6-multimedia-gstreamer"}}));
+}
+
+TEST(ValidateRequestTest, ProvidersIsRefusedForRemove) {
+  const auto request = validateRequest("remove", {"okular"}, {providers({{"backend", "one"}})});
+  ASSERT_FALSE(request.has_value());
+  EXPECT_EQ(request.error().code, TransactionErrorCode::InvalidArgument);
+  EXPECT_THAT(request.error().names, ElementsAre("providers"));
+}
+
+TEST(ValidateRequestTest, ProvidersMustBeAMap) {
+  for (const std::optional<std::string>& value : {
+           std::optional<std::string>("backend=one"),
+           std::optional<std::string>(),
+       }) {
+    const auto request =
+        validateRequest("install", {"okular"}, {PlanOption{.key = "providers", .value = value, .map = std::nullopt}});
+    ASSERT_FALSE(request.has_value());
+    EXPECT_THAT(request.error().names, ElementsAre("providers"));
+  }
+}
+
+TEST(ValidateRequestTest, ProvidersOver32EntriesIsRefused) {
+  std::map<std::string, std::string> entries;
+  for (int index = 0; index < 32; ++index) {
+    entries.emplace("dep" + std::to_string(index), "pkg" + std::to_string(index));
+  }
+  const auto accepted = validateRequest("install", {"app"}, {providers(entries)});
+  ASSERT_TRUE(accepted.has_value());
+  EXPECT_EQ(accepted->providers.size(), 32U);
+
+  entries.emplace("dep32", "pkg32");
+  const auto refused = validateRequest("install", {"app"}, {providers(entries)});
+  ASSERT_FALSE(refused.has_value());
+  EXPECT_EQ(refused.error().code, TransactionErrorCode::InvalidArgument);
+  EXPECT_THAT(refused.error().names, ElementsAre("providers"));
+}
+
+TEST(ValidateRequestTest, ProvidersEmptyOrInvalidNameIsRefused) {
+  const auto emptyKey = validateRequest("install", {"app"}, {providers({{"", "one"}})});
+  ASSERT_FALSE(emptyKey.has_value());
+  EXPECT_THAT(emptyKey.error().names, ElementsAre(""));
+
+  const auto emptyValue = validateRequest("install", {"app"}, {providers({{"backend", ""}})});
+  ASSERT_FALSE(emptyValue.has_value());
+  EXPECT_THAT(emptyValue.error().names, ElementsAre(""));
+
+  const auto badValue = validateRequest("install", {"app"}, {providers({{"backend", "../evil"}})});
+  ASSERT_FALSE(badValue.has_value());
+  EXPECT_THAT(badValue.error().names, ElementsAre("../evil"));
+
+  const auto badKey = validateRequest("install", {"app"}, {providers({{"Backend\n", "one"}})});
+  ASSERT_FALSE(badKey.has_value());
+  EXPECT_THAT(badKey.error().names, ElementsAre("Backend?"));
+}
+
+TEST(ValidateRequestTest, ARepeatedProvidersOptionIsRefused) {
+  const auto request =
+      validateRequest("install", {"app"}, {providers({{"backend", "one"}}), providers({{"backend", "two"}})});
+  ASSERT_FALSE(request.has_value());
+  EXPECT_THAT(request.error().names, ElementsAre("providers"));
+}
+
+TEST(ValidateRequestTest, NoProvidersOptionLeavesTheMapEmpty) {
+  const auto request = validateRequest("install", {"app"}, {});
+  ASSERT_TRUE(request.has_value());
+  EXPECT_THAT(request->providers, IsEmpty());
 }
 
 // ---- aur-build-workflow REQ-F-050, REQ-F-066: PrepareLocalPlan arguments ----

@@ -61,6 +61,23 @@ TEST_F(PlanStoreTest, AgeBoundaryIsExactlyThreeHundredSecondsInclusive) {
   EXPECT_EQ(store.find(plan_id, alice).kind, PlanLookup::Kind::Expired);
 }
 
+TEST_F(PlanStoreTest, LookupReportsExpiryWithoutDiscarding) {
+  int discarded = 0;
+  store.setDiscardObserver([&](const StoredPlan&) { ++discarded; });
+  const auto plan_id = add(alice);
+  clock.advance(300s);
+  EXPECT_EQ(store.lookup(plan_id, alice).kind, PlanLookup::Kind::Found);
+  clock.advance(1s);
+  EXPECT_EQ(store.lookup(plan_id, bob).kind, PlanLookup::Kind::NotFound);
+  for (int i = 0; i < 2; ++i) {
+    EXPECT_EQ(store.lookup(plan_id, alice).kind, PlanLookup::Kind::Expired);
+    EXPECT_EQ(store.size(), 1U);
+    EXPECT_EQ(discarded, 0);
+  }
+  EXPECT_EQ(store.find(plan_id, alice).kind, PlanLookup::Kind::Expired);
+  EXPECT_EQ(discarded, 1);
+}
+
 TEST_F(PlanStoreTest, AnExpiredPlanIsDiscardedAndThenReadsAsNotFound) {
   const PlanId plan_id = add(alice);
   clock.advance(301s);

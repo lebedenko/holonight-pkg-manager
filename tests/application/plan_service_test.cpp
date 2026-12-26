@@ -74,6 +74,7 @@ class PlanServiceTest : public ::testing::Test {
             .download_bytes = 0,
         },
     };
+    plan.totals = holonight_packages_domain::PlanTotals{.download_bytes = 4096, .installed_size_change = -2048};
     engine.resolveResult = plan;
   }
 
@@ -201,6 +202,91 @@ TEST_F(PlanServiceTest, ExpiredPlansReplyPlanExpiredOnceAndThenPlanNotFound) {
   EXPECT_EQ(execute(":1.10", plan_id)->failure.code, TransactionErrorCode::PlanExpired);
   EXPECT_EQ(execute(":1.10", plan_id)->failure.code, TransactionErrorCode::PlanNotFound);
   EXPECT_THAT(authorizer.requests(), ::testing::IsEmpty());
+}
+
+// ---- install-provider-choice T-011: GetPlanTotals answers like Execute and changes nothing ----
+
+TEST_F(PlanServiceTest, TotalsOfTheCallersOwnPlanAreTheResolvedTotals) {
+  const PlanId plan_id = preparedId();
+  const auto totals = service.planTotals(":1.10", plan_id);
+  ASSERT_TRUE(totals.has_value());
+  EXPECT_EQ(totals->download_bytes, 4096U);
+  EXPECT_EQ(totals->installed_size_change, -2048);
+}
+
+TEST_F(PlanServiceTest, UnknownForeignAndExpiredPlansAnswerLikeExecute) {
+  const PlanId plan_id = preparedId();
+  const auto unknown = service.planTotals(":1.10", "00000000000000000000000000000fff");
+  const auto foreign = service.planTotals(":1.11", plan_id);
+  const auto unidentified = service.planTotals(":1.99", plan_id);
+  ASSERT_FALSE(unknown.has_value() || foreign.has_value() || unidentified.has_value());
+  EXPECT_EQ(unknown.error().code, TransactionErrorCode::PlanNotFound);
+  EXPECT_EQ(unknown.error(), foreign.error());
+  EXPECT_EQ(unknown.error(), unidentified.error());
+  clock.advance(301s);
+  const auto expired = service.planTotals(":1.10", plan_id);
+  ASSERT_FALSE(expired.has_value());
+  EXPECT_EQ(expired.error().code, TransactionErrorCode::PlanExpired);
+  EXPECT_THAT(authorizer.requests(), ::testing::IsEmpty());
+  EXPECT_EQ(engine.executeCalls(), 0);
+}
+
+TEST_F(PlanServiceTest, ExpiredTotalsLeaveCleanupToExecute) {
+  const PlanId plan_id = preparedId();
+  clock.advance(301s);
+  int activity = 0;
+  service.setActivityObserver([&] { ++activity; });
+  for (int i = 0; i < 2; ++i) {
+    const auto result = service.planTotals(":1.10", plan_id);
+    ASSERT_FALSE(result);
+    EXPECT_EQ(result.error().code, TransactionErrorCode::PlanExpired);
+    EXPECT_EQ(service.planCount(), 1U);
+    EXPECT_FALSE(service.slotBusy());
+    EXPECT_EQ(activity, 0);
+  }
+  EXPECT_EQ(execute(":1.10", plan_id)->failure.code, TransactionErrorCode::PlanExpired);
+  EXPECT_EQ(service.planCount(), 0U);
+}
+
+TEST_F(PlanServiceTest, RepeatedTotalsDoNotExtendExpiry) {
+  const PlanId plan_id = preparedId();
+  for (int call = 0; call < 3; ++call) {  // at 0 s, 100 s and 200 s
+    ASSERT_TRUE(service.planTotals(":1.10", plan_id).has_value());
+    clock.advance(call < 2 ? 100s : 99s);
+  }  // now 299 s: one second before the expiry
+  ASSERT_TRUE(service.planTotals(":1.10", plan_id).has_value());
+  clock.advance(2s);  // past the original 300 s
+  EXPECT_EQ(execute(":1.10", plan_id)->failure.code, TransactionErrorCode::PlanExpired);
+}
+
+TEST_F(PlanServiceTest, TotalsDoNotChangePlanCountOrBusy) {
+  const PlanId plan_id = preparedId();
+  const auto count = service.planCount();
+  ASSERT_TRUE(service.planTotals(":1.10", plan_id).has_value());
+  ASSERT_FALSE(service.planTotals(":1.11", plan_id).has_value());
+  EXPECT_EQ(service.planCount(), count);
+  EXPECT_FALSE(service.slotBusy());
+  EXPECT_EQ(execute(":1.10", plan_id)->outcome, ExecutionOutcome::Succeeded);  // the plan is still executable
+}
+
+TEST_F(PlanServiceTest, TotalsAnswerWhileAnotherPlanExecutes) {
+  const PlanId running = preparedId();
+  const PlanId waiting = preparedId(":1.11");
+  runner.deferred = true;
+  std::optional<ExecutionResult> first;
+  service.execute(":1.10", running, [&first](ExecutionResult outcome) { first = std::move(outcome); });
+  ASSERT_TRUE(service.slotBusy());
+  EXPECT_TRUE(service.planTotals(":1.11", waiting).has_value());
+  runner.runPending();
+  EXPECT_TRUE(first.has_value());
+}
+
+TEST_F(PlanServiceTest, APlanWithoutTotalsIsInvalidArgument) {
+  engine.resolveResult->totals.reset();
+  const PlanId plan_id = preparedId();
+  const auto totals = service.planTotals(":1.10", plan_id);
+  ASSERT_FALSE(totals.has_value());
+  EXPECT_EQ(totals.error().code, TransactionErrorCode::InvalidArgument);
 }
 
 // transaction-history REQ-F-001: the uid for the pacman log tag is the plan owner's bus connection uid.

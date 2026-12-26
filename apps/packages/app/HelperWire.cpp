@@ -296,6 +296,28 @@ holonight_packages_domain::CancelReply decodeCancelReply(const QDBusMessage& rep
   return {};
 }
 
+holonight_packages_domain::TotalsReply decodeTotalsReply(const QDBusMessage& reply) {
+  if (reply.type() == QDBusMessage::ErrorMessage) {
+    return std::unexpected(classifyBusError(QDBusError(reply)));
+  }
+  // t and x demarshal to qulonglong and qlonglong; any other type is a reply of another shape.
+  if (!replyIsUsable(reply, 3) || reply.arguments().at(1).typeId() != QMetaType::ULongLong ||
+      reply.arguments().at(2).typeId() != QMetaType::LongLong) {
+    return std::unexpected(noReply());
+  }
+  StatusWire status;
+  if (!extract(reply.arguments().at(0), kStatusSignature, status)) {
+    return std::unexpected(noReply());
+  }
+  if (!status.code.isEmpty()) {
+    return std::unexpected(refusal(status));
+  }
+  return holonight_packages_domain::PlanTotals{
+      .download_bytes = reply.arguments().at(1).toULongLong(),
+      .installed_size_change = reply.arguments().at(2).toLongLong(),
+  };
+}
+
 std::optional<holonight_packages_domain::ProgressUpdate> decodeProgress(const QString& phase, uint current, uint total,
                                                                         const QString& item) {
   const auto parsed = holonight_packages_domain::parseProgressPhase(s(phase));

@@ -39,7 +39,10 @@
 
 #include <gmock/gmock.h>
 #include <gtest/gtest.h>
+#include <map>
 #include <memory>
+#include <string>
+#include <string_view>
 #include <vector>
 
 namespace {
@@ -115,6 +118,15 @@ QQuickItem* visualObject(QQuickItem& item, const QString& name) {
     }
   }
   return nullptr;
+}
+
+void collectObjects(QQuickItem& item, const QString& name, QList<QQuickItem*>& found) {
+  if (item.objectName() == name) {
+    found.push_back(&item);
+  }
+  for (auto* child : item.childItems()) {
+    collectObjects(*child, name, found);
+  }
 }
 
 int countObjects(QQuickItem& item, const QString& name) {
@@ -375,6 +387,135 @@ TEST_F(RuntimeTransactionDialogs, EachRefusalOffersTheRightActions) {  // comple
     controller_->dismiss();
     settle();
   }
+}
+
+// ---- install-provider-choice T-029, T-030: the choice page and the totals lines, in both styles ----
+
+FakeTransactionService::PrepareReply providerQuestions() {
+  using Kind = NeedsDecisionChoice::Kind;
+  return std::unexpected(ServiceError{
+      .kind = ServiceError::Kind::Refused,
+      .failure =
+          TransactionFailure{
+              .code = TransactionErrorCode::NeedsDecision,
+              .names = {},
+              .choices =
+                  {
+                      {
+                          .kind = Kind::Provider,
+                          .subject = "vim-backend",
+                          .candidates = {"vim", "vim-other"},
+                      },
+                      {
+                          .kind = Kind::Provider,
+                          .subject = "pager",
+                          .candidates = {"less", "most"},
+                      },
+                  },
+          },
+  });
+}
+
+TEST_F(RuntimeTransactionDialogs, SequentialChoicePagesPreselectFirstCandidate) {
+  controller_->setCandidateLookup([this](std::string_view name) { return explore_->findPackage(name); });
+  service_.setVersion(std::uint32_t{6});
+  ASSERT_TRUE(controller_->requestInstall(QStringLiteral("vim")));
+  ASSERT_TRUE(service_.completePrepare(providerQuestions()));
+  service_.completeProbes();
+  settle();
+  ASSERT_EQ(controller_->state(), State::ChoosingProvider);
+  ASSERT_NE(find("transactionProviderGroups"), nullptr);
+  EXPECT_EQ(find("transactionProviderGroups")->property("count").toInt(), 1);
+  EXPECT_TRUE(visible("transactionContinueButton"));
+  EXPECT_TRUE(visible("transactionCancelButton"));
+  EXPECT_FALSE(visible("transactionConfirmButton"));
+
+  QList<QQuickItem*> options;
+  const bool all = QTest::qWaitFor(
+      [&] {
+        options.clear();
+        collectObjects(*view_.contentItem(), QStringLiteral("transactionProviderOption"), options);
+        return options.size() == 2;
+      },
+      3000);
+  auto* groups = find("transactionProviderGroups");
+  ASSERT_TRUE(all) << "found " << options.size() << ", list height " << groups->height() << ", content "
+                   << groups->property("contentHeight").toDouble() << ", dialog height "
+                   << find("transactionPages")->height();
+  QStringList checked;
+  for (auto* option : options) {
+    if (option->property("checked").toBool()) {
+      checked.push_back(option->property("text").toString());
+    }
+  }
+  EXPECT_EQ(checked, QStringList{QStringLiteral("vim")});
+  // Only the candidate the catalog lists has a detail line.
+  QList<QQuickItem*> details;
+  collectObjects(*view_.contentItem(), QStringLiteral("transactionProviderDetail"), details);
+  int shown = 0;
+  for (auto* detail : details) {
+    shown += detail->isVisible() ? 1 : 0;
+  }
+  EXPECT_EQ(shown, 1);
+
+  ASSERT_TRUE(QMetaObject::invokeMethod(find("transactionContinueButton"), "clicked"));
+  settle();
+  ASSERT_EQ(service_.prepareCalls(), 2U);
+  EXPECT_EQ(service_.calls().back().request.providers, (std::map<std::string, std::string>{{"vim-backend", "vim"}}));
+  auto pager = providerQuestions();
+  auto& choices = pager.error().failure.choices;
+  choices.erase(choices.begin());
+  ASSERT_TRUE(service_.completePrepare(std::move(pager)));
+  service_.completeProbes();
+  settle();
+  ASSERT_EQ(controller_->state(), State::ChoosingProvider);
+  options.clear();
+  collectObjects(*view_.contentItem(), QStringLiteral("transactionProviderOption"), options);
+  ASSERT_EQ(options.size(), 2);
+  for (auto* option : options) {
+    EXPECT_EQ(option->property("checked").toBool(), option->property("text").toString() == QStringLiteral("less"));
+  }
+  // Picking the second pager and pressing Continue sends both picks (the signal, not the pointer).
+  for (auto* option : options) {
+    if (option->property("text").toString() == QStringLiteral("most")) {
+      ASSERT_TRUE(QMetaObject::invokeMethod(option, "clicked"));
+    }
+  }
+  settle();
+  ASSERT_TRUE(QMetaObject::invokeMethod(find("transactionContinueButton"), "clicked"));
+  settle();
+  ASSERT_EQ(service_.prepareCalls(), 3U);
+  const std::map<std::string, std::string> expected{{"pager", "most"}, {"vim-backend", "vim"}};
+  EXPECT_EQ(service_.calls().back().request.providers, expected);
+  EXPECT_EQ(controller_->state(), State::Preparing);
+}
+
+TEST_F(RuntimeTransactionDialogs, CancelChoiceDismissesWithoutAHelperCall) {
+  service_.setVersion(std::uint32_t{6});
+  ASSERT_TRUE(controller_->requestInstall(QStringLiteral("vim")));
+  ASSERT_TRUE(service_.completePrepare(providerQuestions()));
+  service_.completeProbes();
+  settle();
+  ASSERT_EQ(controller_->state(), State::ChoosingProvider);
+  ASSERT_TRUE(QMetaObject::invokeMethod(find("transactionCancelButton"), "clicked"));
+  settle();
+  EXPECT_EQ(controller_->state(), State::Idle);
+  EXPECT_EQ(service_.prepareCalls(), 1U);
+  EXPECT_EQ(service_.cancelCalls(), 0U);
+  EXPECT_EQ(service_.executeCalls(), 0U);
+}
+
+TEST_F(RuntimeTransactionDialogs, ConfirmShowsBothTotalsLines) {
+  openPreview(installPlan(), false);
+  EXPECT_FALSE(visible("transactionDownload"));  // pending
+  EXPECT_FALSE(visible("transactionDiskUsage"));
+  ASSERT_TRUE(service_.completeTotals(PlanTotals{.download_bytes = 1048576, .installed_size_change = 2048}));
+  settle();
+  EXPECT_TRUE(visible("transactionDownload"));
+  EXPECT_TRUE(visible("transactionDiskUsage"));
+  EXPECT_EQ(text("transactionDownload"), QStringLiteral("Download: ") + QLocale::system().formattedDataSize(1048576));
+  EXPECT_EQ(text("transactionDiskUsage"), QStringLiteral("Disk usage: +") + QLocale::system().formattedDataSize(2048));
+  EXPECT_TRUE(enabled("transactionConfirmButton"));
 }
 
 // ---- system-upgrade T-074: the upgrade dialogs, in both styles -----------------------------------------------------

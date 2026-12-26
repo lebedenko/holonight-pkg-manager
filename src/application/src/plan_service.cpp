@@ -360,6 +360,28 @@ void PlanService::abandonPreparation() {
   terminator_->terminateAfterReply();
 }
 
+std::expected<holonight_packages_domain::PlanTotals, TransactionFailure> PlanService::planTotals(
+    const std::string& unique_name, const PlanId& plan_id) {
+  const auto refusal = [](TransactionErrorCode code) {
+    return std::unexpected(TransactionFailure{.code = code, .names = {}, .choices = {}});
+  };
+  const auto caller = identify(unique_name);
+  if (!caller) {
+    return refusal(TransactionErrorCode::PlanNotFound);
+  }
+  const PlanLookup lookup = store_.lookup(plan_id, *caller);
+  if (lookup.kind == PlanLookup::Kind::Expired) {
+    return refusal(TransactionErrorCode::PlanExpired);
+  }
+  if (lookup.kind == PlanLookup::Kind::NotFound) {
+    return refusal(TransactionErrorCode::PlanNotFound);
+  }
+  if (!lookup.plan->plan.totals) {
+    return refusal(TransactionErrorCode::InvalidArgument);
+  }
+  return *lookup.plan->plan.totals;
+}
+
 void PlanService::execute(const std::string& unique_name, const PlanId& plan_id, ExecuteReply reply) {
   const auto caller = identify(unique_name);
   if (!caller) {

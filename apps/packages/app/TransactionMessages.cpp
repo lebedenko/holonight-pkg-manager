@@ -1,6 +1,7 @@
 #include "TransactionMessages.h"
 
 #include <QCoreApplication>
+#include <QLocale>
 #include <QStringList>
 
 #include <array>
@@ -23,8 +24,8 @@ constexpr std::array<const char*, holonight_packages_domain::kTransactionErrorCo
     QT_TRANSLATE_NOOP("TransactionMessages", "%1 is a protected system package and cannot be changed here."),
     QT_TRANSLATE_NOOP("TransactionMessages", "Removing this would break installed packages: %1. Nothing was changed."),
     QT_TRANSLATE_NOOP("TransactionMessages",
-                      "The change needs a choice (provider, replacement or conflict) that this app does not make. Use "
-                      "pacman for it. Nothing was changed."),
+                      "The change needs a decision that this app does not make. Use pacman for it. Nothing was "
+                      "changed."),
     QT_TRANSLATE_NOOP("TransactionMessages",
                       "This change would upgrade installed packages: %1. Update the system first with "
                       "\u201cUpdate system\u2026\u201d, then install again. Nothing was changed."),
@@ -78,6 +79,19 @@ constexpr const char* kPackageNotFoundRemove =
 constexpr const char* kTransactionFailedEmpty =
     QT_TRANSLATE_NOOP("TransactionMessages", "The transaction failed. Nothing was changed.");
 
+// install-provider-choice DESIGN 8: the forms of a NeedsDecision failure that names its choices.
+constexpr const char* kConflictForm =
+    QT_TRANSLATE_NOOP("TransactionMessages", "%1 conflicts with installed %2. Use pacman for it. Nothing was changed.");
+constexpr const char* kReplaceForm =
+    QT_TRANSLATE_NOOP("TransactionMessages", "%2 replaces installed %1. Use pacman for it. Nothing was changed.");
+constexpr const char* kProviderForm = QT_TRANSLATE_NOOP(
+    "TransactionMessages", "%1 can be provided by more than one package: %2. Use pacman for it. Nothing was changed.");
+constexpr const char* kSeveralForm = QT_TRANSLATE_NOOP(
+    "TransactionMessages", "The change needs several decisions: %1. Use pacman for it. Nothing was changed.");
+constexpr const char* kConflictClause = QT_TRANSLATE_NOOP("TransactionMessages", "%1 conflicts with installed %2");
+constexpr const char* kReplaceClause = QT_TRANSLATE_NOOP("TransactionMessages", "%2 replaces installed %1");
+constexpr const char* kProviderClause = QT_TRANSLATE_NOOP("TransactionMessages", "%1 has several providers (%2)");
+
 constexpr std::array<const char*, kNoteCount> kNoteSource{
     QT_TRANSLATE_NOOP("TransactionMessages", "Done. The packages listed were changed."),
     QT_TRANSLATE_NOOP("TransactionMessages", "Cancelled. Nothing was changed."),
@@ -126,7 +140,45 @@ QString joinNames(const std::vector<std::string>& names) {
   return list.join(QStringLiteral(", "));
 }
 
+QString nameAt(const holonight_packages_domain::NeedsDecisionChoice& choice, std::size_t index) {
+  return index < choice.candidates.size() ? QString::fromStdString(choice.candidates.at(index)) : QString();
+}
+
+// One choice in the words of its form or of its clause. A conflict and a replacement name {first, second} in their
+// candidates; a provider names its subject and every candidate.
+QString choiceText(const holonight_packages_domain::NeedsDecisionChoice& choice, bool clause) {
+  using Kind = holonight_packages_domain::NeedsDecisionChoice::Kind;
+  switch (choice.kind) {
+    case Kind::Conflict:
+      return tr(clause ? kConflictClause : kConflictForm).arg(nameAt(choice, 0), nameAt(choice, 1));
+    case Kind::Replace:
+      return tr(clause ? kReplaceClause : kReplaceForm).arg(nameAt(choice, 0), nameAt(choice, 1));
+    case Kind::Provider:
+      break;
+  }
+  return tr(clause ? kProviderClause : kProviderForm)
+      .arg(QString::fromStdString(choice.subject), joinNames(choice.candidates));
+}
+
 }  // namespace
+
+QString failureText(const holonight_packages_domain::TransactionFailure& failure, PlanAction action,
+                    bool changed_empty) {
+  if (failure.code != TransactionErrorCode::NeedsDecision || failure.choices.empty()) {
+    return failureText(failure.code, failure.names, action, changed_empty);
+  }
+  if (failure.choices.size() == 1) {
+    return choiceText(failure.choices.front(), false);
+  }
+  QStringList clauses;
+  clauses.reserve(static_cast<qsizetype>(failure.choices.size()));
+  for (const auto& choice : failure.choices) {
+    clauses.push_back(choiceText(choice, true));
+  }
+  return tr(kSeveralForm).arg(clauses.join(QStringLiteral("; ")));
+}
+
+QString dataSizeText(qint64 bytes) { return QLocale::system().formattedDataSize(bytes); }
 
 QString failureText(TransactionErrorCode code, const std::vector<std::string>& names, PlanAction action,
                     bool changed_empty) {

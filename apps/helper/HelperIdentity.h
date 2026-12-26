@@ -18,7 +18,8 @@ inline constexpr std::string_view kInstallLocalActionId = "org.holonight.package
 inline constexpr std::string_view kUnitName = "holonight-package-helper.service";
 // 2 adds PrepareUpgrade, the upgrade progress phases and codes; nothing of version 1 changed (system-upgrade
 // REQ-F-073). 3 adds the ExecutionFacts signal; 4 adds PrepareLocalPlan, the install_reason option and three codes
-// (local-package design 5.2).
-inline constexpr unsigned kProtocolVersion = 5;
+// (local-package design 5.2); 5 names the request packages of a refused local plan; 6 adds the PreparePlan option
+// "providers" and the GetPlanTotals method (install-provider-choice REQ-F-011), and changes no existing member.
+inline constexpr unsigned kProtocolVersion = 6;
 
 }  // namespace holonight_helper

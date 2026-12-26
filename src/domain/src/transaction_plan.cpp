@@ -56,8 +56,10 @@ bool samePlan(const ResolvedPlan& left, const ResolvedPlan& right) {
     return left.action == right.action && left.upgrade.has_value() && right.upgrade.has_value() &&
            sameUpgrade(*left.upgrade, *right.upgrade);
   }
-  return left.action == right.action && installKeys(left) == installKeys(right) &&
-         removalKeys(left) == removalKeys(right) && left.hooks == right.hooks;
+  return left.action == right.action &&
+         (left.action != PlanAction::Install || left.provider_candidates == right.provider_candidates) &&
+         installKeys(left) == installKeys(right) && removalKeys(left) == removalKeys(right) &&
+         left.hooks == right.hooks;
 }
 
 }  // namespace holonight_packages_domain

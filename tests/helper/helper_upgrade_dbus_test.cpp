@@ -322,7 +322,9 @@ TEST_F(HelperUpgradeBusTest, TheXmlDeclaresTheFiveMethodsAndTheTenMinuteTimeout)
   EXPECT_TRUE(xml.contains(R"(<method name="PrepareUpgrade">)"));
   EXPECT_TRUE(xml.contains(R"(<arg direction="in" name="options" type="a{sv}"/>)"));
   EXPECT_TRUE(xml.contains("10 minutes"));
-  EXPECT_EQ(xml.count("<method name="), 5);  // version 4 adds PrepareLocalPlan (local-package design 5.2)
+  // Version 4 adds PrepareLocalPlan (local-package design 5.2), version 6 the read-only GetPlanTotals
+  // (install-provider-choice REQ-F-011); the test keeps its name so the historical task lists still find it.
+  EXPECT_EQ(xml.count("<method name="), 6);
 }
 
 // ---- T-050: progress to the owner only, and answers while the work is held ----

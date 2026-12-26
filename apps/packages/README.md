@@ -14,14 +14,28 @@ packages itself: every change is a request to the privileged `holonight-package-
 
 1. The user activates Install or Remove. The GUI calls `PreparePlan(action, [name], {})` and shows the helper's preview
    in a confirmation dialog: the packages that will be installed or removed, the hooks that will run and when the
-   confirmation expires.
-2. A refusal is shown at this step, before any authorization prompt, and has no Confirm button. A
+   confirmation expires. Once the helper answers `GetPlanTotals` (protocol 6), two lines are added: "Download: …"
+   (or "Nothing to download" for an install whose packages are all cached) and "Disk usage: +…", "Disk usage: −…" or,
+   for no change, "Disk usage: …" without a sign. They stay hidden while the answer is pending and when an older
+   helper does not answer; Confirm never waits for them.
+2. A dependency such as `qt6-multimedia-backend` can have several providers. With helper protocol 6 or later,
+   a single install shows one question per choice page. The first candidate is checked by default, as in pacman.
+   The Explore catalog supplies each candidate's repository, version and description when available.
+   Continue prepares the same install with all confirmed answers in the `providers` option. Only questions
+   still needed after that choice appear. The initial request, Continue and Try again each count toward eight
+   preparations. You can confirm the eighth preview. Cancel closes the page without a helper call because no plan
+   exists yet. AUR build and batch plans and system upgrades still refuse provider questions.
+3. A refusal is shown at this step, before any authorization prompt, and has no Confirm button. A
    `PartialUpgradeRequired` refusal (the system must be updated first) offers "Update system…", which starts the system
-   upgrade below; the install is not retried.
-3. Confirm calls `Execute(plan_id)`. The helper asks polkit for authorization, re-resolves the plan and runs it. A modal
+   upgrade below; the install is not retried. A refusal for a decision the app does not make names it: "A conflicts
+   with installed B", "B replaces installed A", "A can be provided by more than one package: …", or "The change needs
+   several decisions: …" when there is more than one; each ends "Use pacman for it. Nothing was changed."
+4. Confirm calls `Execute(plan_id)`. The helper asks polkit for authorization, re-resolves the plan and runs it.
+   If a provider question disappears or its candidate names change, the helper stops before installing anything.
+   A change in candidate order alone is harmless. A modal
    progress dialog shows the phase and the current item. Cancel is available until the first `Hooks` phase; after
    that the window cannot be closed until the transaction ends.
-4. The dialog ends in a result (done, failed, cancelled, outcome unknown, or helper unavailable) with a fixed message
+5. The dialog ends in a result (done, failed, cancelled, outcome unknown, or helper unavailable) with a fixed message
    per code, and the Installed list and the Explore index are re-read. The selected Explore details update their Installed indicator too.
 
 ## How an AUR build runs

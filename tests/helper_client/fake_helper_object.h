@@ -59,6 +59,8 @@ class FakeHelperObject final : public QDBusVirtualObject {
   [[nodiscard]] int calls(const QString& method) const { return calls_.value(method, 0); }
   [[nodiscard]] QStringList rejected() const { return rejected_; }
   [[nodiscard]] QList<QVariantList> argumentsOf(const QString& method) const { return arguments_.value(method); }
+  // Models an older helper that does not have `method`: a call then answers UnknownMethod.
+  void forgetMethod(const QString& method) { inputs_.remove(method); }
 
   // Emits the Progress signal. With a destination (a unique bus name) it is unicast, as the real helper does.
   void emitProgress(const QString& plan_id, const QString& phase, uint current, uint total, const QString& item,

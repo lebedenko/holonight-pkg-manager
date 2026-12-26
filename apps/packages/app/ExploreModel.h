@@ -24,6 +24,8 @@
 #include <expected>
 #include <functional>
 #include <memory>
+#include <optional>
+#include <string_view>
 #include <vector>
 
 // Read-only search over the packages in the configured sync databases. The initial load starts in the constructor and
@@ -132,6 +134,10 @@ class ExploreModel : public QAbstractListModel {
   Q_INVOKABLE void reload();
 
   void setIconResolver(PackageIconResolver* resolver);
+
+  // install-provider-choice REQ-F-015: the indexed package of that exact name, for the provider choice page. Empty
+  // when the name is not in the official repositories or no index is loaded yet; it never waits for a load.
+  [[nodiscard]] std::optional<holonight_packages_domain::SyncPackage> findPackage(std::string_view name) const;
 
  signals:
   void stateChanged();

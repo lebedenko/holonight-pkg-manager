@@ -3,6 +3,7 @@
 #include "DBusOwnerTracker.h"
 #include "HelperWire.h"
 
+#include <QDBusArgument>
 #include <QDBusMessage>
 #include <QDBusPendingCall>
 #include <QDBusPendingCallWatcher>
@@ -13,6 +14,8 @@
 #include <QVariantMap>
 #include <QtConcurrentRun>
 
+#include <map>
+#include <string>
 #include <utility>
 
 namespace {
@@ -37,6 +40,19 @@ QStringList toQStringList(const std::vector<std::string>& names) {
     list.push_back(QString::fromStdString(name));
   }
   return list;
+}
+
+// A plain QVariant(QMap<QString, QString>) inside an a{sv} is not guaranteed to marshal as a{ss}; an explicit map is.
+QVariant providersArgument(const std::map<std::string, std::string>& providers) {
+  QDBusArgument map;
+  map.beginMap(QMetaType::fromType<QString>(), QMetaType::fromType<QString>());
+  for (const auto& [subject, chosen] : providers) {
+    map.beginMapEntry();
+    map << QString::fromStdString(subject) << QString::fromStdString(chosen);
+    map.endMapEntry();
+  }
+  map.endMap();
+  return QVariant::fromValue(map);
 }
 
 ServiceError unavailable() { return ServiceError{.kind = ServiceError::Kind::HelperUnavailable, .failure = {}}; }
@@ -206,13 +222,17 @@ void DBusTransactionService::preparePlan(const holonight_packages_domain::PlanRe
     timeout_ms = timeouts_.prepare_local_ms;
   } else {
     message = call(QStringLiteral("PreparePlan"));
-    // Exactly the declared arguments: an action, the names and the options map (REQ-C-004). The only option is
-    // install_reason for the build dependencies of plan (a) (aur-build-workflow REQ-F-047); an explicit install sends
-    // an empty map, which every helper version accepts.
+    // Exactly the declared arguments: an action, the names and the options map (REQ-C-004). The options are
+    // install_reason for the build dependencies of plan (a) (aur-build-workflow REQ-F-047) and the provider answers of
+    // an install (install-provider-choice REQ-F-001, ProtocolVersion 6); an explicit install without answers sends an
+    // empty map, which every helper version accepts.
     QVariantMap options;
     if (request.action == holonight_packages_domain::PlanAction::Install &&
         request.reason == holonight_packages_domain::InstallReason::Dependency) {
       options.insert(QStringLiteral("install_reason"), QStringLiteral("dependency"));
+    }
+    if (request.action == holonight_packages_domain::PlanAction::Install && !request.providers.empty()) {
+      options.insert(QStringLiteral("providers"), providersArgument(request.providers));
     }
     message << QString::fromStdString(action) << toQStringList(request.names) << options;
   }
@@ -319,6 +339,18 @@ void DBusTransactionService::cancel(const std::string& plan_id, CancelDone done)
   message << QString::fromStdString(plan_id);
   send<CancelReply>(message, timeouts_.cancel_ms, std::move(done),
                     [](const QDBusMessage& reply) { return helper_wire::decodeCancelReply(reply); });
+}
+
+void DBusTransactionService::planTotals(const std::string& plan_id, const TotalsDone& done) {
+  QDBusMessage message = active_owner_.isEmpty() ? call(QStringLiteral("GetPlanTotals"))
+                                                 : QDBusMessage::createMethodCall(
+                                                       active_owner_, QLatin1String(kObjectPath),
+                                                       QLatin1String(kInterfaceName), QStringLiteral("GetPlanTotals"));
+  message.setAutoStartService(false);  // a helper that went away has forgotten the plan anyway
+  message << QString::fromStdString(plan_id);
+  send<holonight_packages_domain::TotalsReply>(message, timeouts_.probe_ms, done, [](const QDBusMessage& reply) {
+    return helper_wire::decodeTotalsReply(reply);
+  });
 }
 
 QString DBusTransactionService::runningBuildId(const QDBusConnection& connection) {

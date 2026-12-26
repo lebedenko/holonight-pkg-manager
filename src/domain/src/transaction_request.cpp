@@ -38,6 +38,21 @@ bool isValidArch(std::string_view arch) noexcept {
   });
 }
 
+// install-provider-choice REQ-F-006 (c), (d): at most 32 entries, and every key and value a valid name.
+void appendProviderRefusals(const std::map<std::string, std::string>& providers, std::vector<std::string>& refusals) {
+  if (providers.size() > kMaxProviderAnswers) {
+    refusals.emplace_back(kProvidersOption);
+    return;
+  }
+  for (const auto& [subject, chosen] : providers) {
+    if (!isValidPackageName(subject)) {
+      refusals.push_back(sanitizeOffendingValue(subject));
+    } else if (!isValidPackageName(chosen)) {
+      refusals.push_back(sanitizeOffendingValue(chosen));
+    }
+  }
+}
+
 TransactionFailure invalid(std::vector<std::string> offending) {
   return TransactionFailure{
       .code = TransactionErrorCode::InvalidArgument,
@@ -110,14 +125,21 @@ std::expected<PlanRequest, TransactionFailure> validateRequest(std::string_view 
     return std::unexpected(invalid({sanitizeOffendingValue(action)}));
   }
   std::vector<std::string> badOptions;
+  bool providersSeen = false;
   for (const PlanOption& option : options) {
     const bool reason = option.key == kInstallReasonOption && request.action == PlanAction::Install &&
                         option.value == kInstallReasonDependency && request.reason == InstallReason::Explicit;
     if (reason) {
       request.reason = InstallReason::Dependency;
-    } else {
-      badOptions.push_back(sanitizeOffendingValue(option.key));
+      continue;
     }
+    if (option.key == kProvidersOption && request.action == PlanAction::Install && option.map && !providersSeen) {
+      providersSeen = true;
+      appendProviderRefusals(*option.map, badOptions);
+      request.providers = *option.map;
+      continue;
+    }
+    badOptions.push_back(sanitizeOffendingValue(option.key));
   }
   if (!badOptions.empty()) {
     return std::unexpected(invalid(std::move(badOptions)));

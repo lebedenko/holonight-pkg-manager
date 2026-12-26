@@ -11,6 +11,7 @@
 #include <expected>
 #include <functional>
 #include <string>
+#include <utility>
 
 namespace holonight_packages_domain {
 
@@ -42,6 +43,8 @@ using ExecuteReply = std::expected<ExecutionResult, ServiceError>;
 using CancelReply = std::expected<void, ServiceError>;
 // The helper's ProtocolVersion property (system-upgrade REQ-F-073, REQ-F-079).
 using VersionReply = std::expected<std::uint32_t, ServiceError>;
+// GetPlanTotals (install-provider-choice REQ-F-008..010): the totals of a prepared install, remove or local plan.
+using TotalsReply = std::expected<PlanTotals, ServiceError>;
 
 // How a protocol probe may reach the helper: the Updates page asks without starting the helper, a click asks with it
 // (system-upgrade DESIGN D-11).
@@ -49,13 +52,15 @@ enum class ProbeMode : std::uint8_t { NoAutoStart, AutoStart, AutoStartForBuild 
 
 // The port the GUI drives. Implemented by DBusTransactionService (apps/packages) and by FakeTransactionService (tests).
 // Contract: every completion callback is called exactly once, on the caller's thread, and never from inside the call
-// that started it. The port has no `options` parameter: the adapter always sends an empty map (REQ-C-004).
+// that started it. The port has no `options` parameter: the adapter sends only what the request holds, the
+// install_reason of a dependency install and the providers of an install (install-provider-choice REQ-F-001).
 class TransactionService {
  public:
   using PrepareDone = std::function<void(PrepareReply)>;
   using ExecuteDone = std::function<void(ExecuteReply)>;
   using CancelDone = std::function<void(CancelReply)>;
   using VersionDone = std::function<void(VersionReply)>;
+  using TotalsDone = std::function<void(TotalsReply)>;
   // Called for every Progress signal of the plan the service prepared last (REQ-F-044), in arrival order.
   using ProgressHandler = std::function<void(const std::string& plan_id, const ProgressUpdate&)>;
 
@@ -79,6 +84,12 @@ class TransactionService {
   // An AutoStart probe can authorize one upgrade preparation for the replying owner.
   virtual void queryIdle(const std::function<void(bool)>& done) { done(false); }
   virtual void queryProtocolVersion(ProbeMode mode, VersionDone done) = 0;
+  // GetPlanTotals of a plan this caller prepared, without starting the helper (install-provider-choice REQ-F-023,
+  // REQ-F-026). The default, for adapters that do not offer it, answers HelperUnavailable at once; a caller treats any
+  // error as "no totals".
+  virtual void planTotals(const std::string& /*plan_id*/, const TotalsDone& done) {
+    done(std::unexpected(ServiceError{.kind = ServiceError::Kind::HelperUnavailable, .failure = {}}));
+  }
 };
 
 }  // namespace holonight_packages_domain

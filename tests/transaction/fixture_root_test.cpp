@@ -1,6 +1,7 @@
 #include "fixture_root.h"
 
 #include "manifest.h"
+#include "provider_fixtures.h"
 #include "repo_builder.h"
 
 #include <alpm.h>
@@ -100,6 +101,38 @@ TEST(RepoBuilderTest, ProducesDatabasesAndPackagesThatLibalpmReads) {
 
   EXPECT_EQ(world.installedVersions().at("old"), "0.5-1");
   EXPECT_EQ(world.readFile("usr/share/old/file"), "old");
+}
+
+// install-provider-choice T-002: the provider worlds read back with their provides, and the local database digest.
+TEST(ProviderFixtureTest, LocalDbDigestIsStableAndChangesOnInstall) {
+  const FixtureRoot world;
+  RepoBuilder repo(world, "core");
+  addTwoProviderWorld(repo);
+  addNestedProviderWorld(repo);
+  repo.publish();
+
+  const std::string empty = world.localDbDigest();
+  EXPECT_EQ(empty, world.localDbDigest());
+  EXPECT_EQ(empty.size(), 64U);
+
+  alpm_errno_t error{};
+  alpm_handle_t* handle = alpm_initialize(world.installRoot().c_str(), world.dbPath().c_str(), &error);
+  ASSERT_NE(handle, nullptr);
+  alpm_db_t* sync = alpm_register_syncdb(handle, "core", 0);
+  ASSERT_NE(sync, nullptr);
+  for (const char* provider : {kFfmpeg, kGstreamer}) {
+    alpm_pkg_t* package = alpm_db_get_pkg(sync, provider);
+    ASSERT_NE(package, nullptr) << provider;
+    const auto* provided = static_cast<const alpm_depend_t*>(alpm_pkg_get_provides(package)->data);
+    EXPECT_STREQ(provided->name, kBackend);
+    EXPECT_EQ(alpm_pkg_get_isize(package), std::string_view(provider) == kFfmpeg ? 500 : 700);
+  }
+  EXPECT_NE(alpm_db_get_pkg(sync, "most"), nullptr);
+  alpm_release(handle);
+  EXPECT_EQ(empty, world.localDbDigest());
+
+  world.installPackage(sizedPackage("less", 40));
+  EXPECT_NE(empty, world.localDbDigest());
 }
 
 TEST(RepoBuilderTest, MutationsChangeOnlyThePackageFile) {

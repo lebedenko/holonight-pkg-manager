@@ -64,6 +64,16 @@ class FakeTransactionService final : public holonight_packages_domain::Transacti
     probes_.push_back(mode);
     probe_.push_back(std::move(done));
   }
+  // GetPlanTotals (install-provider-choice) is a read of a prepared plan, logged apart from calls() like a probe, and
+  // held until completeTotals() releases it.
+  void planTotals(const std::string& plan_id, const TotalsDone& done) override {
+    totals_ids_.push_back(plan_id);
+    totals_.push_back(done);
+  }
+  bool completeTotals(holonight_packages_domain::TotalsReply reply) { return complete(totals_, std::move(reply)); }
+  [[nodiscard]] const std::vector<std::string>& totalsRequests() const { return totals_ids_; }
+  [[nodiscard]] std::size_t heldTotals() const { return totals_.size(); }
+
   // Deliver a held probe out of order when testing overlapping requests.
   void completeProbe(std::size_t index, holonight_packages_domain::VersionReply version) {
     auto position = probe_.begin() + static_cast<std::ptrdiff_t>(index);
@@ -160,6 +170,8 @@ class FakeTransactionService final : public holonight_packages_domain::Transacti
   }
 
   ProgressHandler progress_;
+  std::vector<std::string> totals_ids_;
+  std::vector<TotalsDone> totals_;
   std::vector<Call> calls_;
   std::vector<PrepareDone> prepare_;
   std::vector<ExecuteDone> execute_;

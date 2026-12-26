@@ -1,5 +1,9 @@
 #include "fixture_root.h"
 
+#include <QByteArray>
+#include <QCryptographicHash>
+
+#include <algorithm>
 #include <cstdio>
 #include <cstdlib>
 #include <fstream>
@@ -184,6 +188,26 @@ std::map<std::string, std::string> FixtureRoot::installedVersions() const {
 }
 
 bool FixtureRoot::isInstalled(const std::string& name) const { return installedVersions().contains(name); }
+
+std::string FixtureRoot::localDbDigest() const {
+  std::vector<fs::path> files;
+  std::error_code error;
+  for (const auto& entry : fs::recursive_directory_iterator(localDbPath(), error)) {
+    if (entry.is_regular_file()) {
+      files.push_back(entry.path().lexically_relative(localDbPath()));
+    }
+  }
+  std::ranges::sort(files);
+  QCryptographicHash hash(QCryptographicHash::Sha256);
+  for (const fs::path& relative : files) {
+    const std::string name = relative.generic_string();
+    hash.addData(QByteArrayView(name.data(), static_cast<qsizetype>(name.size() + 1)));
+    std::ifstream input(localDbPath() / relative, std::ios::binary);
+    const std::string content{std::istreambuf_iterator<char>(input), std::istreambuf_iterator<char>()};
+    hash.addData(QByteArrayView(content.data(), static_cast<qsizetype>(content.size())));
+  }
+  return hash.result().toHex().toStdString();
+}
 
 bool FixtureRoot::fileExists(const std::string& pathUnderRoot) const {
   std::error_code error;

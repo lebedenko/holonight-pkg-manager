@@ -80,6 +80,7 @@ In scope:
 - No install call is recorded for the Remove activation.
 
 ### REQ-F-003: Preview content [E]
+*Amended 2026-12-26 by `docs/sdd/install-provider-choice/SPEC.md` (REQ-C-002): the dialog also shows the download total and the disk-usage change from `GetPlanTotals` once they arrive (REQ-F-023..025).*
 **Statement:** When `PreparePlan` returns a preview, the GUI shall show the confirmation dialog with every explicit target, every dependency install, every removal and orphan, the old and new version of each, the repository of each install, the hooks listed in the preview with their conditional marker, and the plan's expiry time.
 **Acceptance criteria:**
 - With a fake preview of one target `app` and one dependency install `lib`, the dialog model holds exactly two change rows, with `app` marked as the target and `lib` as a dependency, and each row shows its repository.
@@ -107,6 +108,7 @@ In scope:
 ### 2. Execution, progress and results
 
 ### REQ-F-007: View-model states [U]
+*Amended 2026-12-26 by `docs/sdd/install-provider-choice/SPEC.md` (REQ-C-002): a twelfth state, `choosingProvider`, shows only the first unanswered question of each single-install preparation (REQ-F-013..017).*
 **Statement:** The GUI shall model one request with exactly these states: `idle`, `preparing`, `previewed`, `refused`, `authorizing`, `executing`, `succeeded`, `failed`, `cancelled`, `unknown` and `helperUnavailable`, and `executing` shall carry a flag that says whether cancelling is currently allowed.
 **Acceptance criteria:**
 - A state-machine test enumerates the states and fails if the view-model exposes any other value.
@@ -208,6 +210,7 @@ In scope:
 - The dialog offers no control that adds an override, changes the request or retries the install.
 
 ### REQ-F-023: Busy, PlanNotFound and PlanExpired offer Try again [C]
+*Amended by `docs/sdd/install-provider-choice/SPEC.md` (REQ-F-018). Single installs count initial preparation, Continue and Try again toward eight requests. No retry is available after eight.*
 **Statement:** Where the code of a refusal at preparation or of a failed `Execute` is `Busy`, `PlanNotFound` or `PlanExpired`, the GUI shall offer a Try again action that calls `PreparePlan` again with the same action and names and returns to the `preparing` state.
 **Acceptance criteria:**
 - (`PlanNotFound` and `PlanExpired` can only come from `Execute`; the rule applies to whichever call returns the code.)
@@ -371,6 +374,7 @@ In scope:
 ### 6. Messages
 
 ### REQ-F-048: Fixed message table [U]
+*Amended 2026-12-26 by `docs/sdd/install-provider-choice/SPEC.md` (REQ-C-002): the table gains the conflict, replacement, provider and several-decisions forms of `NeedsDecision` and their clauses (REQ-F-021, REQ-F-022); the generic `NeedsDecision` entry now reads "The change needs a decision that this app does not make. Use pacman for it. Nothing was changed." and is used only when the failure names no choice.*
 **Statement:** The GUI shall display every message from one fixed, translatable table keyed by result code or GUI state, and shall have an entry for each of the 24 taxonomy codes and for the states `Succeeded`, `Cancelled`, `Unknown`, `HelperUnavailable`, the hook-warning note, the `NotAuthorized` note, the close-unavailable message and the `Cancelling` label.
 **Acceptance criteria:**
 - A unit test asserts that the table has a non-empty entry for each of the 24 taxonomy codes and each listed state or note.
@@ -438,6 +442,7 @@ In scope:
 - `AGENTS.md`, `CLAUDE.md` (local, gitignored), `README.md` (the "transactionally inert" line) and `CHANGELOG.md` are amended: none states that the GUI is transactionally inert or that production code in the GUI never runs package transactions, and they state that the GUI only requests transactions from the helper. The single carve-out line required by `check_carve_out` in `scripts/check-layering.py` is kept verbatim, and `task layering-check` passes.
 
 ### REQ-C-002: Helper and transaction core unchanged [U]
+*Amended 2026-12-26 by `docs/sdd/install-provider-choice/SPEC.md` (REQ-C-002): that cycle changes the helper and the transaction core by the protocol version 6 of its REQ-F-011 (the `providers` option and `GetPlanTotals`); this feature's own changes stay as stated.*
 **Statement:** This feature shall make no change to `apps/helper`, `src/transaction` or the helper's D-Bus interface XML.
 **Acceptance criteria:**
 - A diff of the feature against its base shows no change under `apps/helper/` or `src/transaction/`, and the interface XML is byte-identical.

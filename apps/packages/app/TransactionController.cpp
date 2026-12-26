@@ -4,9 +4,14 @@
 
 #include <QCoreApplication>
 #include <QLocale>
+#include <QVariantMap>
 
 #include <algorithm>
+#include <cstddef>
+#include <cstdint>
+#include <string>
 #include <utility>
+#include <vector>
 
 namespace {
 
@@ -27,6 +32,8 @@ QString tr(const char* source) { return QCoreApplication::translate("Transaction
 
 static_assert(static_cast<int>(FlowState::HelperUnavailable) ==
               static_cast<int>(TransactionController::State::HelperUnavailable));
+static_assert(static_cast<int>(FlowState::ChoosingProvider) ==
+              static_cast<int>(TransactionController::State::ChoosingProvider));
 
 TransactionController::TransactionController(holonight_packages_domain::TransactionService& service,
                                              holonight_packages_application::PackageListRefresh& refresh,
@@ -97,6 +104,11 @@ void TransactionController::informAdvisor(FlowState previous, FlowState state) {
 void TransactionController::onFlowChanged() {
   syncRows();
   const auto state = flow_.state();
+  if (state == FlowState::ChoosingProvider && previous_state_ != FlowState::ChoosingProvider) {
+    provider_groups_ = buildProviderGroups();  // once per page: the radios keep their checks (DESIGN 7)
+  } else if (state != FlowState::ChoosingProvider) {
+    provider_groups_.clear();
+  }
   informAdvisor(previous_state_, state);
   const bool upgrade_outcome = state != previous_state_ && flow_.isUpgrade() && page() == Page::Result;
   previous_state_ = state;
@@ -144,6 +156,7 @@ void TransactionController::watchPlan(FlowState state) {
     case FlowState::Preparing:
     case FlowState::Authorizing:
     case FlowState::Executing:
+    case FlowState::ChoosingProvider:  // never reached from requestPlan
       return;
     case FlowState::Idle:
       break;
@@ -249,6 +262,8 @@ TransactionController::Page TransactionController::page() const {
       return Page::Preparing;
     case FlowState::Previewed:
       return Page::Confirm;
+    case FlowState::ChoosingProvider:
+      return Page::Choice;
     case FlowState::Authorizing:
     case FlowState::Executing:
       return Page::Progress;
@@ -316,8 +331,7 @@ QString TransactionController::message() const {
       if (!flow_.failure()) {
         return {};
       }
-      return messages::failureText(flow_.failure()->code, flow_.failure()->names, flow_.currentRequest().action,
-                                   flow_.changed().empty()) +
+      return messages::failureText(*flow_.failure(), flow_.currentRequest().action, flow_.changed().empty()) +
              keyringNote;
     }
     case FlowState::Succeeded:
@@ -380,6 +394,9 @@ QStringList TransactionController::actions() const {
         break;
       case FlowAction::UpdateSystem:
         list.push_back(QStringLiteral("updateSystem"));
+        break;
+      case FlowAction::Continue:
+        list.push_back(QStringLiteral("continue"));
         break;
     }
   }
@@ -475,6 +492,19 @@ void TransactionController::confirm() {
     }
   });
 }
+void TransactionController::continueProviders(const QStringList& chosen) {
+  const auto& choices = flow_.providerChoices();
+  if (flow_.state() != FlowState::ChoosingProvider || std::cmp_not_equal(chosen.size(), choices.size())) {
+    return;
+  }
+  std::vector<std::pair<std::string, std::string>> picks;
+  picks.reserve(choices.size());
+  for (std::size_t index = 0; index < choices.size(); ++index) {
+    picks.emplace_back(choices.at(index).subject, chosen.at(static_cast<qsizetype>(index)).toStdString());
+  }
+  flow_.chooseProviders(picks);  // ignores a pick that is not one of the offered candidates
+}
+
 void TransactionController::dismiss() { flow_.dismiss(); }
 void TransactionController::cancelRun() {
   if (flow_.state() == FlowState::Preparing) {
@@ -544,6 +574,56 @@ QString TransactionController::sizeChangeText() const {
 
 QString TransactionController::previewHeading() const {
   return isUpgrade() ? messages::upgradeText(messages::UpgradeKey::Preview) : QString();
+}
+
+QVariantList TransactionController::buildProviderGroups() const {
+  QVariantList groups;
+  for (const auto& choice : flow_.providerChoices()) {
+    QVariantList candidates;
+    for (const std::string& name : choice.candidates) {
+      QString detail;
+      if (const auto package = candidate_lookup_ ? candidate_lookup_(name) : std::nullopt) {
+        detail = QStringLiteral("%1 %2").arg(QString::fromStdString(package->repository),
+                                             QString::fromStdString(package->version));
+        if (!package->description.empty()) {
+          detail += QStringLiteral(" \u2014 ") + QString::fromStdString(package->description);
+        }
+      }
+      candidates.push_back(QVariantMap{
+          {QStringLiteral("name"), QString::fromStdString(name)},
+          {QStringLiteral("detail"), detail},
+      });
+    }
+    groups.push_back(QVariantMap{
+        {QStringLiteral("subject"), QString::fromStdString(choice.subject)},
+        {QStringLiteral("candidates"), candidates},
+    });
+  }
+  return groups;
+}
+
+// REQ-F-023..025 (DESIGN 8): both lines stay empty while the reply is pending and when it failed.
+QString TransactionController::totalsDownloadText() const {
+  if (flow_.state() != FlowState::Previewed || !flow_.totals()) {
+    return {};
+  }
+  const auto bytes = flow_.totals()->download_bytes;
+  if (bytes > 0) {
+    return tr("Download: %1").arg(messages::dataSizeText(static_cast<qint64>(bytes)));
+  }
+  return flow_.currentRequest().action == PlanAction::Install ? tr("Nothing to download") : QString();
+}
+
+QString TransactionController::totalsDiskText() const {
+  if (flow_.state() != FlowState::Previewed || !flow_.totals()) {
+    return {};
+  }
+  const std::int64_t change = flow_.totals()->installed_size_change;
+  const QString size = messages::dataSizeText(change < 0 ? -change : change);
+  if (change > 0) {
+    return tr("Disk usage: +%1").arg(size);
+  }
+  return change < 0 ? tr("Disk usage: \u2212%1").arg(size) : tr("Disk usage: %1").arg(size);
 }
 
 QString TransactionController::heldBackHeading() { return messages::upgradeText(messages::UpgradeKey::HeldBack); }

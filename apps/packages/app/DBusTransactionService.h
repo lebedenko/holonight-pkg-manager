@@ -55,6 +55,8 @@ class DBusTransactionService final : public QObject, public holonight_packages_d
   void cancel(const std::string& plan_id, CancelDone done) override;
   void queryIdle(const std::function<void(bool)>& done) override;
   void queryProtocolVersion(holonight_packages_domain::ProbeMode mode, VersionDone done) override;
+  // GetPlanTotals, to the owner that prepared the plan when it is known, never starting the helper.
+  void planTotals(const std::string& plan_id, const TotalsDone& done) override;
 
   [[nodiscard]] const Timeouts& timeouts() const noexcept { return timeouts_; }
   // The match rule the Progress subscription installs (QtDBus does not expose the installed rule).

@@ -1,5 +1,8 @@
 #include "question_policy.h"
 
+#include <algorithm>
+#include <utility>
+
 namespace holonight_packages_transaction {
 namespace {
 
@@ -18,6 +21,37 @@ void QuestionPolicy::clear() {
   corruptedReason_ = static_cast<alpm_errno_t>(0);
   keyImportRefused_ = false;
   replacements_.clear();
+  providerAnswers_.clear();
+  providerCandidates_.clear();
+}
+
+void QuestionPolicy::setProviderAnswers(const std::map<std::string, std::string>& answers) {
+  providerAnswers_ = answers;
+  providerCandidates_.clear();
+}
+
+std::vector<std::string> QuestionPolicy::providerAnswerViolations() const {
+  std::vector<std::string> violations;
+  for (const auto& [subject, chosen] : providerAnswers_) {
+    if (!providerCandidates_.contains(subject)) {
+      violations.push_back(subject);
+    }
+  }
+  return violations;  // the map is ordered, so the subjects are sorted
+}
+
+std::map<std::string, std::string> QuestionPolicy::appliedProviderAnswers() const {
+  std::map<std::string, std::string> applied;
+  for (const auto& [subject, candidates] : providerCandidates_) {
+    applied.emplace(subject, providerAnswers_.at(subject));
+  }
+  return applied;
+}
+
+void QuestionPolicy::recordDecision(NeedsDecisionChoice choice) {
+  if (std::ranges::find(decisions_, choice) == decisions_.end()) {
+    decisions_.push_back(std::move(choice));
+  }
 }
 
 void QuestionPolicy::handle(alpm_question_t* question) {
@@ -35,7 +69,7 @@ void QuestionPolicy::handle(alpm_question_t* question) {
         break;
       }
       question->replace.replace = 0;
-      decisions_.push_back(NeedsDecisionChoice{
+      recordDecision(NeedsDecisionChoice{
           .kind = NeedsDecisionChoice::Kind::Replace,
           .subject = nameOf(question->replace.oldpkg),
           .candidates = {nameOf(question->replace.oldpkg), nameOf(question->replace.newpkg)},
@@ -45,7 +79,7 @@ void QuestionPolicy::handle(alpm_question_t* question) {
       asked_.emplace_back("conflicting-package");
       question->conflict.remove = 0;
       const alpm_conflict_t* conflict = question->conflict.conflict;
-      decisions_.push_back(NeedsDecisionChoice{
+      recordDecision(NeedsDecisionChoice{
           .kind = NeedsDecisionChoice::Kind::Conflict,
           .subject = nameOf(conflict->package1),
           .candidates = {nameOf(conflict->package1), nameOf(conflict->package2)},
@@ -69,7 +103,15 @@ void QuestionPolicy::handle(alpm_question_t* question) {
       for (const alpm_list_t* item = question->select_provider.providers; item != nullptr; item = item->next) {
         choice.candidates.push_back(nameOf(static_cast<alpm_pkg_t*>(item->data)));
       }
-      decisions_.push_back(std::move(choice));
+      if (const auto answer = providerAnswers_.find(choice.subject); answer != providerAnswers_.end()) {
+        if (const auto position = std::ranges::find(choice.candidates, answer->second);
+            position != choice.candidates.end()) {
+          question->select_provider.use_index = static_cast<int>(position - choice.candidates.begin());
+          providerCandidates_[choice.subject].insert(choice.candidates.begin(), choice.candidates.end());
+          break;
+        }
+      }
+      recordDecision(std::move(choice));
       break;
     }
     case ALPM_QUESTION_CORRUPTED_PKG:

@@ -11,6 +11,9 @@ RowLayout {
 
     required property TransactionController controller
 
+    // The choice page answers it with the checked candidates (install-provider-choice REQ-F-016).
+    signal continueRequested()
+
     spacing: 8
 
     Item {
@@ -40,6 +43,14 @@ RowLayout {
         visible: root.controller.actions.indexOf("cancel") >= 0
         text: qsTr("Cancel")
         onClicked: root.controller.dismiss()
+    }
+
+    Controls.Button {
+        objectName: "transactionContinueButton"
+        visible: root.controller.actions.indexOf("continue") >= 0
+        highlighted: true
+        text: qsTr("Continue")
+        onClicked: root.continueRequested()
     }
 
     Controls.Button {

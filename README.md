@@ -13,7 +13,9 @@ page searches every package in configured sync repositories, including third-par
 Both pages' Reload buttons only re-read the databases, so they must be synced with your package manager outside the
 application. The GUI can **install** one package from the Explore details panel and **remove** one package from the
 Installed details panel: it asks the privileged `holonight-package-helper` for a plan, shows what will change in a
-confirmation dialog, and runs the plan only after you confirm (polkit asks for authorization). The Updates page has an
+confirmation dialog with the download size and the change in disk usage, and runs the plan only after you confirm
+(polkit asks for authorization). When an install needs one of several packages that provide the same dependency, the
+dialog asks which one to install, with the first (pacman's default) preselected. The Updates page has an
 **Update system…** button that runs a full system upgrade (`pacman -Syu`) through the same helper: the helper syncs a
 private copy of the databases, shows every upgrade, replacement, new and held-back package in a preview, and changes
 the system only after you confirm. An install that would need a newer version of an installed package (a partial

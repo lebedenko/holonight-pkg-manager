@@ -38,8 +38,8 @@ struct StoredPlan {
   std::optional<holonight_packages_domain::UpgradeWorkspace> workspace;
 };
 
-// What find() found. Unknown plans, plans of another caller and plans that were consumed all read as NotFound, so a
-// caller cannot probe for other users' plan IDs (REQ-F-004, REQ-F-007).
+// Result of lookup() or find(). Unknown plans, plans of another caller and plans that were consumed all read as
+// NotFound, so a caller cannot probe for other users' plan IDs (REQ-F-004, REQ-F-007).
 struct PlanLookup {
   enum class Kind : std::uint8_t { Found, NotFound, Expired };
   Kind kind = Kind::NotFound;
@@ -62,6 +62,9 @@ class PlanStore {
   // Called with every plan that leaves the store, whatever the reason: consumed, expired, swept or discarded by a
   // disconnect. The one place where an upgrade plan's scratch root is removed (system-upgrade DESIGN 4.3).
   void setDiscardObserver(std::function<void(const StoredPlan&)> observer) { observer_ = std::move(observer); }
+
+  // Read-only, even for expired pending plans.
+  [[nodiscard]] PlanLookup lookup(const PlanId& plan_id, const CallerIdentity& caller) const;
 
   // A pending plan older than the lifetime is Expired and is discarded by this call. Exactly the lifetime is still
   // valid (REQ-F-005, REQ-F-006).

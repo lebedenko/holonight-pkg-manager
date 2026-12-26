@@ -4,6 +4,7 @@
 #include "package_spec.h"
 #include "repo_builder.h"
 
+#include <cstddef>
 #include <filesystem>
 #include <fstream>
 #include <gmock/gmock.h>
@@ -175,6 +176,35 @@ TEST_F(LocalInstallTest, UpdateOverAnInstalledVersionReplacesIt) {
   ASSERT_EQ(engine().execute(request, *plan, {}).outcome, ExecutionOutcome::Succeeded);
   EXPECT_EQ(world_.installedVersions().at("tool"), "1.1-1");
   EXPECT_EQ(world_.readFile("usr/share/tool/file"), "tool 1.1-1");
+}
+
+// ---- install-provider-choice T-009: totals of local plans ----
+
+PackageSpec sized(std::string name, std::string version, std::size_t bytes) {
+  PackageSpec result;
+  result.files = {{"usr/share/" + name + "/payload", std::string(bytes, 'x')}};
+  result.name = std::move(name);
+  result.version = std::move(version);
+  return result;
+}
+
+TEST_F(LocalInstallTest, UpgradeTotalIsNewMinusOld) {
+  finish();
+  world_.installPackage(sized("tool", "1.0-1", 400));
+  const auto plan = engine().resolve(localRequest({stage(sized("tool", "1.1-1", 700))}));
+  ASSERT_TRUE(plan.has_value()) << static_cast<int>(plan.error().code);
+  ASSERT_TRUE(plan->totals.has_value());
+  EXPECT_EQ(plan->totals->installed_size_change, 300);
+  EXPECT_EQ(plan->totals->download_bytes, 0U);
+}
+
+TEST_F(LocalInstallTest, OneBuiltPackageGivesItsInstalledSize) {
+  finish();
+  const auto plan = engine().resolve(localRequest({stage(sized("tool", "1.0-1", 2048))}));
+  ASSERT_TRUE(plan.has_value()) << static_cast<int>(plan.error().code);
+  ASSERT_TRUE(plan->totals.has_value());
+  EXPECT_EQ(plan->totals->installed_size_change, 2048);
+  EXPECT_EQ(plan->totals->download_bytes, 0U);
 }
 
 TEST_F(LocalInstallTest, SplitPackagesInstallTogetherAndAMissingDependencyIsNamed) {

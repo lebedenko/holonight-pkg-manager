@@ -76,6 +76,9 @@ class FixtureRoot {
   // name -> version of every package in the local database.
   [[nodiscard]] std::map<std::string, std::string> installedVersions() const;
   [[nodiscard]] bool isInstalled(const std::string& name) const;
+  // SHA-256 (hex) over the sorted relative paths and contents of every regular file under db/local: equal before and
+  // after a call means the local database was not changed (install-provider-choice REQ-F-006).
+  [[nodiscard]] std::string localDbDigest() const;
   [[nodiscard]] bool fileExists(const std::string& pathUnderRoot) const;
   [[nodiscard]] std::string readFile(const std::string& pathUnderRoot) const;
 

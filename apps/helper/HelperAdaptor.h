@@ -45,6 +45,7 @@ class HelperAdaptor : public QDBusAbstractAdaptor {
                         const QStringList& selected, const QVariantMap& options, const QDBusMessage& message);
   void Execute(const QString& planId, const QDBusMessage& message);
   void Cancel(const QString& planId, const QDBusMessage& message);
+  void GetPlanTotals(const QString& planId, const QDBusMessage& message);
   // NOLINTEND(readability-identifier-naming)
 
  private:

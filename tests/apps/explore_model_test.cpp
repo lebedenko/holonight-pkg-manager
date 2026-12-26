@@ -638,4 +638,30 @@ TEST(ExploreModel, SourceExceptionBecomesError) {
   EXPECT_EQ(model.errorMessage(), "kaboom");
 }
 
+// --- install-provider-choice T-024: the candidate lookup of the provider choice page ---
+
+TEST(ExploreModel, FindPackageReturnsTheIndexedPackage) {
+  auto source = std::make_shared<FakeExploreSource>();
+  const auto model = vimModel(source);
+  const auto vim = model->findPackage("vim");
+  ASSERT_TRUE(vim.has_value());
+  EXPECT_EQ(vim->repository, "core");
+  EXPECT_EQ(vim->version, "9.1-1");
+  EXPECT_EQ(vim->description, "Vi Improved");
+  EXPECT_EQ(model->searchCount(), 0);  // a lookup is not a search and changes no rows
+}
+
+TEST(ExploreModel, UnknownNameAndLoadingIndexReturnNothing) {
+  auto source = std::make_shared<FakeExploreSource>();
+  source->setBlocking(true);
+  source->enqueue(snapshotWith(vimPackages()));
+  ExploreModel model(source, nullptr, fixedClock(), kDebounce);
+  EXPECT_FALSE(model.findPackage("vim").has_value());  // no index yet: it does not wait
+  source->release();
+  ASSERT_TRUE(waitUntilIdle(model));
+  EXPECT_TRUE(model.findPackage("vim").has_value());
+  EXPECT_FALSE(model.findPackage("vi").has_value());  // exact names only
+  EXPECT_FALSE(model.findPackage("").has_value());
+}
+
 }  // namespace

@@ -90,6 +90,25 @@ ColumnLayout {
         }
     }
 
+    // install-provider-choice REQ-F-023..025: hidden until GetPlanTotals answered, and when it failed.
+    HnLabel {
+        objectName: "transactionDownload"
+        role: HnTypographyRole.Caption
+        rawText: root.controller.totalsDownloadText
+        visible: root.controller.totalsDownloadText.length > 0
+        color: HoloniightPalette.textSecondary
+        Layout.fillWidth: true
+    }
+
+    HnLabel {
+        objectName: "transactionDiskUsage"
+        role: HnTypographyRole.Caption
+        rawText: root.controller.totalsDiskText
+        visible: root.controller.totalsDiskText.length > 0
+        color: HoloniightPalette.textSecondary
+        Layout.fillWidth: true
+    }
+
     HnLabel {
         objectName: "transactionExpires"
         role: HnTypographyRole.Caption

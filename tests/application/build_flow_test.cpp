@@ -235,6 +235,35 @@ TEST_F(BuildFlowTest, AFailedPlanADoesNotStartTheUnit) {
   EXPECT_EQ(flow.notice(), Notice::DependenciesFailed);
 }
 
+// install-provider-choice T-027 (REQ-C-001): a provider question in plan (a) is a refusal like any other; no plan of a
+// build carries provider answers (the helper port's TransactionFlow never offers a choice page for requestPlan).
+TEST_F(BuildFlowTest, ProviderOnlyNeedsDecisionIsRefusedWithoutProviders) {
+  review(planOk({"cmake"}));
+  flow.approve();
+  client.deliver();
+  helper.finish(HelperPlanEnd::Refused,
+                holonight_packages_domain::TransactionFailure{
+                    .code = holonight_packages_domain::TransactionErrorCode::NeedsDecision,
+                    .names = {},
+                    .choices =
+                        {
+                            {
+                                .kind = holonight_packages_domain::NeedsDecisionChoice::Kind::Provider,
+                                .subject = "cmake-backend",
+                                .candidates = {"a", "b"},
+                            },
+                        },
+                });
+  client.deliver();
+  EXPECT_EQ(client.callsStartingWith("Start"), 0U);
+  EXPECT_EQ(flow.state(), State::Failed);
+  EXPECT_EQ(flow.notice(), Notice::DependenciesFailed);
+  ASSERT_FALSE(helper.calls.empty());
+  for (const auto& call : helper.calls) {
+    EXPECT_TRUE(call.request.providers.empty());
+  }
+}
+
 TEST_F(BuildFlowTest, NoPlanAWhenEverythingIsInstalled) {
   review(planOk({}));
   flow.approve();

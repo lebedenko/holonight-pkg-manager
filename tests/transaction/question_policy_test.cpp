@@ -1,8 +1,15 @@
 #include "question_policy.h"
 
+#include "fixture_root.h"
+#include "provider_fixtures.h"
+#include "repo_builder.h"
+
 #include <array>
 #include <gmock/gmock.h>
 #include <gtest/gtest.h>
+#include <list>
+#include <map>
+#include <string>
 
 namespace holonight_packages_transaction {
 namespace {
@@ -95,6 +102,109 @@ TEST(QuestionPolicyTest, ClearForgetsEverything) {
   policy.clear();
   EXPECT_FALSE(policy.keyImportRefused());
   EXPECT_THAT(policy.askedTypes(), IsEmpty());
+}
+
+// ---- install-provider-choice T-003: provider answers ----
+
+// Real sync packages of the two-provider world, so that the candidate names come out of libalpm.
+class ProviderQuestionTest : public ::testing::Test {
+ public:
+  ProviderQuestionTest() : repo_(world_, "core") {
+    holonight_transaction_testing::addTwoProviderWorld(repo_);
+    repo_.publish();
+    alpm_errno_t error{};
+    handle_ = alpm_initialize(world_.installRoot().c_str(), world_.dbPath().c_str(), &error);
+    alpm_db_t* sync = alpm_register_syncdb(handle_, "core", 0);
+    candidates_ = alpm_list_add(candidates_, alpm_db_get_pkg(sync, holonight_transaction_testing::kFfmpeg));
+    candidates_ = alpm_list_add(candidates_, alpm_db_get_pkg(sync, holonight_transaction_testing::kGstreamer));
+  }
+  ~ProviderQuestionTest() override {
+    alpm_list_free(candidates_);
+    alpm_release(handle_);
+  }
+  ProviderQuestionTest(const ProviderQuestionTest&) = delete;
+  ProviderQuestionTest& operator=(const ProviderQuestionTest&) = delete;
+  ProviderQuestionTest(ProviderQuestionTest&&) = delete;
+  ProviderQuestionTest& operator=(ProviderQuestionTest&&) = delete;
+
+  // Asks one provider question for `subject` and returns the index the policy answered.
+  int ask(QuestionPolicy& policy, std::string subject) {
+    subjects_.push_back(std::move(subject));
+    depends_.push_back(alpm_depend_t{});
+    depends_.back().name = subjects_.back().data();
+    alpm_question_t provider = question(ALPM_QUESTION_SELECT_PROVIDER);
+    provider.select_provider.use_index = 7;
+    provider.select_provider.providers = candidates_;
+    provider.select_provider.depend = &depends_.back();
+    policy.handle(&provider);
+    return provider.select_provider.use_index;
+  }
+
+ private:
+  holonight_transaction_testing::FixtureRoot world_;
+  holonight_transaction_testing::RepoBuilder repo_;
+  alpm_handle_t* handle_ = nullptr;
+  alpm_list_t* candidates_ = nullptr;
+  std::list<std::string> subjects_;
+  std::list<alpm_depend_t> depends_;
+};
+
+TEST_F(ProviderQuestionTest, AnsweredSubjectUsesTheIndexOfTheValue) {
+  QuestionPolicy policy;
+  policy.setProviderAnswers({{"qt6-multimedia-backend", "qt6-multimedia-gstreamer"}});
+  EXPECT_EQ(ask(policy, "qt6-multimedia-backend"), 1);
+  EXPECT_THAT(policy.decisions(), IsEmpty());
+  EXPECT_THAT(policy.providerAnswerViolations(), IsEmpty());
+  EXPECT_EQ(policy.appliedProviderAnswers(),
+            (std::map<std::string, std::string>{{"qt6-multimedia-backend", "qt6-multimedia-gstreamer"}}));
+}
+
+TEST_F(ProviderQuestionTest, UnansweredSubjectRecordsOneProviderDecisionInLibalpmOrder) {
+  QuestionPolicy policy;
+  EXPECT_EQ(ask(policy, "qt6-multimedia-backend"), 0);
+  ASSERT_EQ(policy.decisions().size(), 1U);
+  EXPECT_EQ(policy.decisions()[0].kind, NeedsDecisionChoice::Kind::Provider);
+  EXPECT_EQ(policy.decisions()[0].subject, "qt6-multimedia-backend");
+  EXPECT_THAT(policy.decisions()[0].candidates, ElementsAre("qt6-multimedia-ffmpeg", "qt6-multimedia-gstreamer"));
+}
+
+TEST_F(ProviderQuestionTest, IdenticalDecisionIsRecordedOnce) {
+  QuestionPolicy policy;
+  ask(policy, "qt6-multimedia-backend");
+  ask(policy, "qt6-multimedia-backend");
+  EXPECT_EQ(policy.decisions().size(), 1U);
+  EXPECT_THAT(policy.askedTypes(), ElementsAre("select-provider", "select-provider"));
+}
+
+TEST_F(ProviderQuestionTest, SecondSubjectIsANewDecision) {
+  QuestionPolicy policy;
+  policy.setProviderAnswers({{"qt6-multimedia-backend", "qt6-multimedia-ffmpeg"}});
+  EXPECT_EQ(ask(policy, "qt6-multimedia-backend"), 0);
+  ask(policy, "other-backend");
+  ASSERT_EQ(policy.decisions().size(), 1U);
+  EXPECT_EQ(policy.decisions()[0].subject, "other-backend");
+}
+
+TEST_F(ProviderQuestionTest, AnAnswerThatIsNotACandidateOrIsNeverAskedIsAViolation) {
+  QuestionPolicy policy;
+  policy.setProviderAnswers({{"never-asked", "x"}, {"qt6-multimedia-backend", "okular"}});
+  EXPECT_EQ(ask(policy, "qt6-multimedia-backend"), 0);
+  EXPECT_EQ(policy.decisions().size(), 1U);
+  EXPECT_THAT(policy.providerAnswerViolations(), ElementsAre("never-asked", "qt6-multimedia-backend"));
+}
+
+TEST_F(ProviderQuestionTest, ClearForgetsTheAnswers) {
+  QuestionPolicy policy;
+  policy.setProviderAnswers({{"qt6-multimedia-backend", "qt6-multimedia-gstreamer"}});
+  EXPECT_EQ(ask(policy, "qt6-multimedia-backend"), 1);
+  EXPECT_EQ(policy.providerCandidates().size(), 1U);
+  policy.setProviderAnswers({{"qt6-multimedia-backend", "qt6-multimedia-gstreamer"}});
+  EXPECT_TRUE(policy.providerCandidates().empty());
+  EXPECT_EQ(ask(policy, "qt6-multimedia-backend"), 1);
+  policy.clear();
+  EXPECT_TRUE(policy.providerCandidates().empty());
+  EXPECT_EQ(ask(policy, "qt6-multimedia-backend"), 0);
+  EXPECT_THAT(policy.providerAnswerViolations(), IsEmpty());
 }
 
 }  // namespace

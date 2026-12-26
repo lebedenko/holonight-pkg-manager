@@ -236,6 +236,47 @@ TEST_F(HelperWire, ProgressDecodesKnownPhasesAndDropsUnknownOnes) {
   EXPECT_FALSE(decodeProgress(QStringLiteral("Dancing"), 0, 0, QString()).has_value());
 }
 
+// ---- install-provider-choice T-017: the GetPlanTotals reply ----
+
+TEST_F(HelperWire, TotalsReplyRoundTripsANegativeChangeAndLargeDownload) {
+  const auto decoded = decodeTotalsReply(replyWith({
+      QVariant::fromValue(StatusWire{}),
+      QVariant::fromValue(qulonglong{5'000'000'000ULL}),
+      QVariant::fromValue(qlonglong{-2048}),
+  }));
+  ASSERT_TRUE(decoded.has_value());
+  EXPECT_EQ(decoded->download_bytes, 5'000'000'000ULL);
+  EXPECT_EQ(decoded->installed_size_change, -2048);
+}
+
+TEST_F(HelperWire, UnknownMethodErrorIsRejected) {
+  const QDBusMessage call = QDBusMessage::createMethodCall(QStringLiteral("a.b"), QStringLiteral("/x"),
+                                                           QStringLiteral("a.b"), QStringLiteral("GetPlanTotals"));
+  const auto decoded =
+      decodeTotalsReply(call.createErrorReply(QDBusError::UnknownMethod, QStringLiteral("no such method")));
+  ASSERT_FALSE(decoded.has_value());
+  EXPECT_EQ(decoded.error().kind, ServiceError::Kind::Rejected);
+}
+
+TEST_F(HelperWire, StatusCodeIsRefusedAndMalformedReplyIsNoReply) {
+  StatusWire status;
+  status.code = QStringLiteral("PlanNotFound");
+  const auto refused = decodeTotalsReply(replyWith({
+      QVariant::fromValue(status),
+      QVariant::fromValue(qulonglong{0}),
+      QVariant::fromValue(qlonglong{0}),
+  }));
+  ASSERT_FALSE(refused.has_value());
+  EXPECT_EQ(refused.error().kind, ServiceError::Kind::Refused);
+  EXPECT_EQ(refused.error().failure.code, holonight_packages_domain::TransactionErrorCode::PlanNotFound);
+
+  const auto wrongTypes = decodeTotalsReply(replyWith({QVariant::fromValue(StatusWire{}), 1, 2}));
+  ASSERT_FALSE(wrongTypes.has_value());
+  EXPECT_EQ(wrongTypes.error().kind, ServiceError::Kind::NoReply);
+  EXPECT_EQ(decodeTotalsReply(replyWith({QVariant::fromValue(StatusWire{})})).error().kind,
+            ServiceError::Kind::NoReply);
+}
+
 TEST(HelperErrorClassification, MapsEachBusErrorToItsKind) {
   const auto named = [](const char* name) {
     return QDBusError(QDBusMessage::createError(QString::fromLatin1(name), QStringLiteral("x")));

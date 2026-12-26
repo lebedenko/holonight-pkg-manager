@@ -40,6 +40,7 @@ add_executable(test_holonight_packages_checks
   application/plan_service_upgrade_test.cpp
   application/transaction_doubles_test.cpp
   application/transaction_flow_test.cpp
+  application/transaction_flow_provider_test.cpp
   application/transaction_flow_upgrade_test.cpp
   application/idle_monitor_test.cpp
   application/snapshot_selection_test.cpp

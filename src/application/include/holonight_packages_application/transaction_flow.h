@@ -9,11 +9,12 @@
 #include <optional>
 #include <span>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace holonight_packages_application {
 
-// REQ-F-007: exactly these eleven states.
+// REQ-F-007: exactly these twelve states (install-provider-choice appends ChoosingProvider).
 enum class FlowState : std::uint8_t {
   Idle,
   Preparing,
@@ -26,12 +27,17 @@ enum class FlowState : std::uint8_t {
   Cancelled,
   Unknown,
   HelperUnavailable,
+  ChoosingProvider,  // install-provider-choice: a single install waits for the user's pick of providers
 };
+
+// install-provider-choice REQ-F-018: at most this many PreparePlan calls for one install.
+inline constexpr int kMaxProviderRounds = 8;
 
 // The buttons a result or confirmation page may offer (REQ-F-021..024). The run-time Cancel control of the progress
 // page is not here: it is cancelEnabled()/cancelling().
 // UpdateSystem: the PartialUpgradeRequired refusal of an install offers the system upgrade (system-upgrade REQ-F-089).
-enum class FlowAction : std::uint8_t { Confirm, Cancel, TryAgain, Close, UpdateSystem };
+// Continue: the provider choice page sends the picks (install-provider-choice REQ-F-016).
+enum class FlowAction : std::uint8_t { Confirm, Cancel, TryAgain, Close, UpdateSystem, Continue };
 
 // What the window may do when the user asks to close it (REQ-F-033..035).
 enum class CloseDecision : std::uint8_t {
@@ -81,6 +87,9 @@ class TransactionFlow {
   void updateSystem();
   // Cancel("") while the upgrade's databases sync (REQ-F-080); the Cancelled reply ends the preparation.
   void cancelPreparation();
+  // install-provider-choice: ChoosingProvider -> Preparing with the picks merged into the request's answers. One pick
+  // (subject, candidate) per offered subject, each naming one of its candidates; anything else is ignored.
+  void chooseProviders(const std::vector<std::pair<std::string, std::string>>& picks);
   void confirm();    // Previewed -> Authorizing (REQ-F-005, 026)
   void dismiss();    // Previewed: Cancel call, -> Idle; terminal states: -> Idle  (REQ-F-006)
   void cancelRun();  // Authorizing/Executing with cancelEnabled                 (REQ-F-013)
@@ -118,6 +127,13 @@ class TransactionFlow {
   // deterministic-advisor: the execution facts of the last Execute result, whatever its outcome (DESIGN 9).
   [[nodiscard]] const holonight_packages_domain::ExecutionFacts& facts() const noexcept { return facts_; }
   [[nodiscard]] std::span<const FlowAction> actions() const noexcept;  // REQ-F-021..024
+  // install-provider-choice: the first unanswered provider question; valid in ChoosingProvider.
+  [[nodiscard]] const std::vector<holonight_packages_domain::NeedsDecisionChoice>& providerChoices() const noexcept {
+    return provider_choices_;
+  }
+  [[nodiscard]] int providerRounds() const noexcept { return provider_rounds_; }
+  // The GetPlanTotals reply of the previewed plan; empty while pending and on any failure (REQ-F-023, REQ-F-026).
+  [[nodiscard]] const std::optional<holonight_packages_domain::PlanTotals>& totals() const noexcept { return totals_; }
   [[nodiscard]] int refreshRequests() const noexcept { return refresh_requests_; }
 
  private:
@@ -132,6 +148,9 @@ class TransactionFlow {
   void notify();
   void requestRefresh();
   void onPrepared(int generation, holonight_packages_domain::PrepareReply reply);
+  [[nodiscard]] bool asksOnlyForProviders() const;
+  void onProviderProbe(int generation, const holonight_packages_domain::VersionReply& reply);
+  void startTotals();
   void onExecuted(int generation, holonight_packages_domain::ExecuteReply reply);
   void onCancelled(int generation, const holonight_packages_domain::CancelReply& reply);
   void resolveDeferredClose();
@@ -160,6 +179,12 @@ class TransactionFlow {
   holonight_packages_domain::ExecutionFacts facts_;
   int generation_ = 0;
   int refresh_requests_ = 0;
+  // install-provider-choice (DESIGN 7): set only by request() for an install; a build, batch or upgrade plan never
+  // offers a choice page.
+  bool choice_allowed_ = false;
+  int provider_rounds_ = 0;
+  std::vector<holonight_packages_domain::NeedsDecisionChoice> provider_choices_;
+  std::optional<holonight_packages_domain::PlanTotals> totals_;
 };
 
 }  // namespace holonight_packages_application

@@ -10,14 +10,21 @@
     <!-- 5: version 4 plus a rule for PrepareLocalPlan and Execute of a local plan: when the preview or the install is
          refused for a conflict, an unmet dependency or a file conflict, the names of the reply are the packages of the
          request that cause the refusal. -->
+    <!-- 6: version 5 plus the option "providers" of PreparePlan and the method GetPlanTotals. No existing member
+         changed. -->
     <property name="BuildId" type="s" access="read"/>
     <property name="ProtocolVersion" type="u" access="read"/>
     <!-- true while a plan is being prepared, authorized or executed -->
     <property name="Busy" type="b" access="read"/>
 
-    <!-- action: "install" or "remove". names: package names. options: the only key that is recognised is
-         "install_reason" (type s), value "dependency", and only for "install". Any other key or value is refused
-         with InvalidArgument.
+    <!-- action: "install" or "remove". names: package names. options: the keys that are recognised are
+         "install_reason" (type s), value "dependency", and only for "install"; and "providers" (type a{ss}, version
+         6), only for "install": at most 32 entries, each from a dependency that libalpm asks a provider for to the
+         chosen package, both valid package names. A provider question whose dependency has an entry is answered with
+         that package; one without an entry is refused as NeedsDecision with its candidates. After the resolution, an
+         entry whose package is not among the candidates, or whose dependency was never asked, is InvalidArgument
+         naming the dependency. The plan keeps the entries, so Execute resolves the same way. Any other key or value
+         is refused with InvalidArgument.
          The reply is delayed; clients must use a call timeout above 10 seconds. Every domain refusal is a normal reply
          whose status carries a code from the error taxonomy; D-Bus errors are reserved for protocol faults. -->
     <method name="PreparePlan">
@@ -73,6 +80,19 @@
     <method name="Cancel">
       <arg direction="in" name="plan_id" type="s"/>
       <arg direction="out" name="status" type="(sasa(ssas))"/>
+    </method>
+
+    <!-- Version 6. The totals of the caller's own install, remove or local plan, from its preparation:
+         download_bytes, the bytes still to download (0 for a remove and a local plan), and size_change_bytes, the
+         installed-size change (negative for a net removal). Owner only: an unknown plan id and another caller's plan
+         are PlanNotFound alike, an expired plan is PlanExpired, an upgrade plan is InvalidArgument; both numbers are
+         then 0. Answers at once, also while another plan runs; needs no authorization, changes no plan and does not
+         extend the confirmation. -->
+    <method name="GetPlanTotals">
+      <arg direction="in" name="plan_id" type="s"/>
+      <arg direction="out" name="status" type="(sasa(ssas))"/>
+      <arg direction="out" name="download_bytes" type="t"/>
+      <arg direction="out" name="size_change_bytes" type="x"/>
     </method>
 
     <!-- Sent only to the unique name of the plan's owner. -->

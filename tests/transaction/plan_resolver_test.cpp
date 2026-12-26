@@ -1,12 +1,16 @@
 #include "fixture_root.h"
 #include "holonight_packages_transaction/alpm_transaction_engine.h"
 #include "manifest.h"
+#include "provider_fixtures.h"
 #include "repo_builder.h"
 
 #include <chrono>
+#include <cstdint>
+#include <filesystem>
 #include <fstream>
 #include <gmock/gmock.h>
 #include <gtest/gtest.h>
+#include <map>
 #include <string>
 #include <vector>
 
@@ -51,6 +55,10 @@ class ResolverTest : public ::testing::Test {
 
   auto install(std::vector<std::string> names) {
     return engine().resolve(PlanRequest{.action = PlanAction::Install, .names = std::move(names)});
+  }
+  auto installWith(std::vector<std::string> names, std::map<std::string, std::string> providers) {
+    return engine().resolve(
+        PlanRequest{.action = PlanAction::Install, .names = std::move(names), .providers = std::move(providers)});
   }
   auto remove(std::vector<std::string> names) {
     return engine().resolve(PlanRequest{.action = PlanAction::Remove, .names = std::move(names)});
@@ -290,6 +298,193 @@ TEST_F(ResolverTest, TwoProvidersOfADependencyNeedADecisionListingBoth) {
   EXPECT_EQ(plan.error().choices[0].kind, NeedsDecisionChoice::Kind::Provider);
   EXPECT_EQ(plan.error().choices[0].subject, "editor");
   EXPECT_THAT(plan.error().choices[0].candidates, UnorderedElementsAre("vi", "nano"));
+}
+
+// ---- install-provider-choice T-004, T-005: provider answers ----
+
+using holonight_transaction_testing::addNestedProviderWorld;
+using holonight_transaction_testing::addTwoProviderWorld;
+using holonight_transaction_testing::kBackend;
+using holonight_transaction_testing::kFfmpeg;
+using holonight_transaction_testing::kGstreamer;
+
+TEST_F(ResolverTest, TwoProvidersWithoutAnswerNeedADecision) {
+  addTwoProviderWorld(core_);
+  finish();
+  const std::string before = world_.localDbDigest();
+  const auto plan = install({"okular"});
+  ASSERT_FALSE(plan.has_value());
+  EXPECT_EQ(plan.error().code, TransactionErrorCode::NeedsDecision);
+  ASSERT_EQ(plan.error().choices.size(), 1U);
+  EXPECT_EQ(plan.error().choices[0].kind, NeedsDecisionChoice::Kind::Provider);
+  EXPECT_EQ(plan.error().choices[0].subject, kBackend);
+  EXPECT_THAT(plan.error().choices[0].candidates, ElementsAre(kFfmpeg, kGstreamer));
+  EXPECT_EQ(world_.localDbDigest(), before);
+}
+
+TEST_F(ResolverTest, AnsweredGstreamerInstallsOnlyGstreamer) {
+  addTwoProviderWorld(core_);
+  finish();
+  const auto plan = installWith({"okular"}, {{kBackend, kGstreamer}});
+  ASSERT_TRUE(plan.has_value()) << transactionErrorName(plan.error().code);
+  EXPECT_THAT(namesOf(*plan, ChangeKind::Target), ElementsAre("okular"));
+  EXPECT_THAT(namesOf(*plan, ChangeKind::Dependency), ElementsAre(kGstreamer));
+  EXPECT_THAT(journal_, ::testing::Contains(std::string("provider answer applied: ") + kBackend + " -> " + kGstreamer));
+}
+
+TEST_F(ResolverTest, FirstCandidateIsFfmpeg) {
+  addTwoProviderWorld(core_);
+  finish();
+  const auto plan = installWith({"okular"}, {{kBackend, kFfmpeg}});
+  ASSERT_TRUE(plan.has_value()) << transactionErrorName(plan.error().code);
+  EXPECT_THAT(namesOf(*plan, ChangeKind::Dependency), ElementsAre(kFfmpeg));
+}
+
+TEST_F(ResolverTest, NestedWorldNeedsThreeRounds) {
+  addNestedProviderWorld(core_);
+  finish();
+  const auto first = install({"tool"});
+  ASSERT_FALSE(first.has_value());
+  EXPECT_EQ(first.error().code, TransactionErrorCode::NeedsDecision);
+  ASSERT_EQ(first.error().choices.size(), 2U);
+  EXPECT_EQ(first.error().choices[0].subject, "editor");
+
+  EXPECT_EQ(first.error().choices[0].candidates.front(), "nano");
+  EXPECT_EQ(first.error().choices[1].subject, "pager");
+
+  const auto second = installWith({"tool"}, {{"editor", "nano"}});
+  ASSERT_FALSE(second.has_value());
+  EXPECT_EQ(second.error().code, TransactionErrorCode::NeedsDecision);
+  ASSERT_EQ(second.error().choices.size(), 1U);
+  EXPECT_EQ(second.error().choices[0].subject, "pager");
+  EXPECT_THAT(second.error().choices[0].candidates, ElementsAre("less", "most"));
+
+  const auto third = installWith({"tool"}, {{"editor", "nano"}, {"pager", "most"}});
+  ASSERT_TRUE(third.has_value()) << transactionErrorName(third.error().code);
+  EXPECT_THAT(third->provider_candidates.at("editor"), ElementsAre("nano", "vi"));
+  EXPECT_THAT(third->provider_candidates.at("pager"), ElementsAre("less", "most"));
+  EXPECT_THAT(namesOf(*third, ChangeKind::Dependency), UnorderedElementsAre("nano", "most"));
+
+  const auto alternative = installWith({"tool"}, {{"editor", "vi"}});
+  ASSERT_TRUE(alternative.has_value()) << transactionErrorName(alternative.error().code);
+  EXPECT_THAT(namesOf(*alternative, ChangeKind::Dependency), ElementsAre("vi"));
+}
+
+TEST_F(ResolverTest, AnswerNotAmongCandidatesIsInvalidArgument) {
+  addTwoProviderWorld(core_);
+  finish();
+  const std::string before = world_.localDbDigest();
+  for (const char* chosen : {"okular", "not-in-any-repository"}) {
+    const auto plan = installWith({"okular"}, {{kBackend, chosen}});
+    ASSERT_FALSE(plan.has_value()) << chosen;
+    EXPECT_EQ(plan.error().code, TransactionErrorCode::InvalidArgument) << chosen;
+    EXPECT_THAT(plan.error().names, ElementsAre(kBackend));
+    EXPECT_THAT(plan.error().choices, IsEmpty());
+  }
+  EXPECT_EQ(world_.localDbDigest(), before);
+}
+
+TEST_F(ResolverTest, AnswerForAQuestionThatWasNotAskedIsInvalidArgument) {
+  addTwoProviderWorld(core_);
+  finish();
+  const std::string before = world_.localDbDigest();
+  const auto plan = installWith({"okular"}, {{kBackend, kGstreamer}, {"editor", "vi"}});
+  ASSERT_FALSE(plan.has_value());
+  EXPECT_EQ(plan.error().code, TransactionErrorCode::InvalidArgument);
+  EXPECT_THAT(plan.error().names, ElementsAre("editor"));
+  EXPECT_EQ(world_.localDbDigest(), before);
+}
+
+TEST_F(ResolverTest, AnAnswerIsNotJudgedWhenAnotherRefusalStopsTheResolution) {
+  addTwoProviderWorld(core_);
+  finish();
+  const auto plan = installWith({"absent"}, {{"editor", "vi"}});
+  ASSERT_FALSE(plan.has_value());
+  EXPECT_EQ(plan.error().code, TransactionErrorCode::PackageNotFound);
+}
+
+// ---- install-provider-choice T-007: the provider row and determinism ----
+
+TEST_F(ResolverTest, ProviderRowIsAnOrdinaryDependencyRow) {
+  addTwoProviderWorld(core_);
+  finish();
+  const auto plan = installWith({"okular"}, {{kBackend, kGstreamer}});
+  ASSERT_TRUE(plan.has_value()) << transactionErrorName(plan.error().code);
+  ASSERT_EQ(plan->changes.size(), 2U);
+  const auto& row = plan->changes[1];
+  EXPECT_EQ(row.name, kGstreamer);
+  EXPECT_EQ(row.kind, ChangeKind::Dependency);
+  EXPECT_EQ(row.repository, "core");
+  EXPECT_EQ(row.new_version, "1.0-1");
+  EXPECT_TRUE(row.old_version.empty());
+  EXPECT_GT(row.download_bytes, 0U);
+}
+
+TEST_F(ResolverTest, SameRequestGivesEqualPreviewAndCandidateOrder) {
+  addTwoProviderWorld(core_);
+  finish();
+  const auto first = installWith({"okular"}, {{kBackend, kGstreamer}});
+  const auto second = installWith({"okular"}, {{kBackend, kGstreamer}});
+  ASSERT_TRUE(first.has_value() && second.has_value());
+  EXPECT_EQ(first->changes, second->changes);
+  EXPECT_EQ(first->hooks, second->hooks);
+  EXPECT_EQ(first->totals, second->totals);
+  const auto askedOnce = install({"okular"});
+  const auto askedTwice = install({"okular"});
+  ASSERT_FALSE(askedOnce.has_value() || askedTwice.has_value());
+  EXPECT_EQ(askedOnce.error().choices, askedTwice.error().choices);
+}
+
+// ---- install-provider-choice T-008: totals of install and remove plans ----
+
+TEST_F(ResolverTest, InstallTotalsSumTheTargetAndTheDependency) {
+  using holonight_transaction_testing::sizedPackage;
+  core_.add(sizedPackage("target", 1000, {"dependency"})).add(sizedPackage("dependency", 500));
+  finish();
+  const auto plan = install({"target"});
+  ASSERT_TRUE(plan.has_value()) << transactionErrorName(plan.error().code);
+  ASSERT_TRUE(plan->totals.has_value());
+  EXPECT_EQ(plan->totals->installed_size_change, 1500);
+  std::uint64_t downloads = 0;
+  for (const auto& change : plan->changes) {
+    downloads += change.download_bytes;
+  }
+  EXPECT_GT(downloads, 0U);
+  EXPECT_EQ(plan->totals->download_bytes, downloads);
+}
+
+TEST_F(ResolverTest, CachedPackagesDownloadNothing) {
+  using holonight_transaction_testing::sizedPackage;
+  core_.add(sizedPackage("target", 1000));
+  finish();
+  std::filesystem::copy_file(core_.packagePath("target"), world_.cacheDir() / core_.packagePath("target").filename());
+  const auto plan = install({"target"});
+  ASSERT_TRUE(plan.has_value()) << transactionErrorName(plan.error().code);
+  ASSERT_TRUE(plan->totals.has_value());
+  EXPECT_EQ(plan->totals->download_bytes, 0U);
+  EXPECT_EQ(plan->totals->installed_size_change, 1000);
+}
+
+TEST_F(ResolverTest, RemovalTotalIsNegative) {
+  using holonight_transaction_testing::sizedPackage;
+  core_.add(pkg("unused"));
+  finish();
+  world_.installPackage(sizedPackage("doomed", 300));
+  const auto plan = remove({"doomed"});
+  ASSERT_TRUE(plan.has_value()) << transactionErrorName(plan.error().code);
+  ASSERT_TRUE(plan->totals.has_value());
+  EXPECT_EQ(plan->totals->installed_size_change, -300);
+  EXPECT_EQ(plan->totals->download_bytes, 0U);
+}
+
+TEST_F(ResolverTest, TotalsNeverTakePartInPlanEquality) {
+  addTwoProviderWorld(core_);
+  finish();
+  auto plan = installWith({"okular"}, {{kBackend, kGstreamer}});
+  ASSERT_TRUE(plan.has_value());
+  auto other = *plan;
+  other.totals = holonight_packages_domain::PlanTotals{.download_bytes = 1, .installed_size_change = -1};
+  EXPECT_TRUE(holonight_packages_domain::samePlan(*plan, other));
 }
 
 TEST_F(ResolverTest, AConflictWithAnInstalledPackageNeedsADecision) {

@@ -5,6 +5,7 @@
 #include "holonight_packages_transaction/alpm_transaction_engine.h"
 #include "holonight_packages_transaction/database_lock.h"
 #include "manifest.h"
+#include "provider_fixtures.h"
 #include "repo_builder.h"
 
 #include <algorithm>
@@ -12,6 +13,7 @@
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
+#include <cstdint>
 #include <fcntl.h>
 #include <fstream>
 #include <gmock/gmock.h>
@@ -275,6 +277,74 @@ TEST_F(ExecutionTest, ARefusalDuringReResolutionBecomesPlanChanged) {
   EXPECT_EQ(result.failure.code, TransactionErrorCode::PlanChanged);
   EXPECT_TRUE(result.failure.names.empty());
 }
+
+// ---- install-provider-choice T-006: Execute re-resolves with the stored provider answers ----
+
+TEST_F(ExecutionTest, SecondCandidatePreparedIsInstalledByExecute) {
+  SKIP_UNLESS_FRESH_GPGME();
+  holonight_transaction_testing::addTwoProviderWorld(core_);
+  finish();
+  const PlanRequest request{
+      .action = PlanAction::Install,
+      .names = {"okular"},
+      .providers = {{holonight_transaction_testing::kBackend, holonight_transaction_testing::kGstreamer}},
+  };
+  auto plan = engine().resolve(request);
+  ASSERT_TRUE(plan.has_value()) << transactionErrorName(plan.error().code);
+  const ExecutionResult result = run(Approved{.request = request, .plan = *plan});
+  ASSERT_EQ(result.outcome, ExecutionOutcome::Succeeded) << transactionErrorName(result.failure.code);
+  EXPECT_TRUE(world_.isInstalled(holonight_transaction_testing::kGstreamer));
+  EXPECT_FALSE(world_.isInstalled(holonight_transaction_testing::kFfmpeg));
+  std::vector<std::string> changed;
+  changed.reserve(result.changed.size());
+  for (const auto& change : result.changed) {
+    changed.push_back(change.name);
+  }
+  EXPECT_THAT(changed, UnorderedElementsAre("okular", holonight_transaction_testing::kGstreamer));
+}
+
+enum class CandidateChange : std::uint8_t { Add, RemoveUnselected, RemoveSelected, EliminateQuestion };
+
+class CandidateChangeTest : public ExecutionTest, public testing::WithParamInterface<CandidateChange> {};
+
+TEST_P(CandidateChangeTest, ChangedCandidateSetReturnsPlanChanged) {
+  using namespace holonight_transaction_testing;
+  const auto change = GetParam();
+  if (change == CandidateChange::RemoveSelected || change == CandidateChange::RemoveUnselected) {
+    core_.add(sizedPackage("third", 600, {}, {kBackend}));
+  }
+  holonight_transaction_testing::addTwoProviderWorld(core_);
+  finish();
+  const PlanRequest request{
+      .action = PlanAction::Install,
+      .names = {"okular"},
+      .providers = {{holonight_transaction_testing::kBackend, holonight_transaction_testing::kGstreamer}},
+  };
+  auto plan = engine().resolve(request);
+  ASSERT_TRUE(plan.has_value()) << transactionErrorName(plan.error().code);
+  onStage = [this, change](std::string_view stage) {
+    if (stage == "opened") {
+      if (change == CandidateChange::Add) {
+        core_.add(sizedPackage("third", 600, {}, {kBackend}));
+      } else if (change == CandidateChange::RemoveSelected) {
+        core_.add(sizedPackage(kGstreamer, 700));
+      } else {
+        core_.add(sizedPackage(kFfmpeg, 500));
+      }
+      core_.publish();
+    }
+  };
+  const std::string before = world_.localDbDigest();
+  const ExecutionResult result = run(Approved{.request = request, .plan = *plan});
+  ASSERT_EQ(result.outcome, ExecutionOutcome::Failed);
+  EXPECT_EQ(result.failure.code, TransactionErrorCode::PlanChanged);
+  EXPECT_EQ(world_.localDbDigest(), before);
+  EXPECT_FALSE(world_.isInstalled("okular"));
+}
+
+INSTANTIATE_TEST_SUITE_P(Providers, CandidateChangeTest,
+                         testing::Values(CandidateChange::Add, CandidateChange::RemoveUnselected,
+                                         CandidateChange::RemoveSelected, CandidateChange::EliminateQuestion));
 
 TEST_F(ExecutionTest, EnvironmentFailuresKeepTheirOwnCodes) {
   core_.add(pkg("app"));

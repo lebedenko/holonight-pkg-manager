@@ -7,6 +7,7 @@
 
 #include <QtConcurrentRun>
 
+#include <algorithm>
 #include <exception>
 #include <string>
 #include <utility>
@@ -396,4 +397,13 @@ void ExploreModel::setIconResolver(PackageIconResolver* resolver) {
       }
     });
   }
+}
+
+std::optional<SyncPackage> ExploreModel::findPackage(std::string_view name) const {
+  if (!index_) {
+    return std::nullopt;
+  }
+  const auto& packages = index_->packages();
+  const auto found = std::ranges::find(packages, name, &SyncPackage::name);
+  return found == packages.end() ? std::nullopt : std::optional<SyncPackage>(*found);
 }

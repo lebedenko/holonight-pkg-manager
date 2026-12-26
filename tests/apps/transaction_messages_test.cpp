@@ -1,6 +1,10 @@
 #include "TransactionMessages.h"
 
+#include <QLocale>
+
 #include <gtest/gtest.h>
+#include <utility>
+#include <vector>
 
 namespace {
 
@@ -71,6 +75,74 @@ TEST(TransactionMessages, NamesAreInsertedAsPlainTextWithoutInterpretation) {
 TEST(TransactionMessages, RemoveConfirmLabelPluralises) {
   EXPECT_EQ(removeConfirmLabel(1), QStringLiteral("Remove 1 package"));
   EXPECT_EQ(removeConfirmLabel(3), QStringLiteral("Remove 3 packages"));
+}
+
+// ---- install-provider-choice T-023: the decision forms (DESIGN 8) ----
+
+using holonight_packages_domain::NeedsDecisionChoice;
+using holonight_packages_domain::TransactionFailure;
+using ChoiceKind = NeedsDecisionChoice::Kind;
+
+TransactionFailure decision(std::vector<NeedsDecisionChoice> choices) {
+  return TransactionFailure{.code = TransactionErrorCode::NeedsDecision, .names = {}, .choices = std::move(choices)};
+}
+
+NeedsDecisionChoice conflictChoice() {
+  return {.kind = ChoiceKind::Conflict, .subject = "pipewire-jack", .candidates = {"pipewire-jack", "jack2"}};
+}
+NeedsDecisionChoice replaceChoice() {
+  return {.kind = ChoiceKind::Replace, .subject = "old-tool", .candidates = {"old-tool", "new-tool"}};
+}
+NeedsDecisionChoice providerChoice() {
+  return {
+      .kind = ChoiceKind::Provider,
+      .subject = "qt6-multimedia-backend",
+      .candidates = {"qt6-multimedia-ffmpeg", "qt6-multimedia-gstreamer"},
+  };
+}
+
+TEST(TransactionMessages, ConflictFormIsExact) {
+  EXPECT_EQ(failureText(decision({conflictChoice()}), PlanAction::Install, true),
+            QStringLiteral("pipewire-jack conflicts with installed jack2. Use pacman for it. Nothing was changed."));
+}
+
+TEST(TransactionMessages, ReplacementProviderAndMixedFormsAreExact) {
+  EXPECT_EQ(failureText(decision({replaceChoice()}), PlanAction::Install, true),
+            QStringLiteral("new-tool replaces installed old-tool. Use pacman for it. Nothing was changed."));
+  EXPECT_EQ(failureText(decision({providerChoice()}), PlanAction::Install, true),
+            QStringLiteral("qt6-multimedia-backend can be provided by more than one package: qt6-multimedia-ffmpeg, "
+                           "qt6-multimedia-gstreamer. Use pacman for it. Nothing was changed."));
+  EXPECT_EQ(failureText(decision({conflictChoice(), providerChoice()}), PlanAction::Install, true),
+            QStringLiteral("The change needs several decisions: pipewire-jack conflicts with installed jack2; "
+                           "qt6-multimedia-backend has several providers (qt6-multimedia-ffmpeg, "
+                           "qt6-multimedia-gstreamer). Use pacman for it. Nothing was changed."));
+  EXPECT_EQ(failureText(decision({}), PlanAction::Install, true),
+            QStringLiteral("The change needs a decision that this app does not make. Use pacman for it. Nothing was "
+                           "changed."));
+}
+
+TEST(TransactionMessages, EveryFormHasItsPlaceholders) {
+  // Every name lands in the text once, and a name that looks like a placeholder is not substituted again.
+  const NeedsDecisionChoice tricky{.kind = ChoiceKind::Conflict, .subject = "%2", .candidates = {"%2", "b%1"}};
+  EXPECT_EQ(failureText(decision({tricky}), PlanAction::Install, true),
+            QStringLiteral("%2 conflicts with installed b%1. Use pacman for it. Nothing was changed."));
+  for (const auto& choice : {conflictChoice(), replaceChoice(), providerChoice()}) {
+    const QString text = failureText(decision({choice}), PlanAction::Install, true);
+    EXPECT_FALSE(text.contains(QStringLiteral("%1")) || text.contains(QStringLiteral("%2"))) << text.toStdString();
+    for (const auto& name : choice.candidates) {
+      EXPECT_TRUE(text.contains(QString::fromStdString(name))) << text.toStdString();
+    }
+  }
+  // Another code keeps its own entry even with choices attached.
+  TransactionFailure other = decision({conflictChoice()});
+  other.code = TransactionErrorCode::Busy;
+  EXPECT_EQ(failureText(other, PlanAction::Install, true),
+            failureText(TransactionErrorCode::Busy, {}, PlanAction::Install, true));
+}
+
+TEST(TransactionMessages, DataSizeTextIsTheSystemFormatting) {
+  EXPECT_EQ(dataSizeText(1048576), QLocale::system().formattedDataSize(1048576));
+  EXPECT_EQ(dataSizeText(0), QLocale::system().formattedDataSize(0));
 }
 
 }  // namespace

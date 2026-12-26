@@ -9,6 +9,7 @@
 #include "version_policy.h"
 
 #include <algorithm>
+#include <cstdint>
 #include <cstdlib>
 #include <filesystem>
 #include <set>
@@ -24,6 +25,7 @@ using holonight_packages_domain::PlanAction;
 using holonight_packages_domain::PlannedChange;
 using holonight_packages_domain::PlanRequest;
 using holonight_packages_domain::ResolvedPlan;
+using holonight_packages_domain::sanitizeOffendingValue;
 using holonight_packages_domain::TransactionErrorCode;
 using holonight_packages_domain::TransactionFailure;
 
@@ -84,12 +86,35 @@ void freePrepareData(alpm_errno_t error, alpm_list_t* data) {
   }
 }
 
+// A package's installed size in bytes; libalpm reports a negative value only for a broken entry, which counts as zero.
+std::int64_t installedSize(alpm_pkg_t* package) {
+  return package != nullptr ? std::max<std::int64_t>(alpm_pkg_get_isize(package), 0) : 0;
+}
+
+// install-provider-choice REQ-F-008, REQ-F-010: the installed size of every package added, minus that of the installed
+// package of the same name it replaces in place; the download total is the sum of the changes' download bytes.
+holonight_packages_domain::PlanTotals additionTotals(alpm_handle_t* handle, const std::vector<PlannedChange>& changes) {
+  holonight_packages_domain::PlanTotals totals;
+  alpm_db_t* local = alpm_get_localdb(handle);
+  for (const alpm_list_t* item = alpm_trans_get_add(handle); item != nullptr; item = item->next) {
+    auto* package = static_cast<alpm_pkg_t*>(item->data);
+    totals.installed_size_change +=
+        installedSize(package) - installedSize(alpm_db_get_pkg(local, alpm_pkg_get_name(package)));
+  }
+  for (const PlannedChange& change : changes) {
+    totals.download_bytes += change.download_bytes;
+  }
+  return totals;
+}
+
 class Resolution {
  public:
   Resolution(AlpmSession& session, const LogSink& journal, const PlanRequest& request, ResolveMode mode)
       : session_(&session), journal_(&journal), request_(&request), mode_(mode), handle_(session.handle()) {}
 
   std::expected<ResolvedPlan, TransactionFailure> run() {
+    // install-provider-choice REQ-F-002, REQ-F-004: the same answers for the preview and for the re-resolution.
+    session_->questions().setProviderAnswers(request_->providers);
     switch (request_->action) {
       case PlanAction::Install:
         return install();
@@ -289,6 +314,25 @@ class Resolution {
         failure = refuse(TransactionErrorCode::PackageNotFound, sortedUnique(session_->questions().unresolvable()));
       }
     }
+    // install-provider-choice REQ-F-006 (e), (f): judged only when libalpm resolved to the end (a plan or a decision),
+    // because only then has every provider question been raised. A bad answer outranks an open decision.
+    if (!failure || failure->code == TransactionErrorCode::NeedsDecision) {
+      if (auto bad = session_->questions().providerAnswerViolations(); !bad.empty()) {
+        std::vector<std::string> names;
+        names.reserve(bad.size());
+        for (const std::string& subject : bad) {
+          names.push_back(sanitizeOffendingValue(subject));
+        }
+        failure = refuse(TransactionErrorCode::InvalidArgument, std::move(names));
+      }
+    }
+    if (!failure) {
+      for (const auto& [subject, chosen] : session_->questions().appliedProviderAnswers()) {
+        std::string line = "provider answer applied: ";
+        line.append(subject).append(" -> ").append(chosen);
+        (*journal_)(LogLevel::Info, line);
+      }
+    }
     return failure;
   }
 
@@ -466,6 +510,7 @@ class Resolution {
     std::vector<std::string> partial;
     ResolvedPlan plan;
     plan.action = PlanAction::Install;
+    plan.provider_candidates = session_->questions().providerCandidates();
     for (const alpm_list_t* item = alpm_trans_get_add(handle_); item != nullptr; item = item->next) {
       auto* package = static_cast<alpm_pkg_t*>(item->data);
       const std::string name = alpm_pkg_get_name(package);
@@ -498,6 +543,7 @@ class Resolution {
       return std::unexpected(refuse(TransactionErrorCode::NothingToDo));
     }
     sortChanges(plan.changes);
+    plan.totals = additionTotals(handle_, plan.changes);
     std::vector<HookInstallFact> facts;
     facts.reserve(plan.changes.size());
     for (const PlannedChange& change : plan.changes) {
@@ -610,6 +656,7 @@ class Resolution {
       plan.changes.push_back(std::move(change));
     }
     sortChanges(plan.changes);
+    plan.totals = additionTotals(handle_, plan.changes);
     std::vector<HookInstallFact> facts;
     facts.reserve(plan.changes.size());
     for (const PlannedChange& change : plan.changes) {
@@ -701,6 +748,11 @@ class Resolution {
       return std::unexpected(refuse(TransactionErrorCode::ProtectedPackage, sortedUnique(std::move(protectedOrphans))));
     }
     sortChanges(plan.changes);
+    holonight_packages_domain::PlanTotals totals;
+    for (const alpm_list_t* item = alpm_trans_get_remove(handle_); item != nullptr; item = item->next) {
+      totals.installed_size_change -= installedSize(static_cast<alpm_pkg_t*>(item->data));
+    }
+    plan.totals = totals;
     std::vector<HookRemovalFact> facts;
     facts.reserve(alpm_list_count(alpm_trans_get_remove(handle_)));
     for (const alpm_list_t* item = alpm_trans_get_remove(handle_); item != nullptr; item = item->next) {

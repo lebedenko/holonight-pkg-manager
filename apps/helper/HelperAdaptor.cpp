@@ -36,4 +36,9 @@ void HelperAdaptor::Cancel(const QString& planId, const QDBusMessage& message) {
   service_->cancel(message, planId);
 }
 
+void HelperAdaptor::GetPlanTotals(const QString& planId, const QDBusMessage& message) {
+  message.setDelayedReply(true);
+  service_->planTotals(message, planId);
+}
+
 }  // namespace holonight_helper

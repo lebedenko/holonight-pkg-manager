@@ -38,6 +38,12 @@ inline constexpr std::size_t kNoteCount = 10;
 [[nodiscard]] QString failureText(holonight_packages_domain::TransactionErrorCode code,
                                   const std::vector<std::string>& names, holonight_packages_domain::PlanAction action,
                                   bool changed_empty);
+// install-provider-choice REQ-F-021, REQ-F-022 (DESIGN 8): a NeedsDecision failure names its choices (a conflict, a
+// replacement, a provider, or several of them in one text); every other failure is the code's entry above.
+[[nodiscard]] QString failureText(const holonight_packages_domain::TransactionFailure& failure,
+                                  holonight_packages_domain::PlanAction action, bool changed_empty);
+// A byte count in the system locale's data size format.
+[[nodiscard]] QString dataSizeText(qint64 bytes);
 [[nodiscard]] QString noteText(Note note);
 [[nodiscard]] QString phaseLabel(holonight_packages_domain::ProgressPhase phase);
 [[nodiscard]] QString removeConfirmLabel(int package_count);  // "Remove 1 package" | "Remove N packages"

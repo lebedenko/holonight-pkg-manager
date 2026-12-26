@@ -8,6 +8,7 @@
 #include <cstdint>
 #include <expected>
 #include <filesystem>
+#include <map>
 #include <memory>
 #include <optional>
 #include <string>
@@ -19,16 +20,22 @@ namespace holonight_packages_domain {
 // InstallLocal (aur-build-workflow REQ-F-066) is appended so that the existing values stay.
 enum class PlanAction : std::uint8_t { Install, Remove, Upgrade, InstallLocal };
 
-// One option of PreparePlan as the helper received it: the key and, when the variant held a string, its value.
+// One option of PreparePlan as the helper received it: the key and, when the variant held a string, its value; when
+// the variant held an a{ss}, its entries (install-provider-choice REQ-F-001).
 struct PlanOption {
   std::string key;
   std::optional<std::string> value;
+  std::optional<std::map<std::string, std::string>> map;
 
   bool operator==(const PlanOption&) const = default;
 };
 
 inline constexpr std::string_view kInstallReasonOption = "install_reason";
 inline constexpr std::string_view kInstallReasonDependency = "dependency";
+// install-provider-choice REQ-F-001, REQ-F-006 (c): subject (the dependency libalpm asks a provider for) to the chosen
+// package, install only, at most 32 entries.
+inline constexpr std::string_view kProvidersOption = "providers";
+inline constexpr std::size_t kMaxProviderAnswers = 32;
 
 // One locally built package file of PrepareLocalPlan: the identity that the caller expects (REQ-F-050) and, on the
 // helper side, the staged copy. `staged` is set by the helper's stager, never from a caller's input.
@@ -65,6 +72,9 @@ struct PlanRequest {
   // (aur-build-workflow REQ-F-047). The enum is the one of package.h.
   InstallReason reason = InstallReason::Explicit;
   std::optional<LocalInstall> local;  // set exactly when action is InstallLocal; names then equal its package names
+  // The provider answers of an install (install-provider-choice REQ-F-002): subject to chosen package. Ordered, so that
+  // equality and the journal are deterministic. Kept with the plan, so Execute re-resolves with them (REQ-F-004).
+  std::map<std::string, std::string> providers;
 
   bool operator==(const PlanRequest&) const = default;
 };
@@ -91,9 +101,10 @@ inline constexpr std::size_t kBuildIdLength = 32;
     const std::vector<std::string>& optionKeys);
 
 // Validates what a caller sent to PreparePlan before libalpm is touched: the action, 1 to 64 unique valid names, and
-// the options (REQ-F-014..016). The only option is `install_reason` with the string value "dependency", and only for
-// install (aur-build-workflow REQ-F-047, REQ-C-002). A failure is InvalidArgument whose `names` hold the sanitized
-// offending values (names, or option keys).
+// the options (REQ-F-014..016). The options are `install_reason` with the string value "dependency", and only for
+// install (aur-build-workflow REQ-F-047, REQ-C-002), and `providers`, an a{ss} of at most 32 entries whose keys and
+// values are valid names, and only for install (install-provider-choice REQ-F-001, REQ-F-006 (a) to (d)). A failure is
+// InvalidArgument whose `names` hold the sanitized offending values (names, or option keys).
 [[nodiscard]] std::expected<PlanRequest, TransactionFailure> validateRequest(std::string_view action,
                                                                              const std::vector<std::string>& names,
                                                                              const std::vector<PlanOption>& options);

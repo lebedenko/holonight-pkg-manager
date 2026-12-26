@@ -59,14 +59,19 @@ std::size_t PlanStore::localPlanCount() const {
 }
 
 PlanLookup PlanStore::find(const PlanId& plan_id, const CallerIdentity& caller) {
+  const auto result = lookup(plan_id, caller);
+  if (result.kind == PlanLookup::Kind::Expired) {
+    consume(plan_id);
+  }
+  return result;
+}
+
+PlanLookup PlanStore::lookup(const PlanId& plan_id, const CallerIdentity& caller) const {
   const auto found = plans_.find(plan_id);
   if (found == plans_.end() || found->second.owner != caller) {
     return PlanLookup{.kind = PlanLookup::Kind::NotFound, .plan = nullptr};
   }
   if (expired(found->second)) {
-    const StoredPlan gone = std::move(found->second);
-    plans_.erase(found);
-    notifyDiscarded(gone);
     return PlanLookup{.kind = PlanLookup::Kind::Expired, .plan = nullptr};
   }
   return PlanLookup{.kind = PlanLookup::Kind::Found, .plan = &found->second};

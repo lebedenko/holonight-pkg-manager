@@ -5,18 +5,21 @@
 #include "holonight_packages_application/build_flow.h"
 #include "holonight_packages_application/package_list_refresh.h"
 #include "holonight_packages_application/transaction_flow.h"
+#include "holonight_packages_domain/sync_package.h"
 #include "holonight_packages_domain/transaction_service.h"
 
 #include <QDateTime>
 #include <QObject>
 #include <QString>
 #include <QStringList>
+#include <QVariantList>
 #include <QtQmlIntegration/qqmlintegration.h>
 
 #include <cstdint>
 #include <functional>
 #include <memory>
 #include <optional>
+#include <string_view>
 
 // The transaction view-model (SPEC glossary): it owns a TransactionFlow, turns its state into QML properties and
 // texts, and owns the row models of the dialogs. It holds no D-Bus type: everything goes through the port.
@@ -60,6 +63,11 @@ class TransactionController : public QObject, public holonight_packages_applicat
   Q_PROPERTY(QString downloadText READ downloadText NOTIFY changed)
   Q_PROPERTY(QString sizeChangeText READ sizeChangeText NOTIFY changed)
   Q_PROPERTY(QString previewHeading READ previewHeading NOTIFY changed)
+  // install-provider-choice: the choice page's groups, [{subject, candidates: [{name, detail}]}] in helper order, and
+  // the Download and Disk usage lines of an install, remove or local preview (empty until GetPlanTotals answered).
+  Q_PROPERTY(QVariantList providerGroups READ providerGroups NOTIFY changed)
+  Q_PROPERTY(QString totalsDownloadText READ totalsDownloadText NOTIFY changed)
+  Q_PROPERTY(QString totalsDiskText READ totalsDiskText NOTIFY changed)
   Q_PROPERTY(QString heldBackHeading READ heldBackHeading CONSTANT)
   // deterministic-advisor: null when the application runs without an advisor (every pre-existing test).
   Q_PROPERTY(AdvisorController* advisor READ advisor NOTIFY advisorChanged)
@@ -78,10 +86,11 @@ class TransactionController : public QObject, public holonight_packages_applicat
     Cancelled,
     Unknown,
     HelperUnavailable,
+    ChoosingProvider,
   };
   Q_ENUM(State)
 
-  enum class Page : quint8 { None, Preparing, Confirm, Progress, Result };
+  enum class Page : quint8 { None, Preparing, Confirm, Progress, Result, Choice };
   Q_ENUM(Page)
 
   TransactionController(holonight_packages_domain::TransactionService& service,
@@ -128,6 +137,12 @@ class TransactionController : public QObject, public holonight_packages_applicat
   [[nodiscard]] QString sizeChangeText() const;
   [[nodiscard]] QString previewHeading() const;
   [[nodiscard]] static QString heldBackHeading();
+  [[nodiscard]] QVariantList providerGroups() const { return provider_groups_; }
+  [[nodiscard]] QString totalsDownloadText() const;
+  [[nodiscard]] QString totalsDiskText() const;
+  // The catalog entry of a candidate, for its detail line; nullopt when the catalog does not list it (REQ-F-015).
+  using CandidateLookup = std::function<std::optional<holonight_packages_domain::SyncPackage>(std::string_view name)>;
+  void setCandidateLookup(CandidateLookup lookup) { candidate_lookup_ = std::move(lookup); }
   [[nodiscard]] AdvisorController* advisor() const noexcept { return advisor_; }
   // Non-owning; the composition root owns the advisor. Set before the QML loads.
   void setAdvisor(AdvisorController* advisor);
@@ -135,6 +150,8 @@ class TransactionController : public QObject, public holonight_packages_applicat
   Q_INVOKABLE bool requestInstall(const QString& name);
   Q_INVOKABLE bool requestRemove(const QString& name);
   Q_INVOKABLE void confirm();
+  // The choice page's Continue: chosen[i] is the picked candidate of providerGroups[i] (REQ-F-016).
+  Q_INVOKABLE void continueProviders(const QStringList& chosen);
   Q_INVOKABLE void dismiss();
   Q_INVOKABLE void cancelRun();
   Q_INVOKABLE void tryAgain();
@@ -185,6 +202,7 @@ class TransactionController : public QObject, public holonight_packages_applicat
   void informAdvisor(holonight_packages_application::FlowState previous,
                      holonight_packages_application::FlowState state);
   void syncRows();
+  [[nodiscard]] QVariantList buildProviderGroups() const;
   enum class UpgradeEntry : quint8 { Page, Retry, PartialUpgrade };
   void probeUpgrade(UpgradeEntry entry);
   void refreshHelper();
@@ -217,5 +235,7 @@ class TransactionController : public QObject, public holonight_packages_applicat
   std::optional<holonight_packages_domain::TransactionFailure> last_failure_;
   std::function<QString()> local_notice_;
   QString next_plan_note_;
+  CandidateLookup candidate_lookup_;
+  QVariantList provider_groups_;
   std::shared_ptr<int> alive_ = std::make_shared<int>(0);
 };

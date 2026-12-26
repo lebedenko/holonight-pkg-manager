@@ -167,6 +167,9 @@ PackagesApplication::PackagesApplication(int& argc, char** argv) : QGuiApplicati
     return aur ? aur->trust_notice : std::string();
   };
   transaction_controller_->setLocalInstallNotice([aur_notice] { return QString::fromStdString(aur_notice()); });
+  // install-provider-choice REQ-F-015: the choice page shows the repository, version and description it already has.
+  transaction_controller_->setCandidateLookup(
+      [explore = explore_model_.get()](std::string_view name) { return explore->findPackage(name); });
   builds_client_ = std::make_unique<DBusBuildsClient>(owner);
   builds_controller_ = std::make_unique<BuildsController>(*builds_client_, *transaction_controller_, aur_notice);
   QObject::connect(aur_status_reader_.get(), &AurStatusReader::statusChanged, builds_controller_.get(),

@@ -37,9 +37,10 @@ it, authorizes every change through polkit, and exits when it has nothing to do.
 Interface `org.holonight.PackageHelper1.Transactions` on the system bus, object `/org/holonight/PackageHelper1`
 (`dbus/org.holonight.PackageHelper1.xml`).
 
-1. `PreparePlan(action, names, options)` needs no authorization. `action` is `install` or `remove`; the only option is
+1. `PreparePlan(action, names, options)` needs no authorization. `action` is `install` or `remove`; the options are
    `install_reason` = `"dependency"` (`ProtocolVersion` 4, `install` only), which installs every package of the plan
-   with the reason "dependency"; any other key or value is `InvalidArgument`. The reply carries a status, a plan ID and a preview. **Use a call timeout above 10 seconds** (the call
+   with the reason "dependency", and `providers` (`ProtocolVersion` 6, item 13); any other key or value is
+   `InvalidArgument`. The reply carries a status, a plan ID and a preview. **Use a call timeout above 10 seconds** (the call
    resolves dependencies; the default 25 s of most bindings is enough, a shorter one is not).
 2. `Execute(plan_id)` takes only the plan ID. polkit is asked at this point (`org.holonight.packages.install` or
    `.remove`), then the helper re-resolves the plan and runs it only if it is unchanged. The reply arrives when the
@@ -72,8 +73,10 @@ Interface `org.holonight.PackageHelper1.Transactions` on the system bus, object 
    committed first with its required dependencies (`KeyringStep` 1 of 2), then the rest (`MainStep` 2 of 2, or 1 of 1). A failure after the point
    of no return is `UpgradePartiallyApplied` naming the step (`keyring` or `main`); running the upgrade again finishes
    it.
-10. Clients check `ProtocolVersion` (now 5) before they call `PrepareUpgrade` (2), rely on `ExecutionFacts` (3), call
-    `PrepareLocalPlan` or send `install_reason` (4), or match the names of a refused local plan to its files (5).
+10. Clients check `ProtocolVersion` (now 6) before they call `PrepareUpgrade` (2), rely on `ExecutionFacts` (3), call
+    `PrepareLocalPlan` or send `install_reason` (4), match the names of a refused local plan to its files (5), or send
+    `providers` (6). A client may call `GetPlanTotals` (6) without checking and treat an unknown-method error as "no
+    totals".
 11. `ExecutionFacts(plan_id, version, commit_started, pacnew, pacsave, failed_hooks, failed_scriptlets)`
     (`ProtocolVersion` 3) is sent only to the owner's unique name, immediately before the `Execute` reply of a
     transaction that succeeded or whose libalpm commit began (also a `Failed` or `Cancelled` one), and never for a
@@ -100,6 +103,26 @@ Interface `org.holonight.PackageHelper1.Transactions` on the system bus, object 
     `Execute` asks polkit for `org.holonight.packages.install-local`, which is never cached, re-checks the staged
     digests (`DigestMismatch` if a copy changed) and installs; every end of the plan removes the staged copies. New
     codes: `PackageFileInvalid`, `IdentityMismatch`, `DigestMismatch`.
+13. `providers` (`ProtocolVersion` 6, `install` only) is an `a{ss}` inside the options: each entry maps a dependency
+    that libalpm asks a provider for (the `subject` of a `Provider` choice of `NeedsDecision`) to the chosen package.
+    At most 32 entries, each key and value a valid package name; a string or any other type, or the option on a
+    remove, is `InvalidArgument` naming the key. A provider question whose dependency has an entry is answered
+    with that package; a question without an entry is still `NeedsDecision` with the dependency and its candidates in
+    libalpm's order (the first is pacman's default). A choice can bring in a dependency with its own providers, so a
+    client should answer the first outstanding question and resend all confirmed answers. Later questions
+    can depend on a temporary default. After the resolution an entry whose package is
+    not among that question's candidates, or whose dependency was never asked, is `InvalidArgument` naming the
+    dependency. The helper stores the answers and candidate names per subject. During `Execute`, a missing question,
+    invalid answer or changed candidate membership gives `PlanChanged`. Order alone does not matter.
+    Conflicts and replacements stay `NeedsDecision`. This app never removes or replaces a package to install another.
+14. `GetPlanTotals(plan_id)` (`ProtocolVersion` 6) returns `(status, download_bytes t, size_change_bytes x)` for the
+    caller's own install, remove or local plan: the bytes still to download (0 for a remove and a local plan) and the
+    installed-size change from the preparation (negative for a net removal). It answers at once, also while another
+    plan runs, needs no authorization, changes no plan and does not extend the 5 minutes. An unknown plan ID and
+    another caller's plan are both `PlanNotFound`, and an expired plan returns `PlanExpired` without consuming it.
+    Until normal cleanup, `Execute` can still report `PlanExpired` and discard the plan. Upgrade plans return
+    `InvalidArgument` because their previews include totals. Both numbers are zero on any error. The
+    previews of `PreparePlan` and `PrepareLocalPlan` are unchanged, so the interface only gained members.
 
 If the helper was killed during a transaction, libalpm's lock file `/var/lib/pacman/db.lck` may be left behind. The helper
 keeps the lock intact during the 150 ms reply grace period. Finalization then holds the transaction lifecycle mutex,

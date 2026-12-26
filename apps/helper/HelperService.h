@@ -52,6 +52,8 @@ class HelperService : public QObject {
                         const QVariantMap& options);
   void execute(const QDBusMessage& message, const QString& planId);
   void cancel(const QDBusMessage& message, const QString& planId);
+  // GetPlanTotals (install-provider-choice REQ-F-008..010, REQ-F-027): answers at once, owner only.
+  void planTotals(const QDBusMessage& message, const QString& planId);
 
  private:
   void watch(const QString& unique_name);

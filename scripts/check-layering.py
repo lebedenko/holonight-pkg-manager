@@ -142,8 +142,10 @@ RULES: list[Rule] = [
          rx(r"Server\s*=\s*(?!file://)[A-Za-z][A-Za-z0-9+.-]*://"),
          include=("tests/helper", "tests/transaction"),
          suffixes=(".h", ".hpp", ".cpp", ".cc", ".conf", ".in", ".sh", ".py", ".txt", ".md", "")),
-    Rule("U-001", "the GUI calls only the helper's five methods (system-upgrade REQ-C-006, aur-build-workflow)",
-         rx(r"\bcall\(QStringLiteral\(\"(?!(?:PreparePlan|PrepareUpgrade|PrepareLocalPlan|Execute|Cancel)\")"),
+    # install-provider-choice (amended U-001): the read-only GetPlanTotals of ProtocolVersion 6 joins the five.
+    Rule("U-001", "the GUI calls only the helper's methods (system-upgrade REQ-C-006, aur-build-workflow, "
+         "install-provider-choice)",
+         rx(r"\bcall\(QStringLiteral\(\"(?!(?:PreparePlan|PrepareUpgrade|PrepareLocalPlan|Execute|Cancel|GetPlanTotals)\")"),
          include=("apps/packages",)),
     Rule("U-002", "no per-package upgrade, multi-select, standalone refresh, scheduled upgrade or downgrade action",
          rx(r"\b(?:upgradePackage|refreshDatabases|syncDatabases|scheduleUpgrade|downgrade|multiSelect|selectAll)\b"),

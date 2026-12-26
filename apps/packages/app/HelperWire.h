@@ -23,6 +23,9 @@ namespace helper_wire {
 [[nodiscard]] holonight_packages_domain::VersionReply decodeProtocolVersionReply(const QDBusMessage& reply);
 [[nodiscard]] holonight_packages_domain::ExecuteReply decodeExecuteReply(const QDBusMessage& reply);
 [[nodiscard]] holonight_packages_domain::CancelReply decodeCancelReply(const QDBusMessage& reply);
+// GetPlanTotals: (status, t download_bytes, x size_change_bytes). A refusal is Refused with its code; an
+// unknown-method error of an older helper is Rejected (install-provider-choice REQ-F-026).
+[[nodiscard]] holonight_packages_domain::TotalsReply decodeTotalsReply(const QDBusMessage& reply);
 [[nodiscard]] std::optional<holonight_packages_domain::ProgressUpdate> decodeProgress(const QString& phase,
                                                                                       uint current, uint total,
                                                                                       const QString& item);

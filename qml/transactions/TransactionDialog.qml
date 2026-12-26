@@ -65,6 +65,7 @@ Controls.Popup {
             case TransactionController.Confirm: return confirmPage      // confirmation
             case TransactionController.Progress: return progressPage     // progress
             case TransactionController.Result: return resultPage       // result
+            case TransactionController.Choice: return choicePage       // provider choice
             default: return null
             }
         }
@@ -145,6 +146,14 @@ Controls.Popup {
         id: progressPage
 
         TransactionProgressPage {
+            controller: root.controller
+        }
+    }
+
+    Component {
+        id: choicePage
+
+        TransactionProviderChoicePage {
             controller: root.controller
         }
     }

@@ -697,7 +697,7 @@ Suites: checks (`test_holonight_packages_checks`), builds (`test_holonight_packa
 | NF-005 | `BatchesAdaptor` | `PackagedBatchesDbusTest.TheSignalArrivesWithinOneSecondOfAStateChange` |
 | C-001 | CMake, `task layering-check` | `BuildPolicyTest.NoNewFindPackageComponentAndNoLibgit2` (existing), `task layering-check` |
 | C-002 | rules B-001, B-013, `BatchFlow` | `BatchFlowTest.TwoMembersAndMissingGitRecordOneToolchainPlan`, `BatchFlowTest.OneInstallPlanWithThreeFiles`, `BatchFlowTest.NoRemoveCallBeforeTheConfirmation`, the `b013-*` cases of `layering_policy_fixtures` |
-| C-003 | helper diff, rules H-006, S-008 | `HelperBusTest.ProtocolVersionIsFive`, `helper_artifacts` and `helper_artifacts_fixtures`, rules H-006 and S-008 (`layering_policy`) |
+| C-003 | helper diff, rules H-006, S-008 | `HelperBusTest.ProtocolVersionIsSix` (renamed from `ProtocolVersionIsFive` by install-provider-choice), `helper_artifacts` and `helper_artifacts_fixtures`, rules H-006 and S-008 (`layering_policy`) |
 | C-004 | `Batches.xml`, helper XML | `PackagedBatchesDbusTest.TheIntrospectionEqualsTheRecordedFile`, `.NoMemberOutsideTheRecordExists`, `HelperBusTest.TheIntrospectionAnswersWithTheMembersOfTheInstalledXml` |
 | C-005 | tests | policy S-005 and the rule for `tests/builds`, `task check` with `--network=none` |
 | C-006 | tests | policy C-010 and U-003 for `tests/runtime` |

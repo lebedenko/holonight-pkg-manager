@@ -11,12 +11,14 @@
 #include "private_bus.h"
 #include "recording_terminator.h"
 
+#include <QDBusArgument>
 #include <QDBusConnection>
 #include <QDBusConnectionInterface>
 #include <QDBusPendingCall>
 #include <QDBusPendingCallWatcher>
 #include <QEventLoop>
 #include <QFile>
+#include <QMap>
 #include <QSet>
 #include <QTimer>
 #include <QXmlStreamReader>
@@ -26,6 +28,7 @@
 #include <condition_variable>
 #include <gmock/gmock.h>
 #include <gtest/gtest.h>
+#include <map>
 #include <mutex>
 
 namespace holonight_helper {
@@ -534,7 +537,7 @@ TEST_F(HelperBusTest, AFailedResultWhoseCommitBeganStillSendsItsFacts) {
   EXPECT_TRUE(facts->commit_started);
 }
 
-TEST_F(HelperBusTest, ProtocolVersionIsFive) {
+TEST_F(HelperBusTest, ProtocolVersionIsSix) {
   QDBusMessage get = QDBusMessage::createMethodCall(kService, kPath, QStringLiteral("org.freedesktop.DBus.Properties"),
                                                     QStringLiteral("Get"));
   get << kInterface << QStringLiteral("ProtocolVersion");
@@ -542,8 +545,104 @@ TEST_F(HelperBusTest, ProtocolVersionIsFive) {
   ASSERT_EQ(reply.type(), QDBusMessage::ReplyMessage);
   // system-upgrade REQ-F-073; 3 adds the ExecutionFacts signal (deterministic-advisor DESIGN 6); 4 adds
   // PrepareLocalPlan and the install_reason option (local-package design 5.2); 5 names the request packages of a
-  // refused local plan (local-package design REQ-F-041, several files)
-  EXPECT_EQ(reply.arguments().at(0).value<QDBusVariant>().variant().toUInt(), 5U);
+  // refused local plan (local-package design REQ-F-041, several files); 6 adds the providers option and
+  // GetPlanTotals (install-provider-choice REQ-F-011)
+  EXPECT_EQ(reply.arguments().at(0).value<QDBusVariant>().variant().toUInt(), 6U);
+}
+
+// ---- install-provider-choice T-012, T-013: the providers option and GetPlanTotals over the bus ----
+
+QVariant providersVariant(const QMap<QString, QString>& entries) {
+  QDBusArgument map;
+  map.beginMap(QMetaType::fromType<QString>(), QMetaType::fromType<QString>());
+  for (auto it = entries.cbegin(); it != entries.cend(); ++it) {
+    map.beginMapEntry();
+    map << it.key() << it.value();
+    map.endMapEntry();
+  }
+  map.endMap();
+  return QVariant::fromValue(map);
+}
+
+TEST_F(HelperBusTest, InstallWithProvidersAndInstallReasonReturnsAPlan) {
+  QMap<QString, QString> answers;
+  answers.insert(QStringLiteral("qt6-multimedia-backend"), QStringLiteral("qt6-multimedia-gstreamer"));
+  const QDBusMessage reply = call(client_, QStringLiteral("PreparePlan"),
+                                  {
+                                      QStringLiteral("install"),
+                                      QStringList{QStringLiteral("app")},
+                                      QVariantMap{
+                                          {QStringLiteral("install_reason"), QStringLiteral("dependency")},
+                                          {QStringLiteral("providers"), providersVariant(answers)},
+                                      },
+                                  });
+  ASSERT_EQ(reply.type(), QDBusMessage::ReplyMessage) << reply.errorMessage().toStdString();
+  EXPECT_TRUE(qdbus_cast<StatusWire>(reply.arguments().at(0)).code.isEmpty());
+  ASSERT_EQ(engine_.requests().size(), 1U);
+  EXPECT_EQ(engine_.requests()[0].providers,
+            (std::map<std::string, std::string>{{"qt6-multimedia-backend", "qt6-multimedia-gstreamer"}}));
+}
+
+TEST_F(HelperBusTest, RemoveWithProvidersOrAProvidersStringIsInvalidArgument) {
+  const QDBusMessage removal = call(
+      client_, QStringLiteral("PreparePlan"),
+      {
+          QStringLiteral("remove"),
+          QStringList{QStringLiteral("app")},
+          QVariantMap{{QStringLiteral("providers"), providersVariant({{QStringLiteral("a"), QStringLiteral("b")}})}},
+      });
+  EXPECT_EQ(qdbus_cast<StatusWire>(removal.arguments().at(0)).code, QStringLiteral("InvalidArgument"));
+  const QDBusMessage text = call(client_, QStringLiteral("PreparePlan"),
+                                 {
+                                     QStringLiteral("install"),
+                                     QStringList{QStringLiteral("app")},
+                                     QVariantMap{{QStringLiteral("providers"), QStringLiteral("a=b")}},
+                                 });
+  EXPECT_EQ(qdbus_cast<StatusWire>(text.arguments().at(0)).code, QStringLiteral("InvalidArgument"));
+  EXPECT_TRUE(engine_.requests().empty());
+}
+
+TEST_F(HelperBusTest, ProvidersMapWith255CharacterNamesArrivesIntact) {
+  const QString subject(255, QLatin1Char('s'));
+  const QString chosen(255, QLatin1Char('c'));
+  const QDBusMessage reply = call(client_, QStringLiteral("PreparePlan"),
+                                  {
+                                      QStringLiteral("install"),
+                                      QStringList{QStringLiteral("app")},
+                                      QVariantMap{{QStringLiteral("providers"), providersVariant({{subject, chosen}})}},
+                                  });
+  ASSERT_EQ(reply.type(), QDBusMessage::ReplyMessage);
+  ASSERT_EQ(engine_.requests().size(), 1U);
+  EXPECT_EQ(engine_.requests()[0].providers,
+            (std::map<std::string, std::string>{{subject.toStdString(), chosen.toStdString()}}));
+}
+
+TEST_F(HelperBusTest, GetPlanTotalsReplyKeepsANegativeChangeAndADownloadAbove4GiB) {
+  engine_.resolveResult->totals = holonight_packages_domain::PlanTotals{
+      .download_bytes = 5'000'000'000ULL,
+      .installed_size_change = -123'456'789'012LL,
+  };
+  const Prepared prepared = prepare(client_);
+  const QDBusMessage reply = call(client_, QStringLiteral("GetPlanTotals"), {prepared.id});
+  ASSERT_EQ(reply.type(), QDBusMessage::ReplyMessage) << reply.errorMessage().toStdString();
+  ASSERT_EQ(reply.signature(), QStringLiteral("(sasa(ssas))tx"));
+  EXPECT_TRUE(qdbus_cast<StatusWire>(reply.arguments().at(0)).code.isEmpty());
+  EXPECT_EQ(reply.arguments().at(1).toULongLong(), 5'000'000'000ULL);
+  EXPECT_EQ(reply.arguments().at(2).toLongLong(), -123'456'789'012LL);
+}
+
+TEST_F(HelperBusTest, GetPlanTotalsOfAnotherCallersPlanIsPlanNotFoundLikeAnUnknownOne) {
+  engine_.resolveResult->totals =
+      holonight_packages_domain::PlanTotals{.download_bytes = 1, .installed_size_change = 1};
+  const Prepared prepared = prepare(client_);
+  const QDBusMessage foreign = call(other_, QStringLiteral("GetPlanTotals"), {prepared.id});
+  const QDBusMessage unknown =
+      call(other_, QStringLiteral("GetPlanTotals"), {QStringLiteral("00000000000000000000000000000fff")});
+  EXPECT_EQ(qdbus_cast<StatusWire>(foreign.arguments().at(0)).code, QStringLiteral("PlanNotFound"));
+  EXPECT_EQ(foreign.arguments().at(1).toULongLong(), 0U);
+  EXPECT_EQ(foreign.arguments().at(2).toLongLong(), 0);
+  EXPECT_EQ(qdbus_cast<StatusWire>(unknown.arguments().at(0)).code, QStringLiteral("PlanNotFound"));
+  EXPECT_EQ(execute(client_, prepared.id).outcome, QStringLiteral("Succeeded"));  // still executable
 }
 
 TEST_F(HelperBusTest, TheIntrospectionListsTheLocalMethodWithADescriptorAndNoPath) {

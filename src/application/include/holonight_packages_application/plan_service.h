@@ -89,6 +89,14 @@ class PlanService {
   // REQ-F-044..048, REQ-F-065..066. `reply` is called exactly once.
   void execute(const std::string& unique_name, const PlanId& plan_id, ExecuteReply reply);
 
+  // install-provider-choice REQ-F-008..010, REQ-F-027: the totals of the caller's own plan. The plan is found exactly
+  // as Execute finds it, so the codes match: PlanNotFound for an unknown plan, another caller's plan and an
+  // unidentified caller (indistinguishable), PlanExpired for an expired plan of the caller (without
+  // discarding it). An upgrade plan has no totals here (its preview carries its own): InvalidArgument. Never
+  // authorizes, never takes the work slot, never extends the expiry; answers while another plan holds the slot.
+  [[nodiscard]] std::expected<holonight_packages_domain::PlanTotals, holonight_packages_domain::TransactionFailure>
+  planTotals(const std::string& unique_name, const PlanId& plan_id);
+
   // REQ-F-011, REQ-F-056..058: ok, or PlanNotFound, or PastPointOfNoReturn. An empty plan ID cancels the caller's own
   // upgrade preparation (system-upgrade REQ-F-032, REQ-F-033).
   [[nodiscard]] std::expected<void, holonight_packages_domain::TransactionFailure> cancel(

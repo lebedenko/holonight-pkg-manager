@@ -49,9 +49,12 @@ constexpr std::array<Code, 8> kStageOne{
     Code::InvalidArgument,  Code::ConfigurationError, Code::PackageNotFound,  Code::PackageIgnored,
     Code::InsecureSigLevel, Code::ProtectedPackage,   Code::BreaksDependents, Code::NothingToDo,
 };
-// Stage two: after libalpm's prepare step, for the dependencies the prepare step resolved.
-constexpr std::array<Code, 5> kStageTwo{
-    Code::PackageNotFound, Code::NeedsDecision, Code::ProtectedPackage, Code::PartialUpgradeRequired, Code::NothingToDo,
+// Stage two: after libalpm's prepare step, for the dependencies the prepare step resolved. InvalidArgument is a
+// provider answer that the resolution showed to be impossible or unasked (install-provider-choice REQ-F-006 (e), (f));
+// it outranks the decision it would otherwise leave open.
+constexpr std::array<Code, 6> kStageTwo{
+    Code::PackageNotFound,  Code::InvalidArgument,        Code::NeedsDecision,
+    Code::ProtectedPackage, Code::PartialUpgradeRequired, Code::NothingToDo,
 };
 
 }  // namespace

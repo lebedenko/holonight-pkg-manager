@@ -3,6 +3,8 @@
 #include "holonight_packages_domain/transaction_error.h"
 
 #include <alpm.h>
+#include <map>
+#include <set>
 #include <string>
 #include <utility>
 #include <vector>
@@ -11,7 +13,10 @@ namespace holonight_packages_transaction {
 
 // Answers libalpm questions without ever blocking or asking a caller (REQ-F-053, REQ-F-054). It records what libalpm
 // wanted decided so the resolver and the executor can report it:
-//   provider / replace / conflict   -> answered "no / first", recorded as a NeedsDecision choice
+//   provider with a caller's answer -> answered with the index of the chosen candidate (install-provider-choice
+//                                      REQ-F-002); an answer that is not a candidate is recorded as a decision
+//   provider / replace / conflict   -> answered "no / first", recorded as a NeedsDecision choice (identical
+//                                      choices once: libalpm may ask the same question again in one prepare)
 //   skip unresolvable packages      -> answered "no", recorded
 //   install an ignored package      -> answered "no", recorded
 //   corrupted package               -> answered per setCorruptedAnswer(), recorded
@@ -23,6 +28,17 @@ class QuestionPolicy {
   void handle(alpm_question_t* question);
 
   void setUpgradeMode(bool upgrade) { upgradeMode_ = upgrade; }
+
+  // The caller's provider answers, subject to chosen package (install-provider-choice REQ-F-002). Resets the record of
+  // which answers were applied.
+  void setProviderAnswers(const std::map<std::string, std::string>& answers);
+  // The subjects whose answer broke a rule, sorted: an answer whose subject was asked but whose chosen package was
+  // never among the candidates (REQ-F-006 (e)), and an answer whose subject was never asked (REQ-F-006 (f)). Only
+  // meaningful after a complete dependency resolution.
+  [[nodiscard]] std::vector<std::string> providerAnswerViolations() const;
+  // The answers that selected a candidate, subject to chosen package (journal only).
+  [[nodiscard]] std::map<std::string, std::string> appliedProviderAnswers() const;
+  [[nodiscard]] const auto& providerCandidates() const { return providerCandidates_; }
   // Replacements accepted in upgrade mode: (installed package, replacing package).
   [[nodiscard]] const std::vector<std::pair<std::string, std::string>>& acceptedReplacements() const {
     return replacements_;
@@ -55,6 +71,10 @@ class QuestionPolicy {
   bool keyImportRefused_ = false;
   bool upgradeMode_ = false;
   std::vector<std::pair<std::string, std::string>> replacements_;
+  std::map<std::string, std::string> providerAnswers_;
+  std::map<std::string, std::set<std::string>> providerCandidates_;
+
+  void recordDecision(holonight_packages_domain::NeedsDecisionChoice choice);
 };
 
 }  // namespace holonight_packages_transaction

@@ -60,6 +60,19 @@ TEST(SamePlanTest, DownloadSizesAndMirrorHostsDoNotTakePart) {
   EXPECT_TRUE(samePlan(installPlan(), other));
 }
 
+TEST(SamePlanTest, InstallProviderMembershipMattersButCandidateOrderAndTotalsDoNot) {
+  auto left = installPlan();
+  left.provider_candidates["editor"] = {"vi", "nano"};
+  auto right = left;
+  right.provider_candidates["editor"] = {"nano", "vi"};
+  right.totals = PlanTotals{.download_bytes = 123, .installed_size_change = -45};
+  EXPECT_TRUE(samePlan(left, right));
+  right.provider_candidates["editor"].insert("vim");
+  EXPECT_FALSE(samePlan(left, right));
+  right.provider_candidates.clear();
+  EXPECT_FALSE(samePlan(left, right));
+}
+
 TEST(SamePlanTest, OrderOfChangesDoesNotMatter) {
   ResolvedPlan other = installPlan();
   std::swap(other.changes[0], other.changes[1]);
