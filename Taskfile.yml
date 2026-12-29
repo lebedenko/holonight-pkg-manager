@@ -57,6 +57,7 @@ tasks:
     desc: Check the native development build with incremental static analysis
     cmds:
     - python3 scripts/test-quality.py
+    - python3 scripts/test-tidy-changed.py
     - task: format-check
     - task: build
       vars:
@@ -128,7 +129,7 @@ tasks:
   tidy:changed:
     desc: Check changed C++ sources and consumers of changed headers after building
     cmds:
-    - python3 scripts/quality.py tidy-changed --build build/{{.PRESET}}
+    - python3 scripts/tidy_changed.py --build build/{{.PRESET}}
   check:integration:
     desc: Container acceptance plus Release staging and runtime checks
     cmds:

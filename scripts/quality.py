@@ -13,7 +13,6 @@ import shlex
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
-HEADERS = {'.h', '.hpp', '.inc'}
 
 
 def run(*args):
@@ -37,38 +36,6 @@ def entry_directory(entry, database):
 def entry_file(entry, database):
     path = Path(entry['file'])
     return (entry_directory(entry, database) / path).resolve()
-
-
-def changed_paths():
-    """Include staged, unstaged and untracked files, even when names contain spaces."""
-    names = subprocess.check_output(['git', 'diff', '--name-only', '--no-renames', '-z', 'HEAD', '--'], cwd=ROOT)
-    names += subprocess.check_output(['git', 'ls-files', '--others', '--exclude-standard', '-z'], cwd=ROOT)
-    return {ROOT / os.fsdecode(name) for name in names.split(b'\0') if name}
-
-
-def header_consumers(database, entries, headers):
-    """Ninja records transitive includes per object, including different builds of one source."""
-    build = database.parent.resolve()
-    if not (build / '.ninja_deps').exists():
-        raise RuntimeError(f'No Ninja dependencies in {build}. Build first or run task tidy.')
-    deps = subprocess.check_output(['ninja', '-t', 'deps'], cwd=build)
-    wanted = {str(path) for path in headers}
-    unaffected = set()
-    output = None
-    for line in os.fsdecode(deps).splitlines():
-        if not line.startswith('    '):
-            name, marker, status = line.partition(': #deps ')
-            output = (build / name).resolve() if marker and status.endswith('(VALID)') else None
-            if output:
-                unaffected.add(output)
-        elif output and os.path.normpath(os.path.join(build, line[4:])) in wanted:
-            unaffected.discard(output)
-            output = None
-
-    # Missing or stale records cannot rule out a dependency. Include those units too.
-    return {entry_file(entry, database) for entry in entries
-            if not entry.get('output') or
-            (entry_directory(entry, database) / entry['output']).resolve() not in unaffected}
 
 
 def analysis_database(database, stack):
@@ -102,7 +69,7 @@ def analysis_database(database, stack):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('command', choices=['format', 'format-check', 'tidy', 'tidy-changed', 'qmltypes'])
+    parser.add_argument('command', choices=['format', 'format-check', 'tidy', 'qmltypes'])
     parser.add_argument('--build', type=Path, default=ROOT / 'build/dev')
     parser.add_argument('--module', action='append', default=[])
     args = parser.parse_args()
@@ -121,41 +88,22 @@ def main():
                         run(formatter, '-i', path)
                     elif subprocess.check_output([formatter, str(path)]) != path.read_bytes():
                         raise RuntimeError(f'QML formatting differs: {path}')
-    elif args.command in ('tidy', 'tidy-changed'):
+    elif args.command == 'tidy':
         sources = set(owned({'.cpp', '.cc', '.cxx', '.c'}))
-        headers = set(owned(HEADERS))
-        incremental = args.command == 'tidy-changed'
-        if incremental:
-            changed = changed_paths()
-            if any(path.suffix in HEADERS and not path.exists() for path in changed):
-                # A rebuild may already have erased all references to a removed header.
-                print('Header removed or renamed. Running full tidy.')
-                incremental = False
-            elif not changed & (sources | headers):
-                print('No changed C++ sources or headers.')
-                return
         # Installed-package regressions generate independent consumer databases during CTest.
         databases = sorted(args.build.rglob('compile_commands.json'))
         if not databases:
             raise RuntimeError(f'No compilation database in {args.build}; build with tests first')
         # Restrict header diagnostics to owned source directories, never generated
         # build headers or external /usr/include trees with similar path segments.
-        header_paths = [p.relative_to(ROOT) for p in headers]
+        header_paths = [p.relative_to(ROOT) for p in owned({'.h', '.hpp', '.inc'})]
         header_roots = {re.escape(p.parts[0]) + ('/' if len(p.parts) > 1 else '$') for p in header_paths}
         header_filter = '^' + re.escape(str(ROOT)) + '/(' + '|'.join(sorted(header_roots)) + ')'
         covered = set()
         commands = []
         with ExitStack() as stack:
             for database in databases:
-                entries = json.loads(database.read_text())
-                files = {entry_file(e, database) for e in entries} & sources
-                if incremental:
-                    selected = changed & sources
-                    if changed & headers:
-                        selected |= header_consumers(database, entries, changed & headers)
-                    files &= selected
-                    if not files:
-                        continue
+                files = {entry_file(e, database) for e in json.loads(database.read_text())} & sources
                 analysis = analysis_database(database, stack)
                 for path in sorted(files):
                     config = ROOT / 'tests/.clang-tidy' if 'tests' in path.relative_to(ROOT).parts else ROOT / '.clang-tidy'
@@ -163,14 +111,6 @@ def main():
                         config = ROOT / '.clang-tidy'
                     commands.append(('clang-tidy', '--quiet', path, '-p', analysis.parent, f'--config-file={config}', f'--header-filter={header_filter}', '--warnings-as-errors=*'))
                 covered |= files
-            if incremental:
-                missing = (changed & sources) - covered
-                if missing:
-                    raise RuntimeError(f'Changed sources missing from compilation databases. Build first: {sorted(missing)}')
-                if not covered:
-                    print('No owned translation units include the changed headers.')
-                    return
-                print(f'Checking {len(covered)} affected source files.', flush=True)
             with ThreadPoolExecutor(max_workers=int((os.environ.get('JOBS') or subprocess.check_output(['nproc'], text=True).strip()))) as pool:
                 list(pool.map(lambda command: run(*command), commands))
         if not covered:
